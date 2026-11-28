@@ -57,6 +57,14 @@ No local manifest or claim guard is scientific evidence. This code and its
 documentation were authored with AI assistance and require domain-expert review
 before use in scientific conclusions.
 
+Every example, test, and gate in this repository is inventoried — with its evidence
+tier, reference, pass band (usually: none), current result, and an honest statement
+of where it is weak — in [`examples/VALIDATION.md`](examples/VALIDATION.md)
+(scientific validation) and [`examples/VERIFICATION.md`](examples/VERIFICATION.md)
+(convergence, reproducibility, MPI, API contracts). Both indexes record that the
+repository currently has **no passing scientific validation gate**, and rank the
+physics it implements but does not validate.
+
 For citation maintenance only, `python3
 references/audit_public_records.py` independently rechecks the identity of the
 public PSI context records named by that protocol. It is deliberately outside
