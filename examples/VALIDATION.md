@@ -1,42 +1,505 @@
-# Evidence and smoke-execution index
+# dev_couple_sph_cfd Scientific Validation
 
-## PSI acceptance status
+This document is restricted to physical/scientific validation and cross-code
+comparisons: every entry below is an attempt to compare something this repository
+computes with an analytical result, an experimental or empirical reference, a
+published simulation, or another solver.
 
-The pending impinging-plume/crater goal is **not validated by this repository**.
-The available smoke case neither advances a CFD jet nor reports a crater,
-erosion, or ejecta observable. A future PSI acceptance case must satisfy the
-held-out protocol in
-[`packed_bed_seam/EXTERNAL_VALIDATION.md`](packed_bed_seam/EXTERNAL_VALIDATION.md).
-Until then, the result below is only a packed-bed seam smoke execution.
+Numerical convergence, reproducibility, MPI correctness, API contracts, and build
+compatibility are tracked separately in [`VERIFICATION.md`](VERIFICATION.md).
 
-The named external PSI context records have a separate networked citation-
-maintenance audit (`python3 references/audit_public_records.py`). It fails
-closed if a public record changes or cannot be retrieved, but it is not a
-physical acceptance criterion and is intentionally absent from the executable
-validation manifest.
+The intent is to be useful *and* honest: each section states the result, then says
+plainly where the test is weak — an idealization, an empirical fit, a check that is
+really self-consistent (confirming a model returns its own input), or a regime that
+isn't reached.
 
-## Boundary-driven CFD/SPH uniform-inflow seam probe (exploratory)
+> **Headline, stated before anything else: this repository currently has no passing
+> scientific validation gate, and at the time of writing it cannot execute one.**
+> Nothing here compares a simulated observable with an independent measurement
+> inside a declared pass band. The strongest scientific content is a *printed
+> diagnostic comparison* against the Wen & Yu (1966) correlation with **no band at
+> all**, and the one genuinely published experimental source in the repository
+> (Metzger et al. 2009) is deliberately reported as **INELIGIBLE** because its
+> geometry, material, and timescale do not match any configured case. Separately,
+> every Rust path in the repository fails to compile against today's upstream
+> `soil`/`dev_soil_sph`, so the diagnostics below could not be re-measured for this
+> index — see [Execution status](#execution-status).
 
-[The uniform_inflow_surface_seam case](uniform_inflow_surface_seam/README.md) advances a spatially
-uniform CFD top-boundary inflow and a port-coupled SPH surface response. It does
-not provide nozzle or impinging-jet physics. Its committed eligibility figure and
-external-reference audit deliberately report **INELIGIBLE**, not a PSI pass:
-the available Metzger et al. crater trace has a different circular geometry,
-gas/material, grain range, duration, and observable.  This is executable seam
-evidence plus a fail-closed reference check, not acceptance evidence for the
-pending plume/crater goal.
+## Scope boundary this repository asserts, and which this index does not relax
 
-## Coupled SPH-CFD packed-bed seam smoke case
+`dev_couple_sph_cfd` is a **coupling**, not a physics tier: it owns the seam between
+the granular-SPH tier (`dev_soil_sph`, via `sph_core`) and the compressible-CFD tier
+(`dev_field_efvm`, via `cfd_*`). The constitutive physics on either side is validated
+— to whatever degree it is validated — in those repositories, not here. What *is*
+original here, and therefore what this index must account for, is the interphase
+force assembly (`crates/sph_cfd/src/drag.rs`, `bed.rs`, `seam.rs`), the parcel→cell
+solid-volume deposition, and the distributed routing codec.
 
-[The packed_bed_seam smoke case](packed_bed_seam/README.md) runs the live SPH-CFD
-**force hand-off** at minimum fluidization, with an imposed homogeneous gas
-velocity rather than an advancing CFD calculation. It reports the measured SPH
-`U_mf`, a Wen-Yu packed-bed comparator, a resolved same-seam DEM consistency
-value, two executable altered-coupling probes (omitted pressure gradient and an
-incorrect voidage exponent), and a dynamic sweep above and below `U_mf`.
+The repository already states, in `README.md`, `examples/packed_bed_seam/README.md`
+and `examples/packed_bed_seam/EXTERNAL_VALIDATION.md`, that it does **not** provide a
+validated crater, erosion, or ejecta prediction and does **not** provide an
+advancing-CFD impinging-jet case. **This index does not relax that boundary**, adds
+no pass band, and changes no code. It inventories what exists, says what it is worth,
+and ranks what is missing.
 
-The check is a finite, coarse smoke execution, not experimental proof of
-plume-surface interaction. It deliberately carries no local pass bands:
-configuring an expected answer and then accepting the same output is not
-independent validation. In particular, the DEM value is same-seam consistency;
-Wen--Yu is a packed-bed correlation, not a matched impinging-jet experiment.
+**Evidence tiers** (decreasing strength):
+
+| Tier | Meaning | Present here? |
+|---|---|---|
+| *Experiment* | A primary measured series, geometry- and observable-matched | **No.** The one published experiment in-tree is ruled ineligible by design |
+| *Cross-code* | Agreement with an independently implemented solver (LAMMPS, LIGGGHTS, another in-house tier) | **No.** No external solver is run anywhere in this repository |
+| *Analytical* | A closed-form reference | Only inside unit tests, and all three are self-consistent (see below) |
+| *Published empirical correlation* | A fit with fitted constants (Wen & Yu, Ergun, MacDonald, Schiller–Naumann) | Yes — printed as a diagnostic, never gated |
+| *Cross-method, same-seam* | A second particle representation pushed through the **identical** force code | Yes (`packed_bed_seam`'s FCC "DEM" bed). Tests the deposition path, not the physics |
+| *Self-consistent* | A check that restates the implementation's own expression | Yes — all three unit tests |
+| *Smoke / executed-only* | Runs to completion, reports no reference comparison | Yes — this is what most of the repository is *by design*; in fact nothing in it currently runs to completion at all |
+
+Note what the table means in practice: **the two strongest tiers are empty**, and the
+best-populated rows are the two weakest.
+
+## Execution status
+
+Every result in this index is labelled `[run]` (measured by me for this index) or
+`[committed]` (taken from material already in the repository). There is very little
+of either, for one reason:
+
+**The repository does not build against current upstream `main`.** Queue job `5892`
+(`build` queue, 2026-11-28, this worktree at `b6a489f`) resolved `grass becbc61e`,
+`field d46caf2e`, `dev_field_efvm f567d547`, `soil 3c274b6`, `dev_soil_sph b499764`
+and failed with 15 errors, all inside the **dependency** `dev_soil_sph`
+(`crates/sph_atom/src/insert.rs`), because `soil_core::Atom`'s column `push` method
+became private and `natoms`/`nlocal` became private fields with accessor methods:
+
+```
+error[E0624]: method `push` is private
+  --> dev_soil_sph-.../b499764/crates/sph_atom/src/insert.rs:77:15
+error[E0616]: field `natoms` of struct `Atom` is private
+error[E0616]: field `nlocal` of struct `Atom` is private
+error: could not compile `sph_atom` (lib) due to 15 previous errors
+```
+
+Captured exit codes, directly, from job `5892`:
+
+| Command | Exit |
+|---|---|
+| `cargo test --workspace` | **101** |
+| `cargo build --release --example packed_bed_seam --example uniform_inflow_surface_seam` | **101** |
+| `cargo run --release --example packed_bed_seam -- examples/packed_bed_seam/config.toml` | **101** |
+| `./validation/run.sh` (the whole declared validation harness) | **101** |
+| `cargo run --release --example uniform_inflow_surface_seam -- examples/uniform_inflow_surface_seam/config.toml` | **101** |
+| `python3 examples/uniform_inflow_surface_seam/external_reference_audit.py` | **1** (INELIGIBLE — by design) |
+| `$BENCH_PYTHON examples/uniform_inflow_surface_seam/sweep.py` | **101** (dies on its `cargo run` step) |
+| `cargo run --example routed_sph_cfd --features mpi-routing` | **101** |
+| `cargo build --example routed_sph_cfd --features mpi-routing` | **101** |
+| `mpirun --oversubscribe -np 5 target/debug/examples/routed_sph_cfd` | **183** (`prun: exe-not-accessible`; the binary was never built) |
+| `python3 references/audit_public_records.py` | **1** (NTRS fetch timed out) |
+| CI's dependency-hygiene grep gate | **0** |
+
+The breakage is confined to the SPH half of the graph. The CFD half resolves and
+compiles cleanly: an out-of-tree crate depending on `cfd_ibm f567d547` and
+`field_core d46caf2e` built and ran this repository's own `bed.rs`/`drag.rs` tests in
+job `5913` (exit 0). A separate fleet goal
+(`ch-cfd-couplers-build-against-soil-main`) is already working this breakage; it is
+not re-proposed as a follow-up here.
+
+**Consequence for this index: no numeric simulation result in this document was
+measured.** There is also nothing to fall back on — the repository commits **no**
+numeric output of any kind (33 tracked files; no `.csv`, `.json`, `.dat`, `.txt`,
+`.log` or `.out`), and the single committed figure
+(`uniform_inflow_surface_seam/plots/external_comparison_ineligible.png`) is a
+text-only ineligibility card, not data. Where a result is unavailable this index says
+`UNAVAILABLE (build)` rather than quoting a historical number from a commit message.
+
+---
+
+# Tier: published empirical correlations
+
+## `packed_bed_seam` — Wen & Yu (1966) minimum fluidization velocity
+
+**What it does.** A μ(I) elasto-viscoplastic SPH continuum bed (`dev_soil_sph`) is
+settled under gravity, its free parcels are read out as coupling `Parcel`s
+(`center`, `v_solid = m/ρ_s`), their solid volume is charged onto a bed-scale mesh to
+give a per-cell void fraction, and the live seam's total vertical fluid force —
+interphase drag `β V_p/(1−ε)·u_rel` **plus** the pressure-gradient /
+generalized-buoyancy term `+V_p β u_rel/ε` **plus** `ρ_f V_p g` — is bisected against
+the bed's full weight to locate `U_mf` (`crates/sph_cfd/src/bed.rs:131`,
+`measure_umf`). The measured path uses the MacDonald et al. (1979) 180/1.8 closure.
+
+**Reference.** C. Y. Wen & Y. H. Yu, *AIChE J.* **12**:610 (1966), implemented in
+`crates/sph_cfd/src/reference.rs:7` as `Re_mf = sqrt(33.7² + 0.0408 Ar) − 33.7`,
+`U_mf = Re_mf μ/(ρ_f d)`. Analytic Ergun (150/1.75) and MacDonald (180/1.8)
+force-balance brackets are printed alongside it.
+
+**Pass band.** **None.** `examples/packed_bed_seam/main.rs:402` prints
+`diagnostic difference {err_wy}%` and the program exits 0 regardless of its value.
+This is a deliberate repository policy, not an oversight — the git history
+(`9f105ac fix: remove self-validating plume regression gate`,
+`4a74ecb docs: remove manifest-shaped PSI evidence gate`) shows locally-authored
+bands were removed on purpose after they were judged self-validating.
+`validation/manifest.toml` classifies the whole case as `mode = "smoke"`,
+`kind = "example-smoke"`, with `reference = "… No local result is an acceptance
+criterion or scientific evidence."`
+
+**Current result.** `UNAVAILABLE (build)` — `[run]` exit **101**, see
+[Execution status](#execution-status). No committed result exists to fall back on.
+
+**Honest read.** Three independent weaknesses, any one of which would disqualify this
+from being called validation:
+
+1. **No band means it cannot fail.** A printed percentage with no threshold and a
+   zero exit code is a diagnostic, not a gate. Removing a self-authored band was the
+   right call; the missing half — an externally-anchored band — was never added. The
+   twin repository shows this is achievable on the same code: `dev_couple_dem_cfd`'s
+   `fluidized_bed_umf` gates the same `u_mf_wen_yu`/`u_mf_balance` functions (0.937
+   atlas similarity to this repo's `reference.rs:7`) at a **15 %** tolerance, and
+   currently records 0.5138 vs 0.5380 m/s (4.51 %).
+2. **Wen & Yu is a correlation, not an experiment.** It is a fit with fitted
+   constants (33.7, 0.0408) across a wide particle population. Agreement with it is
+   evidence of being in the right *family* of packed-bed closures — which is close to
+   guaranteed, since the measured path is MacDonald, a re-fit of the same Ergun form.
+   The printed Ergun/MacDonald brackets make the circularity visible: all three
+   quantities are packed-bed pressure-drop correlations evaluated at the same `ε`.
+3. **The flow is imposed, not solved.** `coupled_seam_system`
+   (`crates/sph_cfd/src/seam.rs:155`) overwrites the momentum in every local cell
+   with `ρ·U/ε` every tick. No `SolverPlugin` is attached in this example. So the gas
+   field is a boundary condition dressed as a state, and nothing here tests a
+   two-phase momentum solve, a nozzle, a plume, or any spatial flow structure.
+
+## `packed_bed_seam` — MacDonald (1979) / Ergun (1952) closure coefficients
+
+**What it does.** `crates/sph_cfd/src/drag.rs` implements two packed-bed interphase
+coefficients, `macdonald_beta` (180/1.8) and `ergun_beta` (150/1.75), and
+`beta_for` selects between them.
+
+**Reference.** S. Ergun, *Chem. Eng. Prog.* **48**(2):89 (1952); I. F. MacDonald
+et al., *Ind. Eng. Chem. Fundam.* **18**(3):199 (1979) — the "Ergun revisited"
+re-fit. Both citations are reproduced as the repository's own source files write
+them (`examples/packed_bed_seam/main.rs:62`–`:64`, `crates/sph_cfd/src/drag.rs:1`);
+neither has been checked against the paper in this repository.
+
+**Pass band.** Relative `1e-12`, in the unit test
+`beta_closures_match_published_coefficients` (`drag.rs:51`).
+
+**Current result.** **PASS** `[run]`, but only out-of-tree: in-tree
+`cargo test --workspace` exits **101**. Lifting `drag.rs` and `reference.rs` verbatim
+into a scratch crate and running `cargo test --offline` gave exit **0** with
+`drag::tests::beta_closures_match_published_coefficients ... ok`; with `cfd_ibm` and
+`field_core` added (job `5913`), `bed.rs`'s test passed too — 3 of 3 unit tests pass
+when the SPH dependency is removed from the graph.
+
+**Honest read.** **This is a self-consistent test, not a validation.** The test body
+re-types the same two expressions it is checking:
+
+```rust
+let mac = 180.0 * om * om * mu / (eps * d * d) + 1.8 * om * rho * u / d;
+assert!((macdonald_beta(eps, rho, mu, d, u) - mac).abs() < 1e-12 * mac);
+```
+
+It therefore catches a later accidental edit to `drag.rs` and nothing else. It cannot
+detect that a coefficient was transcribed wrongly from the paper in the first place,
+because the "reference" value is the same literal, written twice. There is no
+pressure-drop measurement anywhere in this repository to anchor either closure, and
+the correct comparison exists on a sibling: `dev_couple_dem_cfd`'s `fixed_bed_ergun`
+drives the same closure over `Re_p ∈ [1.1, 444]` against the Ergun correlation at a
+**25 %** tolerance (currently 5.63–19.78 %) with a corrupted-ε-power negative control
+that fails at 199.5 %.
+
+## `packed_bed_seam` — same-seam discrete FCC "DEM" cross-method comparator
+
+**What it does.** The example builds a second bed — an FCC sphere packing at a target
+solid fraction of 0.60, one grain per parcel — deposits it on its own mesh, and runs
+`measure_umf` on it, printing `same-seam difference {err_dem}%` against the SPH
+continuum value (`examples/packed_bed_seam/main.rs:300`–`:327`).
+
+**Reference.** None external. The two beds share **every line** of the force code:
+`beta_for`, `drag_force_from_beta`, the ∇P term, the buoyancy term, the bisection.
+
+**Pass band.** **None** (printed only).
+
+**Current result.** `UNAVAILABLE (build)` — exit **101**.
+
+**Honest read.** Labelled correctly in-tree ("The latter shares the coupling
+implementation and is therefore a consistency check, not independent evidence") and
+that label is right — but it is worth being precise about what the check *can* still
+catch, because it is not nothing and it is also much less than it looks. Since the
+force closure is identical and both beds are evaluated at their own mean `ε`, the
+only way the two numbers can diverge is through the **parcel→cell deposition** path:
+cell sizing, the nearest-centre binning in `bed.rs:29`, and whether the deposited
+per-cell `ε` field actually reproduces the bulk `ε_bed`. So it is a deposition
+regression check wearing the clothes of a cross-method comparison. Calling it
+"cross-method" invites the reader to count it as independent corroboration of the
+*physics*, which it is not: a continuum parcel and a discrete grain are different
+*geometries* fed to the same equation, not different models of the same process.
+
+## `uniform_inflow_surface_seam` — Schiller & Naumann (1935) surface drag
+
+**What it does.** The exploratory port-coupled case samples the advancing CFD gas
+velocity at each SPH free-surface parcel and forms aerodynamic drag through
+`cfd_ibm::coupling::sphere_drag_force` with `cd_schiller_naumann`, then applies a
+first-principles entrainment criterion — horizontal drag versus
+`μ_s·(ρ_s−ρ_f) g V` submerged-weight resistance, bisected in
+`drag_to_weight_speed` (`main.rs:141`) — to decide which surface parcels mobilize.
+
+**Reference.** L. Schiller & A. Naumann, *Z. Ver. Deut. Ing.* **77**:318 (1935), for
+`C_d(Re)`. **The entrainment criterion itself has no reference.**
+
+**Pass band.** **None**, by explicit design: `main.rs:675` prints
+`EXPLORATORY RESPONSE RECORDED (not a PSI validation verdict …)` and exits 0.
+
+**Current result.** `UNAVAILABLE (build)` — exit **101**.
+
+**Honest read.** Two separate gaps, and only one of them is acknowledged in-tree.
+First, the `C_d(Re)` closure is **not implemented here** — it is reused verbatim from
+`dev_field_efvm`'s `cfd_ibm`, so whatever validation it has lives in that repository
+(`cylinder_drag_re20` gates a Schaefer–Turek DFG 2D-1 cylinder at `Cd = 5.5795`;
+`sphere_drag_validation`/`sphere_drag_resolved` exist as examples there). Citing
+Schiller & Naumann in this repository's `data/references.md` does not make the
+closure validated *here*. Second — and this is the substantive one — the
+**threshold-of-motion law is original to this example and has no comparison at all**.
+`resistance · μ_s · (ρ_s−ρ_f) g V` balanced against Stokes-regime sphere drag on a
+single exposed grain is a defensible first cut, but incipient granular entrainment
+under a gas flow is a well-measured phenomenon (Shields-type threshold curves;
+Iversen & White 1982 for the aeolian/low-pressure regime), and none of that
+literature is referenced, let alone compared. The example's `u_scale` is used to
+*pick informative probe inputs*, which is a legitimate internal use; it is not a
+physical prediction and the code says so.
+
+---
+
+# Tier: published experiment (currently ineligible)
+
+## `uniform_inflow_surface_seam` — Metzger et al. (2009) crater depth: **INELIGIBLE**
+
+**What it does.** `external_reference_audit.py` reads the live `config.toml`,
+compares it field-by-field with the published case transcribed in
+`data/metzger_2009_reference.md`, prints every mismatch, and **exits nonzero**.
+`sweep.py` runs the coupled example first, then the audit, renders the mismatch card,
+and exits with `VALIDATION: FAIL — seam executed, but PSI comparison is ineligible`.
+
+**Reference.** P. T. Metzger, R. C. Latta III, J. M. Schuler & C. D. Immer, "Craters
+Formed in Granular Beds by Impinging Jets of Gas," *AIP Conf. Proc.* **1145**:767–772
+(2009), doi:10.1063/1.3180041, arXiv:0905.4851 (open preprint, retrieved 2026-07-11).
+Published case: circular nitrogen pipe, 0.95 cm diameter, 7.62 cm stand-off, 34 m/s,
+sieved quartz sand 200–600 µm, crater depth recorded to 100 s, logarithmic growth
+`D(t) = a ln(b t)`.
+
+**Pass band.** None, and correctly so — the audit is a *gate on comparability*, not
+on accuracy. It passes only if a comparison would be legitimate, which it currently
+is not.
+
+**Current result.** **INELIGIBLE** `[run]`, exit **1**, reproduced verbatim:
+
+```
+EXTERNAL PSI REFERENCE AUDIT
+source: Metzger et al. 2009, doi:10.1063/1.3180041, arXiv:0905.4851
+published case: circular nitrogen pipe / quartz sand d=0.0095 m H=0.0762 m U=34.0 m/s
+executable case: planar thin slab / air-like gas grain=0.003 m duration=0.016 s
+INELIGIBLE: circular nozzle is absent (the current mesh is planar)
+INELIGIBLE: grain diameter 0.003 m is outside the published 0.0002–0.0006 m range
+INELIGIBLE: run duration 0.016 s is not the published 100 s depth record
+INELIGIBLE: source gas/material (nitrogen/quartz) is not configured
+INELIGIBLE: current output counts entrained parcels; it does not measure the
+            published crater-depth trace
+EXTERNAL PSI COMPARISON: INELIGIBLE (no validation verdict may be emitted)
+```
+
+![External PSI comparison ineligibility](uniform_inflow_surface_seam/plots/external_comparison_ineligible.png)
+
+*The committed figure is the text rendering of exactly those five mismatch lines. It
+is an eligibility result, not a measured-vs-reference plot: there is no data series
+on either axis. `[committed]`; it could not be regenerated for this index because
+`sweep.py` runs the example before the audit and died at exit **101**.*
+
+**Honest read.** **Recording this as ineligible is the single most scientifically
+sound thing in the repository, and this index does not soften it.** The mismatch is
+not marginal: the simulated duration is 0.016 s against a 100 s record (a factor of
+6250), the grain is 5–15× oversize, the geometry is planar rather than axisymmetric,
+the gas is air-like rather than nitrogen, and the output observable (a count of
+entrained parcels) is not the published observable (crater depth) at all. Any
+numerical comparison would be a cross-geometry extrapolation. The audit is also
+genuinely fail-closed in both directions: `sweep.py` raises if the audit ever exits
+*zero*, so the ineligibility cannot be quietly inverted into a pass.
+
+Two honest limits on the audit itself, for completeness. It is a **metadata**
+comparison — it parses `config.toml` with regexes and checks geometry/material/
+duration fields; it never touches the published depth series, so it could not detect
+a case that matched on paper and disagreed numerically. And `data/metzger_2009_reference.md`
+is a hand transcription of the paper's Fig. 2/Fig. 3 captions; the numbers in it have
+no independent check in this repository (`references/audit_public_records.py` audits
+two *NASA PSI programme pages*, not this paper).
+
+---
+
+# Not evidence (recorded so it is not mistaken for evidence)
+
+## `references/audit_public_records.py` — citation maintenance
+
+Fetches two public NASA PSI pages over the network and checks that they still
+contain expected identity strings. `[run]` exit **1**: the NASA Langley page verified,
+the NTRS record `20210016650` timed out (`The read operation timed out`).
+
+It retrieves no observations, computes no error, and sets no tolerance. The
+repository is explicit that it must stay outside `validation/manifest.toml`
+(`references/README.md`), and that is the right call. **Its exit code carries no
+scientific meaning whatsoever** — the exit 1 above means a NASA web server was slow,
+not that anything about the coupling is wrong. Listed here only so that a reader
+scanning for green checkmarks does not mistake a successful fetch for evidence.
+
+## `validation/manifest.toml` / `validation/run.sh`
+
+One entry, `packed_bed_seam_smoke`, `mode = "smoke"`, `kind = "example-smoke"`,
+declaring in its own `reference` field that no local result is an acceptance
+criterion. `./validation/run.sh` `[run]` exit **101**. So the repository's declared
+validation harness contains zero validation gates and currently does not run.
+
+## The `SeamMode` sensitivity probes
+
+`packed_bed_seam` re-measures `U_mf` with `omit_pressure_grad` and
+`corrupt_eps_power` set and prints both shifts. These are a genuinely good idea —
+they are the shape of the adversarial control that `EXTERNAL_VALIDATION.md` requires
+— but as currently wired they are **not controls**, because there is no band for them
+to fall outside of. A negative control only has force relative to a threshold the
+nominal model passes and the corrupted model fails. Compare
+`dev_couple_dem_cfd`'s `fixed_bed_ergun`, where the same ε-power corruption is a real
+control: it fails at 199.5 % against a 25 % band.
+
+---
+
+# Missing validation
+
+Ranked by how load-bearing the unvalidated physics is to anything this repository
+could be used to claim. Each entry names physics that `dev_couple_sph_cfd`
+*implements* but does not compare with an independent reference, and each is emitted
+as a `FOLLOWUP` line for the planner. Sibling benchmarks found with
+`~/projects/repo-atlas/bin/atlas similar` are named where one already covers the same
+physics, because transcribing a working band is cheaper and more honest than
+inventing one. **Every sibling number quoted below is read from that repository's
+committed `validation/manifest.toml`; none of them were re-run for this index**, so
+they are pointers to a band that has worked elsewhere, not verified results here.
+
+Ranking note: #1–#3 are all gates on code that *already exists and already prints the
+number* — they need a band anchored outside this repository, not new physics. #4–#6
+need new cases. #7 is a prerequisite for all of them.
+
+### 1. Packed-bed pressure drop vs Ergun (1952) — the measured path has never met a measurement
+
+`macdonald_beta` is the closure behind **every** force this repository computes, and
+the only check on it is a unit test that re-types its own formula. No pressure-drop
+comparison exists at any Reynolds number. This is the most load-bearing gap in the
+repository: if the 180/1.8 coefficients or the `ε`-power were wrong, nothing in-tree
+would notice. `dev_couple_dem_cfd/examples/fixed_bed_ergun` gates exactly this
+closure over `Re_p ∈ [1.1, 444]` at a 25 % tolerance with a corrupted-ε-power
+negative control at 199.5 %, and `crates/dem_cfd/src/drag.rs` is body-identical to
+`crates/sph_cfd/src/drag.rs` modulo comments and whitespace (checked by `diff` for
+this index) — so the band and the control are directly transcribable onto the SPH
+parcel bed.
+
+```
+FOLLOWUP: bench_sph_fixed_bed_ergun — add examples/bench_sph_fixed_bed_ergun/ to dev_couple_sph_cfd: drive a settled μ(I) SPH parcel bed with a superficial-velocity sweep through the live MacDonald seam, compare the assembled packed-bed pressure drop with the Ergun (1952) correlation over Re_p in [1, 450], transcribe the 25% tolerance and the corrupt_eps_power negative control from dev_couple_dem_cfd/examples/fixed_bed_ergun, and record PASS/FAIL per sweep point with a sweep.py and committed plot.
+```
+
+### 2. Minimum fluidization velocity vs Wen & Yu (1966) — printed, never gated
+
+The `U_mf` bisection is the repository's flagship diagnostic and has no band, so it
+cannot fail. The reference, the measurement code, and the printout all already exist;
+what is missing is a pre-registered tolerance anchored on the sibling result rather
+than on this repository's own output. `dev_couple_dem_cfd/examples/fluidized_bed_umf`
+holds the same functions to 15 % (currently 4.51 %), with omit-∇P and ε-power
+controls required to fall *outside* the band.
+
+```
+FOLLOWUP: bench_sph_umf_wen_yu — promote packed_bed_seam's U_mf diagnostic into examples/bench_sph_umf_wen_yu/ with a pre-registered band transcribed from dev_couple_dem_cfd/examples/fluidized_bed_umf (15% vs Wen & Yu 1966), require both existing SeamMode probes (omit_pressure_grad, corrupt_eps_power) to fall outside that band as negative controls, exit nonzero on failure, and commit the sweep plot. Do not widen the band to make the SPH continuum pass; a recorded FAIL is the correct outcome if it fails.
+```
+
+### 3. Two-way interphase momentum conservation vs the analytic impulse
+
+`coupled_seam_system` (`seam.rs:188`–`:214`) already computes exactly the right
+quantity: the change in total gas momentum over a tick minus `−Σ F_drag·dt`,
+normalized. Momentum conservation is an *analytical* reference, not a correlation, so
+this is the cheapest strong gate available to the repository — and it is currently
+printed as `two-way momentum-exchange residual (diagnostic)` with no threshold.
+`dev_field_efvm`'s `cfd_ibm::coupling::apply_momentum_sink` is the shared kernel
+(atlas 0.856), so a band here also guards the sibling seam.
+
+```
+FOLLOWUP: bench_sph_cfd_momentum_closure — turn the existing mom_err diagnostic in crates/sph_cfd/src/seam.rs into a gated check in examples/bench_sph_cfd_momentum_closure/: assert the normalized two-way momentum residual stays at discretization round-off (band set from the analytic impulse identity, not from the observed value), sweep dt and parcel count to show the residual does not grow, and add a deliberately broken sink as a negative control.
+```
+
+### 4. Incipient granular entrainment vs a measured threshold-of-motion curve
+
+The drag-vs-submerged-weight criterion in `uniform_inflow_surface_seam` is the only
+original *granular* physics in the repository and has no reference of any kind.
+Threshold of motion under gas flow is well measured (Shields-type curves; Iversen &
+White 1982 for the low-pressure/aeolian regime relevant to plume-surface work), and a
+threshold velocity is a scalar observable — far more tractable than a crater trace.
+This is also the natural stepping stone toward the PSI goal: it validates the
+mobilization criterion before anything has to predict a crater.
+
+```
+FOLLOWUP: bench_sph_entrainment_threshold — add examples/bench_sph_entrainment_threshold/ validating uniform_inflow_surface_seam's drag-vs-submerged-weight entrainment criterion against a published threshold-of-motion correlation (Shields-type, and Iversen & White 1982 for the low-pressure regime), sweeping grain diameter and gravity; report the threshold friction velocity with a pre-registered band and a no-friction negative control. Cite the digitized source table in data/ with provenance, as data/metzger_2009_reference.md does.
+```
+
+### 5. Settled bed voidage vs a measured random-close-packing value
+
+`ε_bed` is read out of the settled SPH continuum (`read_sph_bed`, `seam.rs:52`) and
+then fed to the closure, where it enters as `ε³` — so a few per cent of voidage error
+is roughly a 10 % force error, making it the most leveraged single input in the whole
+force assembly. It is currently never compared to anything: `deposit_worst_err`
+checks only that the deposited per-cell field reproduces the bulk value the same code
+computed. Measured random-packing voidages for monodisperse spheres are a settled
+experimental quantity and bracket the configured intent from both sides — the
+`config.toml` comment already asserts a canonical `ε_bed = 0.40` — so a real band
+exists to be transcribed. The benchmark must commit the source values and their
+provenance in `data/` rather than taking them from this index: the standard anchors
+are random-close packing (Scott & Kilgour 1969, *J. Phys. D* 2:863) and random-loose
+packing (Onoda & Liniger 1990, *Phys. Rev. Lett.* 64:2727), and **neither has been
+checked against its paper in this repository**, so both are unverified pointers here,
+not evidence.
+
+```
+FOLLOWUP: bench_sph_settled_voidage — add examples/bench_sph_settled_voidage/ checking that the settled μ(I) SPH bed's mean voidage and deposited per-cell voidage field land inside the measured random-packing envelope for monodisperse spheres (random-loose to random-close), with a pre-registered band from the packing literature rather than from the configured rest_density, swept over spacing and settle_steps; record FAIL honestly if the continuum's rest_density simply dictates the answer, since that would itself be the finding.
+```
+
+### 6. Impinging-jet crater growth vs Metzger et al. (2009) — the actual PSI goal
+
+Blocked, correctly and explicitly, by
+`examples/packed_bed_seam/EXTERNAL_VALIDATION.md` and by the ineligibility audit.
+Listing it here is bookkeeping, not an invitation: it needs an axisymmetric nozzle
+case, matched gas and material, a ~100 s observation window, a crater-depth
+observable, and an adversarial wrong-coupling control evaluated on the same held-out
+series. `dev_soil_sph`'s own manifest names `footpad` and `defluidization` as "the
+load-bearing seeds for the future SPH-CFD plume-surface coupling", so the granular
+side has a starting point. Everything in #1–#5 should land first: a crater prediction
+resting on an unvalidated drag closure, an unvalidated entrainment threshold and an
+unvalidated voidage would not be worth reviewing even if it ran.
+
+```
+FOLLOWUP: bench_psi_crater_metzger2009 — build the geometry-matched impinging-jet case required by examples/packed_bed_seam/EXTERNAL_VALIDATION.md (axisymmetric 0.95 cm nitrogen pipe, 7.62 cm stand-off, 34 m/s, 200-600 um quartz, 100 s window, crater-depth-vs-time observable) with a digitized Metzger et al. (2009) Fig. 3 series committed under data/ with provenance and uncertainty, a pre-registered error metric frozen before inspection, and a wrong-coupling adversarial control. Blocked on FOLLOWUPs 1-5 and on a domain-expert review per that protocol; do not start it before the drag closure, entrainment threshold and voidage gates exist.
+```
+
+### 7. Prerequisite — nothing above can be measured while the repository will not build
+
+Not a physics gap, and already owned by the in-flight goal
+`ch-cfd-couplers-build-against-soil-main`, so it gets no competing follow-up. Flagged
+here because it is the reason every `Current result` field above reads
+`UNAVAILABLE (build)`, and because the deeper cause is structural rather than
+incidental: there is **no `Cargo.lock`** (it is in `.gitignore`), every dependency is
+`branch = "main"`, and the packed-bed smoke case is **not in CI** — CI runs only
+`cargo test --workspace` and the routed example. So the repository re-resolves five
+upstream tiers on every build with no pin and no executable case guarding the result.
+A validation index is only as durable as its ability to re-run, and this one
+currently cannot re-run at all. The corresponding verification gap is recorded in
+[`VERIFICATION.md`](VERIFICATION.md#missing-verification).
+
+---
+
+## Authorship and limits
+
+This index was compiled with AI assistance, as was the code and documentation it
+describes (see the `README.md` disclaimer). It changes no code, no configuration and
+no pass band; it reports exit codes captured directly from queue jobs `5892` and
+`5913` on 2026-11-28 and quotes the repository's own committed text for everything
+else. It is an inventory and an honest assessment, **not** domain-expert validation,
+and it does not authorize any scientific claim — least of all a plume-surface,
+crater, erosion or ejecta claim, which the repository's own external-evidence
+protocol continues to withhold.
