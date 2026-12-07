@@ -1,4 +1,4 @@
-# tag=gas_n2 gas=N2 H_cm=7.620 D_cm=0.7750 U_m_s=40.00 t_end=1.0000 host=Elizabeths-Mac-Mini-2
+# tag=gas_n2 gas=N2 H_cm=7.620 D_cm=0.7750 U_m_s=40.00 t_end=1.0000 host=Elizabeths-Mac-Mini
 r_m,z_rel_m,count
 0.002404,-0.037496,1
 0.006284,-0.035794,7

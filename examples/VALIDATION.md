@@ -613,3 +613,51 @@ granular SPH bed (`dev_soil_sph`). Executed in `--release` on
   [`gravity_sweep_scaling.png`](bench_metzger_scour/plots/gravity_sweep_scaling.png),
   [`resolution_convergence_and_window.png`](bench_metzger_scour/plots/resolution_convergence_and_window.png),
   and side-by-side MP4 [`metzger_scour_comparison.mp4`](bench_metzger_scour/plots/metzger_scour_comparison.mp4).
+
+### `bench_metzger_sweep` — Metzger et al. (2009, 2010) Gas, Height & Diameter Cratering Sweeps
+
+13 full 3-D volume-fraction SPH–CFD runs (`sph_cfd::volfrac`, Di Felice 1994 drag +
+`-V_p ∇p`, continuum μ(I) granular SPH `100–180 µm` quartz sand, never discrete DEM)
+sweeping gas species (`He, N₂, Ar, CO₂`), nozzle stand-off height (`H = 6.35–12.70 cm`),
+nozzle inner diameter (`D = 0.4572–1.02108 cm`), and jet velocity (`37–56 m/s`,
+including the Metzger 2009 Fig. 12 Ar `37 m/s` case) plus a severed-drag negative control.
+Executed in `--release` on **`Elizabeths-Mac-Mini`** and **`Elizabeths-Mac-Mini-2`**
+(`aarch64-apple-darwin`).
+
+- **Evidence tier:** Experiment (vector-digitised Metzger 2009 J. Aerosp. Eng. Fig. 14,
+  `arXiv:0906.0196v1`, 100% PDF vector extraction with audited inch-vs-cm unit provenance
+  in [`data/PROVENANCE.md`](bench_metzger_sweep/data/PROVENANCE.md), plus Fig. 12
+  `V = 9.67 t⁰·⁸⁵ mL`) + Metzger (2010, `arXiv:2104.10038`) scaling laws + morphology
+  check + mass conservation & severed-drag negative control.
+- **Measured results vs pre-registered pass bands (never relaxed):**
+  - **Crater shape (Gate 1 — FAIL, honest):** baseline `gas_n2` fits a piecewise inner
+    paraboloid + outer cone with **`R² = 0.989`** (`≥ 0.90`, **PASS**), `k = 0.90 cm⁻¹`,
+    beating a pure cone (`RMSE 0.147` vs `0.375 cm`, **PASS**), but outer slope at
+    `t = 1.0 s` is **`θ_outer = 56.7°`** vs `φ = 33.0° ± 8°` (**FAIL** — still in the
+    steep gas-supported inner-cup phase; wider `gas_ar` reaches `θ_outer = 31.6° ≈ φ`).
+  - **Height scaling `a ∝ H` (Gate 2 — FAIL, honest):** `a` increases from `2.52 cm`
+    (`H = 6.35 cm`) to `3.15 cm` (`12.70 cm`, peak `3.99 cm` at `10.16 cm`), giving
+    **`a ∝ H⁰·⁴⁴⁵`** (below `[0.65, 1.35]` — inviscid Euler lacks turbulent jet spreading).
+  - **Volumetric rate scaling `a³ b ∝ ρ v² D²` independent of `H` (Gate 3 — FAIL on `a³ b`,
+    PASS on `H`-independence):** `a³ b` gives **`p_H = +0.441`** (`|p_H| ≤ 0.50`, **PASS**),
+    `p_q = 1.605` (**FAIL**), and `p_D = 5.852` (**FAIL**, amplified by `a³` when small
+    `D = 0.457 cm` spans ~1 CFD cell). *Diagnostic cross-check:* direct volumetric rate
+    `dV/dt` yields **`dV/dt ∝ (ρ v²)¹·³⁰² D²·³⁴⁵ H⁻⁰·¹⁹⁵`** (all three exponents inside band).
+  - **Digitised Fig. 14 & Fig. 12 quantitative check (Gate 4 — FAIL, honest):**
+    `a(7.62 cm) = 2.783` vs `1.151 cm` (`2.42×`, **FAIL**); Ar `37 m/s` `V(1.0 s) = 50.30`
+    vs `9.67 mL` (`5.20×`, **FAIL**), consistent with inviscid Euler jet over-forcing in
+    `bench_metzger_scour`; `b vs ρ v²` (`0.87–5.64 s⁻¹`) closely tracks Fig. 14
+    (`0.26–6.97 s⁻¹`).
+  - **Conservation & negative control (Gate 5 — PASS):** bit-exact **`0.000e0`** mass
+    conservation across all 13 runs (raised SPH ceiling `z_dom_hi ≥ 0.50 m`);
+    `ctrl_severed` (`GranularDragLaw::Zero`): `d_max = 0.000 cm`, `0/6912` eroded.
+- **Overall verdict:** **FAIL (honest)** — conservation, control, inner paraboloid shape,
+  `b(ρv²)` trend, and `H`-independence of volumetric rate pass; absolute amplitude,
+  `a ∝ H` slope, and early-time outer-cone relaxation expose the need for turbulent jet
+  entrainment, longer `t_end` (`3–5 s`), and finer nozzle-core resolution at small `D`.
+- **Committed artifacts:** [`crater_shape_paraboloid_cone.png`](bench_metzger_sweep/plots/crater_shape_paraboloid_cone.png),
+  [`scaling_vs_metzger_fig14.png`](bench_metzger_sweep/plots/scaling_vs_metzger_fig14.png),
+  [`volumetric_rate_collapse.png`](bench_metzger_sweep/plots/volumetric_rate_collapse.png),
+  [`fig12_ar37_and_controls.png`](bench_metzger_sweep/plots/fig12_ar37_and_controls.png),
+  [`results_summary.json`](bench_metzger_sweep/results_summary.json), and
+  [`README.md`](bench_metzger_sweep/README.md).
