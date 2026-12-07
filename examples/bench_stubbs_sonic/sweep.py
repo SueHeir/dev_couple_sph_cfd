@@ -305,7 +305,7 @@ def main() -> None:
 
     # ── Plot 1: Underexpanded sonic jet centerline Mach profile (Gate 1) ─────
     fig, ax = plt.subplots(figsize=(7.0, 4.3))
-    ax.plot(ue_prof["s_over_deff"], ue_prof["mach"], "b-o", ms=3.5, lw=1.8, label="SPH-CFD Euler (HLLC+Minmod, NPR=3.5)")
+    ax.plot(ue_prof["s_over_deff"], ue_prof["mach"], "b-o", ms=3.5, lw=1.8, label=f"SPH-CFD Euler (HLLC+Minmod, NPR={ue['npr']:.1f})")
     ax.axhline(1.0, color="0.4", ls="--", lw=1.0, label="Sonic (M = 1)")
     xref = ue["xm_ref_crist_ashkenas"]
     ax.axvspan(0.75 * xref, 1.25 * xref, color="tab:green", alpha=0.18, label=f"Crist/Ashkenas ±25% ({xref:.2f} D)")
@@ -334,13 +334,14 @@ def main() -> None:
     ax1.legend(fontsize=8)
 
     m_grid = np.linspace(5.0, 8.8, 50)
-    ax2.plot(m_grid, m_grid / 5.2, "k:", lw=1.4, label="Linear $\\dot{V} \\propto \\dot{m}$ (p = 1.0)")
-    ax2.fill_between(m_grid, (m_grid / 5.2) ** 0.65, (m_grid / 5.2) ** 1.50, color="tab:green", alpha=0.14, label="Gate 2 band p ∈ [0.65, 1.50]")
-    ax2.plot(mdots, exp_y / exp_y[0], "ks-", lw=1.6, label=f"Stubbs (2024) (p={p_exp:.2f})")
-    ax2.plot(mdots, dvdt_h55 / max(dvdt_h55[0], 1e-9), "o-", color="tab:blue", lw=1.8, label=f"SPH-CFD h/D=55 (p={p_55:.2f})")
-    ax2.plot(mdots, dvdt_h70 / max(dvdt_h70[0], 1e-9), "s--", color="tab:orange", lw=1.8, label=f"SPH-CFD h/D=70 (p={p_70:.2f})")
+    ax2.plot(m_grid, m_grid / 8.5, "k:", lw=1.4, label="Linear $\\dot{V} \\propto \\dot{m}$ (p = 1.0)")
+    ax2.fill_between(m_grid, (m_grid / 8.5) ** 1.50, (m_grid / 8.5) ** 0.65, color="tab:green", alpha=0.14, label="Gate 2 band p ∈ [0.65, 1.50]")
+    ax2.plot(mdots, exp_y / exp_y[-1], "ks-", lw=1.6, label=f"Stubbs (2024) (p={p_exp:.2f})")
+    ax2.plot(mdots, dvdt_h55 / max(dvdt_h55[-1], 1e-9), "o-", color="tab:blue", lw=1.8, label="SPH-CFD h/D=55 (sub-thresh at 5.2 g/s)")
+    ax2.plot(mdots, dvdt_h70 / max(dvdt_h70[-1], 1e-9), "s--", color="tab:orange", lw=1.8, label="SPH-CFD h/D=70 (sub-thresh at 5.2 g/s)")
     ax2.set_xlabel("Nozzle mass flow rate $\\dot{m}$ [g/s]")
-    ax2.set_ylabel("Normalized erosion rate $\\dot{V} / \\dot{V}(5.2\\,\\mathrm{g/s})$")
+    ax2.set_ylabel("Normalized erosion rate $\\dot{V} / \\dot{V}(8.5\\,\\mathrm{g/s})$")
+    ax2.set_ylim(-0.05, 1.15)
     ax2.set_title("Normalized Mass-Flow Scaling (Stubbs & Mehta Eq. 21)")
     ax2.grid(True, alpha=0.3)
     ax2.legend(fontsize=8)
@@ -380,7 +381,9 @@ def main() -> None:
 
     # ── Plot 4: Height sweep, resolution convergence, and negative control ───
     fig, (ax1, ax2, ax3) = plt.subplots(1, 3, figsize=(13.5, 4.3))
-    ax1.plot(hds, d_hd_mm, "o-", color="tab:blue", lw=1.8, label=f"Depth at t={t_cmp_hd:.2f}s [mm]")
+    d_hd_05_mm = [float(np.interp(0.50, sims[n]["t_s"], sims[n]["depth_m"] * 1e3)) for n in hd_runs]
+    ax1.plot(hds, d_hd_05_mm, "o-", color="tab:blue", lw=1.8, label="Depth at t=0.50s [mm]")
+    ax1.plot(hds, d_hd_mm, "v:", color="tab:cyan", lw=1.4, label=f"Depth at t={t_cmp_hd:.2f}s (floor)")
     ax1_r = ax1.twinx()
     ax1_r.plot(hds, dvdt_hd, "s--", color="tab:red", lw=1.6, label="Sim dV/dt [cm³/s]")
     exp_hd_y = [rates_exp.get((8.5, h), (None, None))[0] for h in hds]

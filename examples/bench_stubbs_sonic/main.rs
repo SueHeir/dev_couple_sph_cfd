@@ -512,6 +512,7 @@ fn run_underexpanded_check(cfg: &RunArgs) {
         r_noz: R_NOZZLE,
     });
     app.add_update_system(underexpanded_plenum_system, MeshScheduleSet::PostUpdate);
+    app.prepare();
 
     // Measure effective staircased orifice diameter D_eff (quarter-circle -> multiply by 4)
     let d_eff = {

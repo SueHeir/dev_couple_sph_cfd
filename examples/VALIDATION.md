@@ -664,3 +664,51 @@ two-way SPH bed-reaction vehicle dynamics). Executed in `--release` on
   [`stage_a_crater_and_scaling.png`](bench_rocket_landing/plots/stage_a_crater_and_scaling.png),
   [`resolution_convergence_and_gates.png`](bench_rocket_landing/plots/resolution_convergence_and_gates.png),
   and [`stage_b_twoway_offset.png`](bench_rocket_landing/plots/stage_b_twoway_offset.png).
+
+---
+
+## Addendum (2026-12-07): First compressible sonic-jet crater gate — [`bench_stubbs_sonic`](bench_stubbs_sonic/README.md)
+
+Reproduces Stubbs's atmospheric sonic-nozzle cratering experiments (`D = 4.93 mm`,
+`ṁ = 5.2 / 7.0 / 8.5 g/s`, `h/D = 25–80`, `101.3 kPa`, `600–850 µm` quartz sand,
+`ρ_b = 1650 kg/m³`) against digitized primary `d(t)`, `V(t)`, and `dV/dt` curves
+from **Stubbs (PhD 2024, Auburn ETD `10415/9325`, Ch. 2 & Ch. 5 Figs. 5.1, 5.13,
+5.16, 5.17)** and **Stubbs & Mehta (NASA NTRS `20250011216`, Sec. IV.A Fig. 7)**
+(also documenting a verified `1000×` y-axis exponent typo in NTRS Fig. 7 vs.
+Stubbs 2024 Fig. 5.17; AIAA J. **63**(3):1062 paywalled) using 3-D
+`sph_cfd::volfrac` (`LowMachPrecond::None`, HLLC + Minmod + TVD-RK3, Di Felice
+drag + `-V_p ∇p`) coupled to a continuum μ(I) SPH bed (`dev_soil_sph`). Executed
+in `--release` on **`Elizabeths-Mac-Mini-2`** (`aarch64-apple-darwin`).
+
+- **Evidence tier:** Experiment (digitized Stubbs 2024 Ch. 5 across `3 ṁ × 5 h/D`)
+  + empirical Mach-disk correlation (Crist 1966; Ashkenas & Sherman 1966) +
+  SPH/CFD convergence + severed-drag negative control.
+- **Measured results vs pre-registered pass bands (never relaxed):**
+  - **Underexpanded sonic Mach disk (Gate 1 — PASS):** `NPR = 15.0`, `M_max = 3.323`,
+    `x_M/D_eff = 2.686` vs Crist/Ashkenas–Sherman `2.547` (**`5.45%`** error `≤ 25%`),
+    `min_p = 19.6 kPa`, `n_nonphys = 0`.
+  - **Mass-flow scaling `dV/dt ∝ ṁ` (Gate 2 — FAIL, honest):** strictly monotonic at
+    both `55D` (`0.0 < 315.2 < 404.3 cm³/s`, linear `R² = 0.934`) and `70D`
+    (`0.0 < 332.2 < 383.0 cm³/s`, `R² = 0.883`), but `5.2 g/s` sits below the
+    continuum μ(I) bulk sheet-yield threshold (`0.0 cm³/s`), leaving the log-log
+    exponent undefined.
+  - **Absolute `dV/dt`, `d(t)`, `V(t)` & height sweep (Gates 3–5 — FAIL, honest):**
+    at `8.5 g/s, 55D`, `V(t)` tracks Stubbs Fig. 5.13 to **`28.4%`** rel RMSE (inside
+    the `50%` `V` sub-band) and `dV/dt` is nearly height-independent across `55–80D`
+    (**`CV = 9.45% ≤ 35%`**), with monotonic early depth `d(0.50 s) = 63.3 > 58.9 > 50.9 = 50.9 > 26.9 mm`;
+    above threshold (`7.0–8.5 g/s`) bulk shearing overpredicts `dV/dt` (`1.68–2.17×`)
+    and saturates `d(t)` at the `63.3 mm` bed floor by `t = 0.92 s`.
+  - **Resolution convergence & mass conservation (Gate 6 — FAIL on 1-parcel escape):**
+    SPH `0.04%` / CFD `0.00%` (floor-saturated at `t = 0.6 s`); bit-exact `0.000e0`
+    mass on 9/14 runs, `1.78e-4` (1/5625 parcel) on 4 runs, `1.52e-3` on `conv_sph_fine`.
+  - **Severed-drag negative control (Gate 7 — FAIL, honest `-V_p ∇p` finding):**
+    `GranularDragLaw::Zero` cuts crater volume **300×** (`265.9 → 0.88 cm³`) and depth
+    **22×** (`63.3 → 2.92 mm`), with `2.92 mm` indentation driven by stagnation `-V_p ∇p`.
+- **Overall verdict:** **FAIL (honest)** — Gate 1 passes (`5.45%`), `V(t)` at `8.5 g/s, 55D`
+  (`28.4%`) and `dV/dt` height-invariance (`CV = 9.45%`) match Stubbs, while continuum
+  μ(I) bulk-yield threshold blocks `5.2 g/s` and inviscid-jet bulk shearing saturates
+  the `7.2 cm` bed floor at `7.0–8.5 g/s`.
+- **Committed artifacts:** [`underexpanded_mach_disk.png`](bench_stubbs_sonic/plots/underexpanded_mach_disk.png),
+  [`mdot_scaling_vs_stubbs.png`](bench_stubbs_sonic/plots/mdot_scaling_vs_stubbs.png),
+  [`crater_dt_vt_vs_stubbs.png`](bench_stubbs_sonic/plots/crater_dt_vt_vs_stubbs.png),
+  [`height_sweep_and_convergence.png`](bench_stubbs_sonic/plots/height_sweep_and_convergence.png).

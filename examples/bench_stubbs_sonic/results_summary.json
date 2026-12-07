@@ -1,0 +1,153 @@
+{
+  "gates": {
+    "gate1_underexpanded_mach_disk": {
+      "pass": true,
+      "host": "Elizabeths-Mac-Mini-2",
+      "npr": 15.0,
+      "d_nozzle_m": 0.00493,
+      "d_eff_m": 0.004818,
+      "m_max": 3.32319,
+      "xm_over_deff": 2.68623,
+      "xm_ref_crist_ashkenas": 2.54745,
+      "rel_err": 0.05448,
+      "min_p_pa": 19640.855,
+      "min_rho": 0.711568,
+      "n_nonphys": 0,
+      "wall_s": 0.55,
+      "band": "M_max > 1.25, |x_M/D_eff - ref|/ref <= 25%, n_nonphys == 0"
+    },
+    "gate2_mdot_scaling": {
+      "pass": false,
+      "mdot_gs": [
+        5.2,
+        7.0,
+        8.5
+      ],
+      "dvdt_h55_cm3_s": [
+        0.0,
+        315.20391419369673,
+        404.2863950558967
+      ],
+      "dvdt_h70_cm3_s": [
+        0.0,
+        332.20909209310406,
+        383.04081953071073
+      ],
+      "mono_h55": true,
+      "mono_h70": true,
+      "r2_lin_h55": 0.9339547033343261,
+      "r2_lin_h70": 0.8832685845651811,
+      "p_pow_h55": NaN,
+      "p_pow_h70": NaN,
+      "exp_r2_lin": 0.9947720761935851,
+      "exp_p_pow": 2.0592125227486275,
+      "band": "monotonic, linear R^2 >= 0.90, power-law p in [0.65, 1.50]"
+    },
+    "gate3_absolute_dvdt": {
+      "pass": false,
+      "exp_mean_cm3_s": {
+        "5.2": 83.07777777777778,
+        "7.0": 153.28833333333333,
+        "8.5": 228.52
+      },
+      "exp_std_cm3_s": {
+        "5.2": 13.94117305583858,
+        "7.0": 13.814288999277359,
+        "8.5": 7.601940541730122
+      },
+      "rel_errs_h55": [
+        1.0,
+        1.0562811750863628,
+        0.7691510373529524
+      ],
+      "rel_errs_h70": [
+        1.0,
+        1.1672170664854082,
+        0.6761807261102342
+      ],
+      "band": "|dV/dt_sim - dV/dt_exp| / dV/dt_exp <= 50%"
+    },
+    "gate4_dt_vt_curves": {
+      "pass": false,
+      "d_rel_rmse_h55": 1.0930571403853684,
+      "d_rel_rmse_h70": 2.3298399536455388,
+      "v_rel_rmse_h55": 0.2840803875714352,
+      "v_rel_rmse_h70": 0.5043852425530284,
+      "log_fit_h55": {
+        "a_mm": 499.99999999679824,
+        "b_inv_s": 0.1790676107234608,
+        "r2": 0.7965705487504853
+      },
+      "log_fit_h70": {
+        "a_mm": 499.999999999993,
+        "b_inv_s": 0.15409262651602898,
+        "r2": 0.785527432511631
+      },
+      "band": "d rel_RMSE <= 35%, V rel_RMSE <= 50%, log R^2 >= 0.85"
+    },
+    "gate5_height_sweep": {
+      "pass": false,
+      "h_over_d": [
+        25,
+        40,
+        55,
+        70,
+        80
+      ],
+      "t_cmp_s": 0.92,
+      "depth_mm": [
+        63.308,
+        63.308,
+        63.308,
+        63.308,
+        63.308
+      ],
+      "dvdt_cm3_s": [
+        223.41403873405764,
+        253.8713903322312,
+        404.2863950558967,
+        431.1414493780508,
+        504.17169579593775
+      ],
+      "mono_depth": false,
+      "cv_dvdt_55_70_80": 0.09451801319451723,
+      "band": "monotonic d(h/D) decrease, CV(dV/dt) <= 35% over h/D=55..80"
+    },
+    "gate6_convergence_and_mass": {
+      "pass": false,
+      "t_conv_s": 0.6,
+      "d_sph_coarse_mm": 59.307,
+      "d_sph_med_mm": 63.308,
+      "d_sph_fine_mm": 63.28300000000001,
+      "sph_fine_med_rel_diff": 0.0003948948000251386,
+      "d_cfd_coarse_mm": 58.922000000000004,
+      "d_cfd_fine_mm": 63.308,
+      "cfd_fine_med_rel_diff": 0.0,
+      "max_rel_mass_err": 0.001515,
+      "per_run_max_rel_mass_err": {
+        "mdot5p2_h55D": 0.0,
+        "mdot7p0_h55D": 0.0001778,
+        "mdot8p5_h55D": 0.0001778,
+        "mdot5p2_h70D": 0.0,
+        "mdot7p0_h70D": 0.0,
+        "mdot8p5_h70D": 0.0,
+        "mdot8p5_h25D": 0.0001778,
+        "mdot8p5_h40D": 0.0001778,
+        "mdot8p5_h80D": 0.0,
+        "conv_sph_coarse": 0.0,
+        "conv_sph_fine": 0.001515,
+        "conv_cfd_coarse": 0.0,
+        "conv_cfd_fine": 0.0,
+        "ctrl_severed": 0.0
+      },
+      "band": "SPH & CFD fine-med <= 25%, max mass_err <= 1e-12"
+    },
+    "gate7_severed_drag_control": {
+      "pass": false,
+      "d_max_mm": 2.922,
+      "max_eroded": 108,
+      "band": "d_max < 1.0 mm and max_eroded == 0"
+    }
+  },
+  "overall_pass": false
+}
