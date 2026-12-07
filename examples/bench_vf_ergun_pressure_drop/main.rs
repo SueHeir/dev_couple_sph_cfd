@@ -189,7 +189,8 @@ fn run_packed_bed_case(
     // pressure guess to accelerate convergence to steady state.
     let ergun_law = PermeabilityLaw::Ergun { diameter: D_GRAIN };
     let g_flux = RHO_IN * u_in;
-    let dp_guess = compressible_darcy_forchheimer_dp(ergun_law, eps_bed, l_bed, g_flux, MU, t0, P_OUT);
+    let dp_guess =
+        compressible_darcy_forchheimer_dp(&ergun_law, eps_bed, l_bed, g_flux, MU, t0, P_OUT);
     {
         let mesh = cfd.get_resource_ref::<UniformMesh>().unwrap();
         let reg = cfd.get_resource_ref::<FieldRegistry>().unwrap();
@@ -263,8 +264,15 @@ fn run_packed_bed_case(
 
     // Exact compressible Ergun integral over the settled SPH bed using the
     // actual cell-by-cell deposited porosity profile (or equivalent uniform bed).
-    let dp_ergun =
-        compressible_darcy_forchheimer_dp(ergun_law, eps_bed, l_bed, mdot_actual, MU, t0, prim_dn.p);
+    let dp_ergun = compressible_darcy_forchheimer_dp(
+        &ergun_law,
+        eps_bed,
+        l_bed,
+        mdot_actual,
+        MU,
+        t0,
+        prim_dn.p,
+    );
     let rel_err = (dp_sim - dp_ergun).abs() / dp_ergun.abs().max(1e-30);
 
     BedDropResult {

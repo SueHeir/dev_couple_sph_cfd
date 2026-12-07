@@ -242,7 +242,7 @@ fn run_ergun_mpi_case(
     let ergun_law = PermeabilityLaw::Ergun { diameter: D_GRAIN };
     let g_flux = RHO_IN * u_in;
     let dp_guess =
-        compressible_darcy_forchheimer_dp(ergun_law, eps_bed, l_bed, g_flux, MU, t0, P_OUT);
+        compressible_darcy_forchheimer_dp(&ergun_law, eps_bed, l_bed, g_flux, MU, t0, P_OUT);
     {
         let mesh = cfd.get_resource_ref::<UniformMesh>().unwrap();
         let reg = cfd.get_resource_ref::<FieldRegistry>().unwrap();
@@ -328,7 +328,7 @@ fn run_ergun_mpi_case(
     let dp_sim = global_p[k_up] - global_p[k_dn];
     let mdot_actual = 0.5 * (global_rw[k_up] + global_rw[k_dn]);
     let dp_ergun = compressible_darcy_forchheimer_dp(
-        ergun_law,
+        &ergun_law,
         eps_bed,
         l_bed,
         mdot_actual,
