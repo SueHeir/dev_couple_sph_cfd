@@ -35,6 +35,7 @@ ROOT = Path(__file__).resolve().parent
 OUT_DIR = ROOT / "out"
 PLOTS_DIR = ROOT / "plots"
 PLOTS_DIR.mkdir(parents=True, exist_ok=True)
+H_BED = 0.40
 
 
 def load_csv(path: Path):
@@ -188,7 +189,7 @@ def evaluate_gates():
             "d_final_m": float(sa["depth_m"][-1]),
             "r_final_m": float(sa["radius_m"][-1]),
             "v_final_m3": float(sa["volume_m3"][-1]),
-            "floor_clearance_m": float(0.36 - np.max(sa["depth_m"])),
+            "floor_clearance_m": float(H_BED - np.max(sa["depth_m"])),
             "dvdt_mars_m3s": dvdt_mars,
             "metzger_fit": fit,
             "f_pad_max_n": float(np.max(sa["f_pad_z_n"])),
@@ -757,7 +758,7 @@ def render_videos_and_keyframes(vdir: Path, summary):
             ax_mach.plot(prof["x"], prof["z_bed"], color="#fde047", lw=1.8, alpha=0.85, zorder=6)
         draw_lander_overlay(ax_mach, lander, closeup=False)
         ax_mach.set_xlim(-0.60, 0.60)
-        ax_mach.set_ylim(-0.36, 1.32)
+        ax_mach.set_ylim(-H_BED, 1.32)
         ax_mach.set_aspect("equal", adjustable="box")
         ax_mach.set_xlabel("x [m]", color="#e2e8f0", fontsize=11)
         ax_mach.set_ylabel("z [m]", color="#e2e8f0", fontsize=11)
@@ -776,7 +777,7 @@ def render_videos_and_keyframes(vdir: Path, summary):
         ax_temp.scatter(sph["x"][free], sph["z"][free], s=10, c="#94a3b8", alpha=0.55, zorder=4)
         draw_lander_overlay(ax_temp, lander, closeup=False)
         ax_temp.set_xlim(-0.60, 0.60)
-        ax_temp.set_ylim(-0.36, 1.15)
+        ax_temp.set_ylim(-H_BED, 1.15)
         ax_temp.set_xlabel("x [m]", color="#e2e8f0", fontsize=10)
         ax_temp.set_ylabel("z [m]", color="#e2e8f0", fontsize=10)
         ax_temp.set_title("Plume Temperature [K] & Gas Velocity Vectors", color="#f8fafc", fontsize=11.5, fontweight="bold")
@@ -837,7 +838,7 @@ def render_videos_and_keyframes(vdir: Path, summary):
             ax_c.plot(prof["x"], prof["z_bed"], color="#fde047", lw=2.5, label="Extracted crater surface", zorder=7)
         draw_lander_overlay(ax_c, lander, closeup=True)
         ax_c.set_xlim(-0.56, 0.56)
-        ax_c.set_ylim(-0.36, 0.42)
+        ax_c.set_ylim(-H_BED, 0.42)
         ax_c.set_aspect("equal", adjustable="box")
         ax_c.set_xlabel("x [m]", color="#e2e8f0", fontsize=13)
         ax_c.set_ylabel("z [m]", color="#e2e8f0", fontsize=13)
@@ -874,7 +875,7 @@ def render_videos_and_keyframes(vdir: Path, summary):
                 ax.plot(prof["x"], prof["z_bed"], color="#fde047", lw=1.3, zorder=6)
             draw_lander_overlay(ax, lander, closeup=False)
             ax.set_xlim(-0.60, 0.60)
-            ax.set_ylim(-0.36, 1.32)
+            ax.set_ylim(-H_BED, 1.32)
             ax.set_aspect("equal", adjustable="box")
             ax.tick_params(colors="#cbd5e1", labelsize=8)
             tag = "MECO" if not lander["nozzle_active"] else "Plume ON"

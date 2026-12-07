@@ -619,12 +619,14 @@ granular SPH bed (`dev_soil_sph`). Executed in `--release` on
 Headline PSI demonstration coupling a descending 3-D generic rocket lander with a
 hot underexpanded supersonic exhaust plume (`cfd_ibm::MovingBodyIbmPlugin` +
 `MovingNozzle`, $M_e = 2.0$, $T_0 = 1800\text{ K}$, $p_e/p_{\text{amb}} = 1.21$)
-to a continuum $\mu(I)$ granular SPH regolith-simulant bed (`dev_soil_sph`, $H_{\text{bed}} = 0.36\text{ m}$) via
+to a continuum $\mu(I)$ granular SPH regolith-simulant bed (`dev_soil_sph`, $H_{\text{bed}} = 0.40\text{ m}$) via
 volume-fraction coupling (`sph_cfd::volfrac`), with main engine cut-off at
 touchdown ($t_{\text{td}} = 0.60\text{ s}$) and 4 rigid SPH footpads penetrating
 the cratered bed (plus Stage B stretch: lateral offset $x_0 = +12\text{ cm}$ and
 two-way SPH bed-reaction vehicle dynamics). Executed in `--release` on
-**`elizabeth-hpc`** (`x86_64-unknown-linux-gnu`).
+**`mini-1`** (`aarch64-apple-darwin`, for `stage_a_sph_fine` and MPI `np = 1, 2, 4`)
+and **`elizabeth-hpc`** (`x86_64-unknown-linux-gnu`, via `qsub -q build` for the
+remaining runs after `mac-run` exited 75 with both Mac minis 4/4 occupied).
 
 - **Evidence tier:** Mixed — exact discrete conservation & MPI invariance, PSI
   crater-growth scaling laws (Metzger 2009/2010/2024; Stubbs & Mehta 2025),
@@ -633,30 +635,31 @@ two-way SPH bed-reaction vehicle dynamics). Executed in `--release` on
 - **Measured results vs pre-registered pass bands (never relaxed):**
   - **Gate 1 (Global mass/momentum/energy budgets incl. eroded grains & moving-IBM cover/uncover — PASS):**
     strictly time-accurate `budget` run (90 full RK3 steps) achieves bit-exact SPH mass err **`0.000e0`**
-    across all 9/9 runs (`Z_SPH_HI = 15.0 m`), drag-pair symmetry **`3.96e-15`** ($\le 10^{-12}$),
-    global gas mass closure **`5.56e-14`**, momentum closure **`2.70e-15`**, and energy closure
-    **`1.01e-15`** (all $\le 10^{-12}$), with active moving-IBM cell transitions **`n_covered = 36`**, **`n_fresh = 36`**.
+    across all 9/9 runs (`Z_SPH_HI = 15.0 m`), drag-pair symmetry **`4.60e-15`** ($\le 10^{-12}$),
+    global gas mass closure **`1.11e-13`**, momentum closure **`2.70e-14`**, and energy closure
+    **`5.72e-15`** (all $\le 10^{-12}$), with active moving-IBM cell transitions **`n_covered = 36`**, **`n_fresh = 32`**.
   - **Gate 2 (Crater scaling & footpad touchdown — PASS):** smooth sub-cell tent-kernel
-    crater growth ($d_{\text{td}} = 32.64\text{ cm}$, $d_{\text{final}} = 33.14\text{ cm}$); Metzger fit
-    $d = a\ln(bt+1)$ gives $a = 27.60\text{ cm}$, $b = 4.05\text{ s}^{-1}$,
-    **$R^2 = 0.992 \ge 0.85$**; Mars/Earth gravity scaling $dV/dt \propto g^p$
-    gives **$p = -1.062 \in [-1.50, -0.50]$** (vs theoretical $-1.00$; $d_{\text{Mars}} = 32.64\text{ cm} > d_{\text{Earth}} = 14.68\text{ cm}$);
-    post-touchdown footpad reaction $F_{\text{pad,post-td,max}} = 489.7\text{ N}$ ($94.7\text{ N}$ sustained at rest).
+    crater growth ($d_{\text{td}} = 30.31\text{ cm}$, $d_{\text{final}} = 30.50\text{ cm}$,
+    minimum floor clearance **`7.34 cm`** at $H_{\text{bed}} = 40\text{ cm}$, zero centerline floor saturation);
+    Metzger fit $d = a\ln(bt+1)$ gives $a = 22.48\text{ cm}$, $b = 5.41\text{ s}^{-1}$,
+    **$R^2 = 0.993 \ge 0.85$**; Mars/Earth gravity scaling $dV/dt \propto g^p$
+    gives **$p = -0.889 \in [-1.50, -0.50]$** (vs theoretical $-1.00$; $d_{\text{Mars}} = 30.31\text{ cm} > d_{\text{Earth}} = 15.78\text{ cm}$);
+    post-touchdown footpad reaction $F_{\text{pad,post-td,max}} = 396.6\text{ N}$ ($107.3\text{ N}$ sustained at rest).
   - **Gate 3 (CFD & SPH convergence — PASS):** all 5 convergence runs start hydrostatically settled
     (`n_eroded(t=0) = 0`) and complete to final post-TD $t = 0.85\text{ s}$; CFD (`18/24/30`)
-    $d = [31.43, 33.14, 33.00]\text{ cm}$ ($\Delta d = 0.43\%$), $\Delta R = 12.8\%$; SPH (`4.5/3.6/3.0 cm`)
-    $d = [35.80, 33.14, 27.51]\text{ cm}$ ($\Delta d = 17.0\%$), $\Delta R = 10.0\%$ (all $\le 25\%$).
+    $d = [32.51, 30.50, 32.30]\text{ cm}$ ($\Delta d = 5.91\%$), $\Delta R = 18.4\%$; SPH (`4.5/3.6/3.0 cm`)
+    $d = [35.80, 30.50, 26.31]\text{ cm}$ ($\Delta d = 13.7\%$), $\Delta R = 6.90\%$ (all $\le 25\%$).
   - **Gate 4 (Positivity — PASS):** 9/9 runs strictly positive
-    ($\min\rho = 8.54\times 10^{-4}\text{ kg/m}^3$, $\min p = 321.0\text{ Pa}$,
-    $\min T = 231.7\text{ K}$, $0$ NaNs).
-  - **Gate 5 (MPI 1/2/4-rank invariance — PASS):** max rel diff **`2.84e-13`**
-    ($\le 10^{-11}$) across all 7 conserved gas, nozzle, drag, and pressure-gradient metrics.
-  - **Negative control (Severed coupling — PASS):** $d_{\text{pre-td}} = 0.256\text{ cm} < 1.0\text{ cm}$,
-    $F_{\text{pad,max}} = 583.2\text{ N}$, mass err `0.000e0`.
-  - **Stage B stretch (Two-way dynamics + $+12\text{ cm}$ lateral offset, $t_{\text{end}} = 1.15\text{ s}$ — PASS):**
-    $F_{\text{pad,max}} = 416.1\text{ N} > mg = 130.6\text{ N}$, actively braking
-    $v_z$ from $-0.467\text{ m/s}$ (rebound $+0.191\text{ m/s}$) and settling to **`-0.00045 m/s`**
-    at $z_{\text{pad}} = -0.73\text{ cm}$ with $F_{\text{pad,final}} = 114.8\text{ N}$ supporting lander weight.
+    ($\min\rho = 9.42\times 10^{-4}\text{ kg/m}^3$, $\min p = 256.0\text{ Pa}$,
+    $\min T = 232.5\text{ K}$, $0$ NaNs).
+  - **Gate 5 (MPI 1/2/4-rank invariance — PASS):** max rel diff **`1.07e-12`**
+    ($\le 10^{-11}$) across all 7 conserved gas, nozzle, drag, and pressure-gradient metrics (`mini-1`).
+  - **Negative control (Severed coupling — PASS):** $d_{\text{pre-td}} = 0.364\text{ cm} < 1.0\text{ cm}$,
+    $F_{\text{pad,max}} = 628.8\text{ N}$, mass err `0.000e0`.
+  - **Stage B stretch (Two-way dynamics + $+12\text{ cm}$ lateral offset, $t_{\text{end}} = 1.20\text{ s}$ — PASS):**
+    $F_{\text{pad,max}} = 369.3\text{ N} > mg = 130.6\text{ N}$, actively braking
+    $v_z$ from $-0.467\text{ m/s}$ (rebound $+0.105\text{ m/s}$) and settling to **`-0.00416 m/s`**
+    at $z_{\text{pad}} = -1.36\text{ cm}$ with $F_{\text{pad,final}} = 128.1\text{ N}$ ($98.1\%\,mg$) supporting lander weight.
 - **Overall verdict:** **7 / 7 PASS** (zero relaxed pass bands, zero wall-cap truncations).
 - **Committed artifacts:** 1080p MP4s [`rocket_landing_1080p.mp4`](bench_rocket_landing/plots/rocket_landing_1080p.mp4)
   and [`crater_closeup_1080p.mp4`](bench_rocket_landing/plots/crater_closeup_1080p.mp4),
