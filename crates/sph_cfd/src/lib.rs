@@ -34,9 +34,10 @@ pub mod prelude {
     pub use crate::volfrac::{
         apply_sph_volfrac_forces_system, assemble_granular_exchange_global_with_dt,
         assemble_granular_exchange_with_dt, couple_sph_cfd_volfrac, export_sph_points,
-        extract_sph_peri_points, granular_drag_source_system, import_sph_forces, settle_sph_subapp,
-        solve_point_implicit_granular_speed, GranularDragConfig, GranularDragLaw,
-        GranularDragPlugin, PointGranularDrag, SphNs, SphVolFracForces, SphVolFracSpec,
-        VolFracCouplePhase,
+        extract_sph_peri_points, granular_drag_source_system, import_sph_forces,
+        pipe_jet_nozzle_bc_system, settle_sph_subapp, solve_point_implicit_granular_speed,
+        GranularDragConfig, GranularDragLaw, GranularDragPlugin, PipeJetNozzleBc,
+        PipeJetNozzleConfig, PipeJetNozzlePlugin, PointGranularDrag, SphNs, SphVolFracForces,
+        SphVolFracSpec, VolFracCouplePhase,
     };
 }

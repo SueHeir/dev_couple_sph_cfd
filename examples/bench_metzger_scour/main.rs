@@ -17,7 +17,6 @@
 //! forcing acting on the μ(I) continuum SPH granular bed.
 
 use std::any::TypeId;
-use std::f64::consts::PI;
 use std::fs::{self, File};
 use std::io::{BufWriter, Write};
 use std::path::PathBuf;
@@ -34,7 +33,6 @@ use field_core::{
 };
 use grass_app::prelude::*;
 use grass_multi::SubApps;
-use grass_scheduler::Res;
 use sph_cfd::volfrac::*;
 use sph_core::prelude::*;
 
@@ -191,122 +189,6 @@ fn parse_args() -> RunArgs {
         i += 1;
     }
     cfg
-}
-
-// ─── Sub-cell area-weighted circular pipe-jet boundary condition on ZHi ──────
-
-#[derive(Clone, Debug)]
-struct PipeJetNozzleBc {
-    /// Target exit velocity [m/s] (downward along -z).
-    u_jet: f64,
-    /// Static temperature [K].
-    t_jet: f64,
-    /// Precomputed per-(ix, iy) area-overlap fraction normalized to conserve
-    /// exact jet momentum flux `ρ U_e² A_pipe` on any Cartesian grid.
-    vel_scale: Vec<f64>,
-    nx: usize,
-    ny: usize,
-}
-
-impl PipeJetNozzleBc {
-    fn new(
-        mesh: &UniformMesh,
-        dx: f64,
-        dy: f64,
-        u_jet: f64,
-        r_pipe: f64,
-        t_jet: f64,
-        half_window: bool,
-    ) -> Self {
-        let [nx, ny, _nz] = mesh.dims();
-        let ng = mesh.n_ghost();
-        let mut frac = vec![0.0; nx * ny];
-        let nsub = 8usize;
-        let sub_w = 1.0 / ((nsub * nsub) as f64);
-        let mut mom_sum = 0.0;
-        for iy in 0..ny {
-            for ix in 0..nx {
-                let c = mesh.idx_raw(ix + ng, iy + ng, ng);
-                let ctr = mesh.cell_centroid(c);
-                let x0 = ctr[0] - 0.5 * dx;
-                let y0 = ctr[1] - 0.5 * dy;
-                let mut f = 0.0;
-                for sy in 0..nsub {
-                    let yy = y0 + (sy as f64 + 0.5) * dy / (nsub as f64);
-                    for sx in 0..nsub {
-                        let xx = x0 + (sx as f64 + 0.5) * dx / (nsub as f64);
-                        if xx * xx + yy * yy <= r_pipe * r_pipe {
-                            f += sub_w;
-                        }
-                    }
-                }
-                frac[iy * nx + ix] = f;
-                mom_sum += f * f * dx * dy;
-            }
-        }
-        // Target area of pipe inside domain (full circle or half circle for half-window)
-        let a_target = if half_window {
-            0.5 * PI * r_pipe * r_pipe
-        } else {
-            PI * r_pipe * r_pipe
-        };
-        let norm = if mom_sum > 0.0 {
-            (a_target / mom_sum).sqrt()
-        } else {
-            1.0
-        };
-        let vel_scale: Vec<f64> = frac.into_iter().map(|f| (f * norm).min(1.5)).collect();
-        Self {
-            u_jet,
-            t_jet,
-            vel_scale,
-            nx,
-            ny,
-        }
-    }
-}
-
-/// Apply circular pipe-jet subsonic inflow on `ZHi` ghost cells where the pipe
-/// overlaps the top boundary (runs in `MeshScheduleSet::Boundary` after
-/// `VolumeAveragedBoundaryPlugin` sets the ambient `BackPressureOutlet`).
-fn pipe_jet_nozzle_bc_system(
-    mesh: Res<UniformMesh>,
-    reg: Res<FieldRegistry>,
-    eos_res: Res<EosResource>,
-    nozzle: Res<PipeJetNozzleBc>,
-) {
-    let mut state = reg.expect_mut::<CfdState>("CfdState");
-    let por = reg.expect::<PorosityField>("PorosityField");
-    let eos = eos_res.0.as_ref();
-    let [_, _, nz] = mesh.dims();
-    let ng = mesh.n_ghost();
-    for iy in 0..nozzle.ny {
-        for ix in 0..nozzle.nx {
-            let scale = nozzle.vel_scale[iy * nozzle.nx + ix];
-            if scale <= 1e-6 {
-                continue;
-            }
-            let c_int = mesh.idx_raw(ix + ng, iy + ng, ng + nz - 1);
-            let eps = por.eps[c_int].clamp(1e-6, 1.0);
-            let u_intr = state.u[c_int] * (1.0 / eps);
-            let p_ext = eos.pressure(&u_intr).max(0.5 * P_AMB);
-            let rho = p_ext / (R_GAS * nozzle.t_jet);
-            let w_jet = -nozzle.u_jet * scale;
-            let ghost_intr = eos.prim_to_cons(&PrimVar::new(
-                rho,
-                0.0,
-                0.0,
-                w_jet,
-                p_ext,
-                nozzle.t_jet,
-            ));
-            let ghost_eps = ghost_intr * eps;
-            for g in 0..ng {
-                let c_ghost = mesh.idx_raw(ix + ng, iy + ng, ng + nz + g);
-                state.u[c_ghost] = ghost_eps;
-            }
-        }
-    }
 }
 
 // ─── SPH granular bed builder ────────────────────────────────────────────────
@@ -766,7 +648,12 @@ fn main() {
         let m = UniformMesh::from_config(&cfg_mesh);
         let dx = (2.0 * HALF_XY) / (cfg.nx as f64);
         let dy = (HALF_XY - y_lo) / (ny as f64);
-        PipeJetNozzleBc::new(&m, dx, dy, cfg.u_jet, R_PIPE, T_AMB, cfg.half_window)
+        PipeJetNozzleBc::new(
+            &m,
+            dx,
+            dy,
+            PipeJetNozzleConfig::subsonic(cfg.u_jet, R_PIPE, T_AMB, P_AMB, cfg.half_window),
+        )
     };
     let mut cfd = App::new();
     cfd.add_plugins(FieldDefaultPlugins { mesh: cfg_mesh })

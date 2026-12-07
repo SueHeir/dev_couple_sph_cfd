@@ -62,6 +62,11 @@ use grass_scheduler::prelude::*;
 use grass_scheduler::{Res, ResMut};
 use sph_core::prelude::*;
 
+pub mod nozzle;
+pub use nozzle::{
+    pipe_jet_nozzle_bc_system, PipeJetNozzleBc, PipeJetNozzleConfig, PipeJetNozzlePlugin,
+};
+
 pub use peri_cfd::boundary::{
     volume_averaged_boundary_system, BackPressureOutlet, CharacteristicFarField,
     CharacteristicInflowSpec, CharacteristicPressureOutlet, CharacteristicSubsonicInflow,
