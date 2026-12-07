@@ -55,7 +55,6 @@ const R_NOZZLE: f64 = 0.5 * D_NOZZLE;
 const A_NOZZLE: f64 = PI * R_NOZZLE * R_NOZZLE;
 
 /// Air thermodynamic constants (CITED: Stubbs 2024 Table 2.4).
-const GAMMA_AIR: f64 = 1.4;
 const R_AIR: f64 = 287.058;
 /// Ambient atmospheric pressure p_amb = 101.325 kPa (CITED: 101 kPa / 1 atm).
 const P_AMB: f64 = 101_325.0;
@@ -84,99 +83,6 @@ const BULK_MODULUS: f64 = 5.0e4;
 const HALF_XY: f64 = 0.10;
 /// Initial granular bed depth [m] (7.2 cm; avoids rigid-floor contact for d ≤ 5 cm).
 const H_BED: f64 = 0.072;
-
-// ─── Compressible nozzle exit thermodynamics ──────────────────────────────────
-
-#[allow(dead_code)]
-#[derive(Clone, Copy, Debug)]
-struct CompressibleNozzleState {
-    mdot_kg_s: f64,
-    mach_e: f64,
-    u_e: f64,
-    t_e: f64,
-    p_e: f64,
-    rho_e: f64,
-    p0_e: f64,
-    thrust_n: f64,
-    choked: bool,
-}
-
-impl CompressibleNozzleState {
-    /// Compute choked sonic exit state (`M_e = 1.0`, `u_e = const ≈ 313.8 m/s`) for
-    /// target mass flow `mdot_kg_s` through Stubbs's constant-area sonic nozzle
-    /// (`D = 4.93 mm`, `T_0 = 294 K`, `p_amb = 101.325 kPa`).
-    ///
-    /// Per Stubbs (2024, Tables 2.1 & 2.4) and Stubbs & Mehta (NASA NTRS 20250011216,
-    /// Sec. IV.A Eq. 21), all three atmospheric operating points (`30/40/50 psia`,
-    /// `ṁ = 5.2/7.0/8.5 g/s`) operate with a choked sonic exit (`M_e = 1`, `T_e = 245 K`,
-    /// `u_e ≈ 314 m/s = const`), so exit momentum thrust scales linearly with mass flow
-    /// (`J = ṁ u_e ∝ ṁ`). For `ṁ <= ṁ*(p_amb)`, the exit static pressure is `p_amb` with
-    /// effective sonic discharge area `A_eff = ṁ / (ρ* u*) <= A_nozzle`; for
-    /// `ṁ > ṁ*(p_amb)`, the exit is underexpanded (`p_e > p_amb`).
-    fn from_mdot(mdot_kg_s: f64, d_noz: f64, p_amb: f64, t0: f64) -> Self {
-        let area = 0.25 * PI * d_noz * d_noz;
-        let g = GAMMA_AIR;
-        let mach_e = 1.0;
-        let factor = 1.0 + 0.5 * (g - 1.0) * mach_e * mach_e;
-        let t_e = t0 / factor;
-        let a_e = (g * R_AIR * t_e).sqrt();
-        let u_e = mach_e * a_e;
-        let rho_sonic_amb = p_amb / (R_AIR * t_e);
-        let mdot_ideal_amb = rho_sonic_amb * u_e * area;
-        let (p_e, rho_e, thrust_n) = if mdot_kg_s <= mdot_ideal_amb {
-            (p_amb, rho_sonic_amb, mdot_kg_s * u_e)
-        } else {
-            let p_e = p_amb * (mdot_kg_s / mdot_ideal_amb);
-            let rho_e = p_e / (R_AIR * t_e);
-            let thrust_n = mdot_kg_s * u_e + (p_e - p_amb) * area;
-            (p_e, rho_e, thrust_n)
-        };
-        let p0_e = p_e * factor.powf(g / (g - 1.0));
-        Self {
-            mdot_kg_s,
-            mach_e,
-            u_e,
-            t_e,
-            p_e,
-            rho_e,
-            p0_e,
-            thrust_n,
-            choked: true,
-        }
-    }
-
-    /// Compute choked sonic exit state for a given nozzle pressure ratio `npr = p0 / p_amb`.
-    fn from_npr(npr: f64, d_noz: f64, p_amb: f64, t0: f64) -> Self {
-        let area = 0.25 * PI * d_noz * d_noz;
-        let g = GAMMA_AIR;
-        let crit = (0.5 * (g + 1.0)).powf(g / (g - 1.0));
-        let p0_e = npr * p_amb;
-        let (mach_e, p_e, choked) = if npr >= crit {
-            (1.0, p0_e / crit, true)
-        } else {
-            let m2 = (2.0 / (g - 1.0)) * (npr.powf((g - 1.0) / g) - 1.0).max(0.0);
-            (m2.sqrt(), p_amb, false)
-        };
-        let factor = 1.0 + 0.5 * (g - 1.0) * mach_e * mach_e;
-        let t_e = t0 / factor;
-        let a_e = (g * R_AIR * t_e).sqrt();
-        let u_e = mach_e * a_e;
-        let rho_e = p_e / (R_AIR * t_e);
-        let mdot_kg_s = rho_e * u_e * area;
-        let thrust_n = mdot_kg_s * u_e + (p_e - p_amb) * area;
-        Self {
-            mdot_kg_s,
-            mach_e,
-            u_e,
-            t_e,
-            p_e,
-            rho_e,
-            p0_e,
-            thrust_n,
-            choked,
-        }
-    }
-}
 
 // ─── CLI configuration ───────────────────────────────────────────────────────
 
@@ -308,148 +214,6 @@ fn parse_args() -> RunArgs {
         i += 1;
     }
     cfg
-}
-
-// ─── Momentum-conserving compressible sonic-jet BC on ZHi ─────────────────────
-
-#[derive(Clone, Debug)]
-struct SonicNozzleBc {
-    noz: CompressibleNozzleState,
-    /// Per-(ix, iy) velocity scale factor normalized so the discrete Cartesian
-    /// patch delivers exact compressible thrust `J = mdot * u_e + (p_e - p_amb) * A_e`.
-    vel_scale: Vec<f64>,
-    nx: usize,
-    ny: usize,
-}
-
-impl SonicNozzleBc {
-    fn new(mesh: &UniformMesh, dx: f64, dy: f64, noz: CompressibleNozzleState) -> Self {
-        let [nx, ny, _nz] = mesh.dims();
-        let ng = mesh.n_ghost();
-        let mut frac = vec![0.0; nx * ny];
-        let nsub = 16usize;
-        let sub_w = 1.0 / ((nsub * nsub) as f64);
-        let mut mom_sum = 0.0;
-        for iy in 0..ny {
-            for ix in 0..nx {
-                let c = mesh.idx_raw(ix + ng, iy + ng, ng);
-                let ctr = mesh.cell_centroid(c);
-                let x0 = ctr[0] - 0.5 * dx;
-                let y0 = ctr[1] - 0.5 * dy;
-                let mut f = 0.0;
-                for sy in 0..nsub {
-                    let yy = y0 + (sy as f64 + 0.5) * dy / (nsub as f64);
-                    for sx in 0..nsub {
-                        let xx = x0 + (sx as f64 + 0.5) * dx / (nsub as f64);
-                        if xx * xx + yy * yy <= R_NOZZLE * R_NOZZLE {
-                            f += sub_w;
-                        }
-                    }
-                }
-                frac[iy * nx + ix] = f;
-                mom_sum += f * f * dx * dy;
-            }
-        }
-        // Solve for `norm` so the discrete ZHi ghost patch delivers exact target
-        // compressible thrust `J = sum((rho_static * w_jet^2 + (p_static - P_AMB)) * dx * dy)`
-        // using the exact thermodynamic state applied in `sonic_nozzle_bc_system`.
-        let cp = GAMMA_AIR * R_AIR / (GAMMA_AIR - 1.0);
-        let eval_thrust = |norm: f64| -> f64 {
-            let mut j = 0.0;
-            for &f in &frac {
-                if f <= 0.0 {
-                    continue;
-                }
-                let s = (f * norm).min(1.0);
-                let w = noz.u_e * s;
-                let t_s = (T_STAG - 0.5 * w * w / cp).max(0.5 * noz.t_e);
-                let p_s = if noz.choked {
-                    P_AMB + (noz.p_e - P_AMB) * s
-                } else {
-                    P_AMB
-                };
-                let rho_s = p_s / (R_AIR * t_s);
-                j += (rho_s * w * w + (p_s - P_AMB)) * dx * dy;
-            }
-            j
-        };
-        let norm = if mom_sum > 0.0 {
-            let mut lo = 0.0_f64;
-            let mut hi = (noz.thrust_n / ((P_AMB / (R_AIR * T_STAG)) * noz.u_e * noz.u_e * mom_sum))
-                .sqrt()
-                .max(1.0)
-                * 2.0;
-            while eval_thrust(hi) < noz.thrust_n && hi < 1e6 {
-                hi *= 2.0;
-            }
-            for _ in 0..64 {
-                let mid = 0.5 * (lo + hi);
-                if eval_thrust(mid) < noz.thrust_n {
-                    lo = mid;
-                } else {
-                    hi = mid;
-                }
-            }
-            0.5 * (lo + hi)
-        } else {
-            1.0
-        };
-        let vel_scale: Vec<f64> = frac.into_iter().map(|f| (f * norm).min(1.0)).collect();
-        Self {
-            noz,
-            vel_scale,
-            nx,
-            ny,
-        }
-    }
-}
-
-/// Apply compressible sonic/transonic nozzle inflow on `ZHi` ghost cells.
-fn sonic_nozzle_bc_system(
-    mesh: Res<UniformMesh>,
-    reg: Res<FieldRegistry>,
-    eos_res: Res<EosResource>,
-    nozzle: Res<SonicNozzleBc>,
-) {
-    let mut state = reg.expect_mut::<CfdState>("CfdState");
-    let por = reg.expect::<PorosityField>("PorosityField");
-    let eos = eos_res.0.as_ref();
-    let [_, _, nz] = mesh.dims();
-    let ng = mesh.n_ghost();
-    let noz = nozzle.noz;
-    for iy in 0..nozzle.ny {
-        for ix in 0..nozzle.nx {
-            let scale = nozzle.vel_scale[iy * nozzle.nx + ix];
-            if scale <= 1e-6 {
-                continue;
-            }
-            let c_int = mesh.idx_raw(ix + ng, iy + ng, ng + nz - 1);
-            let eps = por.eps[c_int].clamp(1e-6, 1.0);
-            let w_jet = -noz.u_e * scale;
-            // Isentropic static temperature & density consistent with T_0 and w_jet
-            let cp = GAMMA_AIR * R_AIR / (GAMMA_AIR - 1.0);
-            let t_static = (T_STAG - 0.5 * w_jet * w_jet / cp).max(0.5 * noz.t_e);
-            let p_static = if noz.choked {
-                P_AMB + (noz.p_e - P_AMB) * scale
-            } else {
-                P_AMB
-            };
-            let rho_static = p_static / (R_AIR * t_static);
-            let ghost_intr = eos.prim_to_cons(&PrimVar::new(
-                rho_static,
-                0.0,
-                0.0,
-                w_jet,
-                p_static,
-                t_static,
-            ));
-            let ghost_eps = ghost_intr * eps;
-            for g in 0..ng {
-                let c_ghost = mesh.idx_raw(ix + ng, iy + ng, ng + nz + g);
-                state.u[c_ghost] = ghost_eps;
-            }
-        }
-    }
 }
 
 // ─── Underexpanded sonic free-jet Mach-disk verification (Gate 1) ─────────────
@@ -1034,7 +798,7 @@ fn main() {
     let nozzle_bc = {
         let m = UniformMesh::from_config(&cfg_mesh);
         let dx = (2.0 * HALF_XY) / (cfg.nx as f64);
-        SonicNozzleBc::new(&m, dx, dx, noz)
+        SonicNozzleBc::new(&m, dx, dx, SonicNozzleConfig::new(noz, R_NOZZLE))
     };
 
     let mut cfd = App::new();
@@ -1066,8 +830,7 @@ fn main() {
             viscous: false,
         }));
 
-    cfd.add_resource(nozzle_bc);
-    cfd.add_update_system(sonic_nozzle_bc_system, MeshScheduleSet::Boundary);
+    cfd.add_plugins(SonicNozzlePlugin::new(nozzle_bc));
 
     let sph = build_sph_bed_app(&cfg, h_jet);
     let sph_per_couple = ((cfg.couple_dt / cfg.dt_sph).round() as usize).max(1);
@@ -1356,9 +1119,9 @@ mod tests {
         let dx = 2.0 * HALF_XY / 24.0;
         let cp = GAMMA_AIR * R_AIR / (GAMMA_AIR - 1.0);
         for s in [s1, s2, s3] {
-            let bc = SonicNozzleBc::new(&mesh, dx, dx, s);
+            let bc = SonicNozzleBc::new(&mesh, dx, dx, SonicNozzleConfig::new(s, R_NOZZLE));
             let mut j_disc = 0.0;
-            for &sc in &bc.vel_scale {
+            for &sc in bc.vel_scale_grid() {
                 if sc <= 1e-6 {
                     continue;
                 }

@@ -41,6 +41,9 @@ use grass_scheduler::Res;
 
 use super::{PorosityField, R_GAS};
 
+/// Default ideal-gas ratio of specific heats for dry air (`γ = 1.4`).
+pub const GAMMA_AIR: f64 = 1.4;
+
 /// Threshold below which a top-face cell is considered outside the nozzle
 /// footprint and left to the ambient `ZHi` boundary condition.
 const ACTIVE_SCALE_EPS: f64 = 1e-6;
@@ -390,6 +393,458 @@ impl Plugin for PipeJetNozzlePlugin {
     }
 }
 
+// ─── Compressible sonic / transonic nozzle state & BC ────────────────────────
+
+/// Compressible exit thermodynamic state of a constant-area sonic/transonic
+/// circular nozzle.
+#[derive(Clone, Copy, Debug)]
+pub struct CompressibleNozzleState {
+    /// Target mass flow rate `ṁ` \[kg/s\].
+    pub mdot_kg_s: f64,
+    /// Exit Mach number `M_e` (`1.0` when choked).
+    pub mach_e: f64,
+    /// Exit jet velocity magnitude `u_e = M_e a_e` \[m/s\].
+    pub u_e: f64,
+    /// Exit static temperature `T_e` \[K\].
+    pub t_e: f64,
+    /// Exit static pressure `p_e` \[Pa\].
+    pub p_e: f64,
+    /// Exit static density `ρ_e` \[kg/m³\].
+    pub rho_e: f64,
+    /// Exit stagnation pressure `p_0` \[Pa\].
+    pub p0_e: f64,
+    /// Effective compressible thrust `J = ṁ u_e + (p_e - p_amb) A_e` \[N\].
+    pub thrust_n: f64,
+    /// Whether the nozzle exit is choked (`M_e = 1`).
+    pub choked: bool,
+    /// Ideal-gas ratio of specific heats `γ`.
+    pub gamma: f64,
+    /// Specific gas constant `R` \[J/(kg·K)\].
+    pub r_gas: f64,
+    /// Ambient static pressure `p_amb` \[Pa\].
+    pub p_amb: f64,
+    /// Stagnation temperature `T_0` \[K\].
+    pub t0: f64,
+}
+
+impl CompressibleNozzleState {
+    /// Compute a choked sonic exit state (`M_e = 1.0`) for target mass flow
+    /// `mdot_kg_s` through a constant-area circular nozzle of diameter `d_noz`
+    /// with arbitrary ideal-gas properties `(gamma, r_gas)`.
+    ///
+    /// For `ṁ <= ṁ*(p_amb)`, the exit static pressure equals `p_amb` with
+    /// momentum thrust `J = ṁ u_e`; for `ṁ > ṁ*(p_amb)`, the exit is
+    /// underexpanded (`p_e > p_amb`) with `J = ṁ u_e + (p_e - p_amb) A_e`.
+    pub fn from_mdot_gas(
+        mdot_kg_s: f64,
+        d_noz: f64,
+        p_amb: f64,
+        t0: f64,
+        gamma: f64,
+        r_gas: f64,
+    ) -> Self {
+        let area = 0.25 * PI * d_noz * d_noz;
+        let mach_e = 1.0;
+        let factor = 1.0 + 0.5 * (gamma - 1.0) * mach_e * mach_e;
+        let t_e = t0 / factor;
+        let a_e = (gamma * r_gas * t_e).sqrt();
+        let u_e = mach_e * a_e;
+        let rho_sonic_amb = p_amb / (r_gas * t_e);
+        let mdot_ideal_amb = rho_sonic_amb * u_e * area;
+        let (p_e, rho_e, thrust_n) = if mdot_kg_s <= mdot_ideal_amb {
+            (p_amb, rho_sonic_amb, mdot_kg_s * u_e)
+        } else {
+            let p_e = p_amb * (mdot_kg_s / mdot_ideal_amb);
+            let rho_e = p_e / (r_gas * t_e);
+            let thrust_n = mdot_kg_s * u_e + (p_e - p_amb) * area;
+            (p_e, rho_e, thrust_n)
+        };
+        let p0_e = p_e * factor.powf(gamma / (gamma - 1.0));
+        Self {
+            mdot_kg_s,
+            mach_e,
+            u_e,
+            t_e,
+            p_e,
+            rho_e,
+            p0_e,
+            thrust_n,
+            choked: true,
+            gamma,
+            r_gas,
+            p_amb,
+            t0,
+        }
+    }
+
+    /// Compute a choked sonic exit state for dry air (`γ = 1.4`, `R = R_GAS`).
+    pub fn from_mdot(mdot_kg_s: f64, d_noz: f64, p_amb: f64, t0: f64) -> Self {
+        Self::from_mdot_gas(mdot_kg_s, d_noz, p_amb, t0, GAMMA_AIR, R_GAS)
+    }
+
+    /// Compute a sonic or subsonic exit state for nozzle pressure ratio
+    /// `npr = p_0 / p_amb` with arbitrary ideal-gas properties `(gamma, r_gas)`.
+    pub fn from_npr_gas(
+        npr: f64,
+        d_noz: f64,
+        p_amb: f64,
+        t0: f64,
+        gamma: f64,
+        r_gas: f64,
+    ) -> Self {
+        let area = 0.25 * PI * d_noz * d_noz;
+        let crit = (0.5 * (gamma + 1.0)).powf(gamma / (gamma - 1.0));
+        let p0_e = npr * p_amb;
+        let (mach_e, p_e, choked) = if npr >= crit {
+            (1.0, p0_e / crit, true)
+        } else {
+            let m2 = (2.0 / (gamma - 1.0)) * (npr.powf((gamma - 1.0) / gamma) - 1.0).max(0.0);
+            (m2.sqrt(), p_amb, false)
+        };
+        let factor = 1.0 + 0.5 * (gamma - 1.0) * mach_e * mach_e;
+        let t_e = t0 / factor;
+        let a_e = (gamma * r_gas * t_e).sqrt();
+        let u_e = mach_e * a_e;
+        let rho_e = p_e / (r_gas * t_e);
+        let mdot_kg_s = rho_e * u_e * area;
+        let thrust_n = mdot_kg_s * u_e + (p_e - p_amb) * area;
+        Self {
+            mdot_kg_s,
+            mach_e,
+            u_e,
+            t_e,
+            p_e,
+            rho_e,
+            p0_e,
+            thrust_n,
+            choked,
+            gamma,
+            r_gas,
+            p_amb,
+            t0,
+        }
+    }
+
+    /// Compute a sonic or subsonic exit state for dry air (`γ = 1.4`, `R = R_GAS`).
+    pub fn from_npr(npr: f64, d_noz: f64, p_amb: f64, t0: f64) -> Self {
+        Self::from_npr_gas(npr, d_noz, p_amb, t0, GAMMA_AIR, R_GAS)
+    }
+}
+
+/// Configuration for [`SonicNozzleBc`].
+#[derive(Clone, Copy, Debug)]
+pub struct SonicNozzleConfig {
+    /// Target compressible exit thermodynamic state.
+    pub state: CompressibleNozzleState,
+    /// Circular nozzle inner radius `R_nozzle` \[m\].
+    pub r_nozzle: f64,
+    /// Nozzle axis horizontal center `[x_c, y_c]` \[m\] on the `ZHi` face.
+    pub center_xy: [f64; 2],
+    /// Sub-cell quadrature samples per horizontal axis (`nsub × nsub` points).
+    pub subcell_samples: usize,
+    /// Upper clamp on per-cell velocity scale `f * norm`.
+    pub max_vel_scale: f64,
+}
+
+impl SonicNozzleConfig {
+    /// Construct a centered circular sonic-nozzle configuration (`center_xy = [0.0, 0.0]`,
+    /// `16×16` sub-cell quadrature, `max_vel_scale = 1.0`).
+    pub fn new(state: CompressibleNozzleState, r_nozzle: f64) -> Self {
+        Self {
+            state,
+            r_nozzle,
+            center_xy: [0.0, 0.0],
+            subcell_samples: 16,
+            max_vel_scale: 1.0,
+        }
+    }
+}
+
+/// Momentum- and thrust-conserving sub-cell compressible sonic/transonic nozzle
+/// boundary condition on `ZHi`.
+///
+/// Solves via bisection for a velocity-scale normalization factor so that the
+/// discrete Cartesian ghost patch delivers exact compressible thrust
+/// `J = Σ (ρ_static w² + (p_static - p_amb)) dx dy = noz.thrust_n` using the
+/// exact isentropic static temperature and static pressure applied in
+/// [`sonic_nozzle_bc_system`].
+///
+/// Like [`PipeJetNozzleBc`], active columns are pre-packed into flat SoA arrays
+/// so [`SonicNozzleBc::apply`] performs zero heap allocations and writes
+/// disjoint ghost cells.
+#[derive(Clone, Debug)]
+pub struct SonicNozzleBc {
+    /// Compressible exit thermodynamic state.
+    pub noz: CompressibleNozzleState,
+    /// Dense per-`(ix, iy)` velocity scale (`iy * nx + ix`), length `nx * ny`.
+    vel_scale: Vec<f64>,
+    /// Precomputed interior top-layer cell index for each active column.
+    active_int_cells: Vec<usize>,
+    /// Precomputed `ZHi` ghost cell indices laid out as `k * ng + g`.
+    active_ghost_cells: Vec<usize>,
+    /// Precomputed velocity scale for each active column.
+    active_vel_scale: Vec<f64>,
+    /// Discrete compressible thrust delivered by the normalized patch \[N\].
+    discrete_thrust_n: f64,
+    nx: usize,
+    ny: usize,
+    ng: usize,
+}
+
+impl SonicNozzleBc {
+    /// Build a [`SonicNozzleBc`] for `mesh` with explicit horizontal cell
+    /// widths `dx`, `dy` and [`SonicNozzleConfig`].
+    pub fn new(mesh: &UniformMesh, dx: f64, dy: f64, cfg: SonicNozzleConfig) -> Self {
+        let [nx, ny, nz] = mesh.dims();
+        let ng = mesh.n_ghost();
+        let noz = cfg.state;
+        let nsub = cfg.subcell_samples.max(1);
+        let sub_w = 1.0 / ((nsub * nsub) as f64);
+        let r2 = cfg.r_nozzle * cfg.r_nozzle;
+        let [xc, yc] = cfg.center_xy;
+        let max_scale = cfg.max_vel_scale;
+
+        let mut frac = vec![0.0; nx * ny];
+        let mut mom_sum = 0.0;
+        for iy in 0..ny {
+            for ix in 0..nx {
+                let c = mesh.idx_raw(ix + ng, iy + ng, ng);
+                let ctr = mesh.cell_centroid(c);
+                let x0 = ctr[0] - 0.5 * dx;
+                let y0 = ctr[1] - 0.5 * dy;
+                let mut f = 0.0;
+                for sy in 0..nsub {
+                    let yy = y0 + (sy as f64 + 0.5) * dy / (nsub as f64) - yc;
+                    for sx in 0..nsub {
+                        let xx = x0 + (sx as f64 + 0.5) * dx / (nsub as f64) - xc;
+                        if xx * xx + yy * yy <= r2 {
+                            f += sub_w;
+                        }
+                    }
+                }
+                frac[iy * nx + ix] = f;
+                mom_sum += f * f * dx * dy;
+            }
+        }
+
+        // Solve for `norm` so the discrete ZHi ghost patch delivers exact target
+        // compressible thrust `J = sum((rho_static * w_jet^2 + (p_static - p_amb)) * dx * dy)`
+        // using the exact thermodynamic state applied in `sonic_nozzle_bc_system`.
+        let cp = noz.gamma * noz.r_gas / (noz.gamma - 1.0);
+        let eval_thrust = |norm: f64| -> f64 {
+            let mut j = 0.0;
+            for &f in &frac {
+                if f <= 0.0 {
+                    continue;
+                }
+                let s = (f * norm).min(max_scale);
+                let w = noz.u_e * s;
+                let t_s = (noz.t0 - 0.5 * w * w / cp).max(0.5 * noz.t_e);
+                let p_s = if noz.choked {
+                    noz.p_amb + (noz.p_e - noz.p_amb) * s
+                } else {
+                    noz.p_amb
+                };
+                let rho_s = p_s / (noz.r_gas * t_s);
+                j += (rho_s * w * w + (p_s - noz.p_amb)) * dx * dy;
+            }
+            j
+        };
+        let norm = if mom_sum > 0.0 {
+            let mut lo = 0.0_f64;
+            let mut hi = (noz.thrust_n
+                / ((noz.p_amb / (noz.r_gas * noz.t0)) * noz.u_e * noz.u_e * mom_sum))
+                .sqrt()
+                .max(1.0)
+                * 2.0;
+            while eval_thrust(hi) < noz.thrust_n && hi < 1e6 {
+                hi *= 2.0;
+            }
+            for _ in 0..64 {
+                let mid = 0.5 * (lo + hi);
+                if eval_thrust(mid) < noz.thrust_n {
+                    lo = mid;
+                } else {
+                    hi = mid;
+                }
+            }
+            0.5 * (lo + hi)
+        } else {
+            1.0
+        };
+        let discrete_thrust_n = eval_thrust(norm);
+        let vel_scale: Vec<f64> = frac.into_iter().map(|f| (f * norm).min(max_scale)).collect();
+
+        let mut active_int_cells = Vec::new();
+        let mut active_ghost_cells = Vec::new();
+        let mut active_vel_scale = Vec::new();
+        for iy in 0..ny {
+            for ix in 0..nx {
+                let scale = vel_scale[iy * nx + ix];
+                if scale <= ACTIVE_SCALE_EPS {
+                    continue;
+                }
+                let c_int = mesh.idx_raw(ix + ng, iy + ng, ng + nz - 1);
+                active_int_cells.push(c_int);
+                active_vel_scale.push(scale);
+                for g in 0..ng {
+                    active_ghost_cells.push(mesh.idx_raw(ix + ng, iy + ng, ng + nz + g));
+                }
+            }
+        }
+
+        Self {
+            noz,
+            vel_scale,
+            active_int_cells,
+            active_ghost_cells,
+            active_vel_scale,
+            discrete_thrust_n,
+            nx,
+            ny,
+            ng,
+        }
+    }
+
+    /// Horizontal mesh dimensions `(nx, ny)`.
+    #[inline]
+    pub fn dims(&self) -> (usize, usize) {
+        (self.nx, self.ny)
+    }
+
+    /// Number of ghost layers `ng` on `ZHi`.
+    #[inline]
+    pub fn n_ghost(&self) -> usize {
+        self.ng
+    }
+
+    /// Dense per-`(ix, iy)` velocity-scale grid (row-major `iy * nx + ix`).
+    #[inline]
+    pub fn vel_scale_grid(&self) -> &[f64] {
+        &self.vel_scale
+    }
+
+    /// Velocity scale for top-face cell `(ix, iy)`.
+    #[inline]
+    pub fn vel_scale(&self, ix: usize, iy: usize) -> f64 {
+        self.vel_scale[iy * self.nx + ix]
+    }
+
+    /// Number of active top-face columns overlapping the nozzle footprint.
+    #[inline]
+    pub fn n_active(&self) -> usize {
+        self.active_int_cells.len()
+    }
+
+    /// Contiguous SoA slice of active top-layer interior cell indices.
+    #[inline]
+    pub fn active_int_cells(&self) -> &[usize] {
+        &self.active_int_cells
+    }
+
+    /// Contiguous SoA slice of active `ZHi` ghost cell indices (`k * ng + g`).
+    #[inline]
+    pub fn active_ghost_cells(&self) -> &[usize] {
+        &self.active_ghost_cells
+    }
+
+    /// Contiguous SoA slice of active per-column velocity scales.
+    #[inline]
+    pub fn active_vel_scale(&self) -> &[f64] {
+        &self.active_vel_scale
+    }
+
+    /// Discrete compressible thrust delivered by the normalized `ZHi` patch \[N\].
+    #[inline]
+    pub fn discrete_thrust_n(&self) -> f64 {
+        self.discrete_thrust_n
+    }
+
+    /// Apply compressible sonic/transonic nozzle inflow directly to `state`
+    /// using `por` and `eos`. Performs zero heap allocations and writes
+    /// disjoint ghost cells.
+    pub fn apply(&self, state: &mut CfdState, por: &PorosityField, eos: &dyn Eos) {
+        let ng = self.ng;
+        let noz = self.noz;
+        let cp = noz.gamma * noz.r_gas / (noz.gamma - 1.0);
+        for (k, (&c_int, &scale)) in self
+            .active_int_cells
+            .iter()
+            .zip(self.active_vel_scale.iter())
+            .enumerate()
+        {
+            let eps = por.eps[c_int].clamp(1e-6, 1.0);
+            let w_jet = -noz.u_e * scale;
+            let t_static = (noz.t0 - 0.5 * w_jet * w_jet / cp).max(0.5 * noz.t_e);
+            let p_static = if noz.choked {
+                noz.p_amb + (noz.p_e - noz.p_amb) * scale
+            } else {
+                noz.p_amb
+            };
+            let rho_static = p_static / (noz.r_gas * t_static);
+            let ghost_intr = eos.prim_to_cons(&PrimVar::new(
+                rho_static,
+                0.0,
+                0.0,
+                w_jet,
+                p_static,
+                t_static,
+            ));
+            let ghost_eps = ghost_intr * eps;
+            let base = k * ng;
+            for g in 0..ng {
+                let c_ghost = self.active_ghost_cells[base + g];
+                state.u[c_ghost] = ghost_eps;
+            }
+        }
+    }
+}
+
+/// Apply compressible sonic/transonic nozzle inflow on `ZHi` ghost cells where
+/// the nozzle overlaps the top boundary.
+///
+/// Register in [`MeshScheduleSet::Boundary`] **after**
+/// [`super::VolumeAveragedBoundaryPlugin`] so ambient `ZHi` cells retain their
+/// outer boundary condition while active nozzle cells receive the compressible
+/// jet inflow state.
+pub fn sonic_nozzle_bc_system(
+    mesh: Res<UniformMesh>,
+    reg: Res<FieldRegistry>,
+    eos_res: Res<EosResource>,
+    nozzle: Res<SonicNozzleBc>,
+) {
+    debug_assert_eq!(mesh.dims()[0], nozzle.nx);
+    debug_assert_eq!(mesh.dims()[1], nozzle.ny);
+    debug_assert_eq!(mesh.n_ghost(), nozzle.ng);
+    let mut state = reg.expect_mut::<CfdState>("CfdState");
+    let por = reg.expect::<PorosityField>("PorosityField");
+    let eos = eos_res.0.as_ref();
+    nozzle.apply(&mut state, &por, eos);
+}
+
+/// GRASS [`Plugin`] that registers a [`SonicNozzleBc`] resource and schedules
+/// [`sonic_nozzle_bc_system`] in [`MeshScheduleSet::Boundary`].
+///
+/// Add this plugin **after** [`super::VolumeAveragedBoundaryPlugin`] so the
+/// nozzle inflow overwrites only the active `ZHi` footprint cells.
+#[derive(Clone, Debug)]
+pub struct SonicNozzlePlugin {
+    pub bc: SonicNozzleBc,
+}
+
+impl SonicNozzlePlugin {
+    pub fn new(bc: SonicNozzleBc) -> Self {
+        Self { bc }
+    }
+}
+
+impl Plugin for SonicNozzlePlugin {
+    fn build(&self, app: &mut App) {
+        app.add_resource(self.bc.clone());
+        app.add_update_system(sonic_nozzle_bc_system, MeshScheduleSet::Boundary);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -736,5 +1191,181 @@ mod tests {
             prim_amb.w.abs() < 1e-12 && (prim_amb.p - p_amb).abs() < 1e-6,
             "expected ambient w=0, p={p_amb}, got prim_amb={prim_amb:?}"
         );
+    }
+
+    #[test]
+    fn compressible_nozzle_state_choked_and_subsonic_npr() {
+        let d_noz = 4.93e-3;
+        let p_amb = 101_325.0;
+        let t0 = 294.0;
+
+        // Subsonic NPR < critical (~1.8929)
+        let sub = CompressibleNozzleState::from_npr(1.2, d_noz, p_amb, t0);
+        assert!(!sub.choked);
+        assert!(sub.mach_e > 0.0 && sub.mach_e < 1.0);
+        assert!((sub.p_e - p_amb).abs() < 1e-12);
+        assert!((sub.thrust_n - sub.mdot_kg_s * sub.u_e).abs() < 1e-12);
+
+        // Choked underexpanded NPR = 3.5
+        let choked = CompressibleNozzleState::from_npr(3.5, d_noz, p_amb, t0);
+        assert!(choked.choked);
+        assert!((choked.mach_e - 1.0).abs() < 1e-12);
+        assert!(choked.p_e > 1.8 * p_amb);
+        assert!((choked.t_e - t0 / 1.2).abs() < 1e-12);
+        let area = 0.25 * PI * d_noz * d_noz;
+        let expected_j = choked.mdot_kg_s * choked.u_e + (choked.p_e - p_amb) * area;
+        assert!((choked.thrust_n - expected_j).abs() / expected_j < 1e-14);
+    }
+
+    #[test]
+    fn sonic_nozzle_bc_conserves_discrete_thrust_and_porosity_scaling() {
+        let d_noz = 4.93e-3;
+        let r_noz = 0.5 * d_noz;
+        let p_amb = 101_325.0;
+        let t0 = 294.0;
+        let half_xy = 0.10;
+        let cfg_mesh = UniformMeshConfig {
+            nx: 24,
+            ny: 24,
+            nz: 32,
+            ng: 2,
+            bounds_lo: [-half_xy, -half_xy, -0.072],
+            bounds_hi: [half_xy, half_xy, 55.0 * d_noz],
+            ..Default::default()
+        };
+        let mesh = UniformMesh::from_config(&cfg_mesh);
+        let dx = 2.0 * half_xy / 24.0;
+        let eos = IdealGas::air();
+
+        // Check both adapted (p_e == p_amb) and underexpanded (p_e > p_amb) sonic states.
+        for noz in [
+            CompressibleNozzleState::from_mdot(5.2e-3, d_noz, p_amb, t0),
+            CompressibleNozzleState::from_mdot(8.5e-3, d_noz, p_amb, t0),
+            CompressibleNozzleState::from_npr(3.5, d_noz, p_amb, t0),
+        ] {
+            let bc = SonicNozzleBc::new(&mesh, dx, dx, SonicNozzleConfig::new(noz, r_noz));
+            assert!(bc.n_active() > 0);
+            let rel_err = (bc.discrete_thrust_n() - noz.thrust_n).abs() / noz.thrust_n;
+            assert!(
+                rel_err < 1e-9,
+                "discrete thrust mismatch: {} vs {} (rel={rel_err:.3e})",
+                bc.discrete_thrust_n(),
+                noz.thrust_n
+            );
+
+            // Disjoint ghost cells for GPU-safe writes.
+            let unique_ghosts: HashSet<usize> = bc.active_ghost_cells().iter().copied().collect();
+            assert_eq!(unique_ghosts.len(), bc.active_ghost_cells().len());
+
+            // Verify applied ghost-cell state reproduces exact discrete thrust.
+            let n_tot = mesh.n_cells_total();
+            let rho_amb = p_amb / (R_GAS * t0);
+            let u_amb = eos.prim_to_cons(&PrimVar::new(rho_amb, 0.0, 0.0, 0.0, p_amb, t0));
+            let mut state = CfdState {
+                u: vec![u_amb; n_tot],
+                u0: vec![u_amb; n_tot],
+                rhs: vec![ConsVar::ZERO; n_tot],
+            };
+            let mut por = PorosityField {
+                eps: vec![1.0; n_tot],
+                ..PorosityField::default()
+            };
+            bc.apply(&mut state, &por, &eos);
+
+            let ng = mesh.n_ghost();
+            let mut j_applied = 0.0;
+            for iy in 0..24 {
+                for ix in 0..24 {
+                    let cg = mesh.idx_raw(ix + ng, iy + ng, ng + 32);
+                    let prim = eos.cons_to_prim(&state.u[cg]);
+                    j_applied += (prim.rho * prim.w * prim.w + (prim.p - p_amb)) * dx * dx;
+                }
+            }
+            assert!(
+                (j_applied - noz.thrust_n).abs() / noz.thrust_n < 1e-9,
+                "applied thrust mismatch: {j_applied} vs {}",
+                noz.thrust_n
+            );
+
+            // Verify porosity scaling on active column 0.
+            let eps0 = 0.75;
+            let c_int0 = bc.active_int_cells()[0];
+            por.eps[c_int0] = eps0;
+            bc.apply(&mut state, &por, &eos);
+            let cg0 = bc.active_ghost_cells()[0];
+            let prim0 = eos.cons_to_prim(&(state.u[cg0] * (1.0 / eps0)));
+            assert!((prim0.w + noz.u_e * bc.active_vel_scale()[0]).abs() < 1e-10);
+        }
+    }
+
+    #[test]
+    fn sonic_nozzle_plugin_overwrites_footprint_after_ambient_boundary() {
+        let d_noz = 4.93e-3;
+        let r_noz = 0.5 * d_noz;
+        let p_amb = 101_325.0;
+        let t0 = 294.0;
+        let rho_amb = p_amb / (R_GAS * t0);
+        let cfg_mesh = UniformMeshConfig {
+            nx: 16,
+            ny: 16,
+            nz: 16,
+            ng: 2,
+            bounds_lo: [-0.08, -0.08, -0.05],
+            bounds_hi: [0.08, 0.08, 0.20],
+            ..Default::default()
+        };
+        let dx = 0.16 / 16.0;
+        let m = UniformMesh::from_config(&cfg_mesh);
+        let noz = CompressibleNozzleState::from_mdot(8.5e-3, d_noz, p_amb, t0);
+        let bc = SonicNozzleBc::new(&m, dx, dx, SonicNozzleConfig::new(noz, r_noz));
+
+        let mut bcs = BoundaryRegistry::default();
+        let outlet = BackPressureOutlet {
+            p_out: p_amb,
+            r_gas: R_GAS,
+        };
+        bcs.set(BoundarySide::XLo, outlet);
+        bcs.set(BoundarySide::XHi, outlet);
+        bcs.set(BoundarySide::YLo, outlet);
+        bcs.set(BoundarySide::YHi, outlet);
+        bcs.set(BoundarySide::ZLo, SlipWall);
+        bcs.set(BoundarySide::ZHi, outlet);
+
+        let mut app = App::new();
+        app.add_plugins(FieldDefaultPlugins { mesh: cfg_mesh })
+            .add_plugins(CfdStatePlugin::new(move |_x: Vec3| {
+                IdealGas::air().prim_to_cons(&PrimVar::new(rho_amb, 0.0, 0.0, 0.0, p_amb, t0))
+            }))
+            .add_plugins(IdealGasPlugin)
+            .add_plugins(PorosityPlugin::pure_gas())
+            .add_plugins(VolumeAveragedBoundaryPlugin::<UniformMesh>::new(bcs))
+            .add_plugins(SonicNozzlePlugin::new(bc.clone()));
+        app.prepare();
+        {
+            let reg = app.get_resource_ref::<FieldRegistry>().unwrap();
+            let mut por = reg.expect_mut::<PorosityField>("PorosityField");
+            por.eps.fill(1.0);
+        }
+        app.run();
+
+        let mesh = app.get_resource_ref::<UniformMesh>().unwrap();
+        let reg = app.get_resource_ref::<FieldRegistry>().unwrap();
+        let eos_res = app.get_resource_ref::<EosResource>().unwrap();
+        let eos = eos_res.0.as_ref();
+        let state = reg.expect::<CfdState>("CfdState");
+
+        for (&cg, &scale) in bc
+            .active_ghost_cells()
+            .iter()
+            .step_by(bc.n_ghost())
+            .zip(bc.active_vel_scale().iter())
+        {
+            let prim = eos.cons_to_prim(&state.u[cg]);
+            assert!((prim.w + noz.u_e * scale).abs() < 1e-10);
+        }
+        let ng = mesh.n_ghost();
+        let c_amb = mesh.idx_raw(ng, ng, ng + 16);
+        let prim_amb = eos.cons_to_prim(&state.u[c_amb]);
+        assert!(prim_amb.w.abs() < 1e-12 && (prim_amb.p - p_amb).abs() < 1e-6);
     }
 }
