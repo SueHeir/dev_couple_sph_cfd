@@ -79,6 +79,15 @@ pub use settle::{
     settle_sph_bed_hydrostatic, settle_sph_bed_hydrostatic_with_config, HydrostaticSettleConfig,
     HydrostaticSettleStats,
 };
+pub mod turbulence;
+pub use turbulence::{
+    assemble_volume_averaged_viscous_soa, clamp_porous_bed_eddy_viscosity,
+    damp_porous_bed_sst_state, max_volume_averaged_diffusive_lambda,
+    porous_bed_sst_damping_system, volume_averaged_turb_cfl_clamp_system,
+    volume_averaged_turb_viscous_system, VolumeAveragedTurbulenceConfig,
+    VolumeAveragedTurbulencePlugin, DEFAULT_BED_EPS_THRESHOLD, DEFAULT_DIFFUSIVE_CFL,
+    DEFAULT_POROUS_K_AMB, DEFAULT_POROUS_OMEGA_AMB,
+};
 
 pub use peri_cfd::boundary::{
     volume_averaged_boundary_system, BackPressureOutlet, CharacteristicFarField,
