@@ -1,29 +1,43 @@
-//! 1/2/4-Rank MPI Decomposition Invariance Gate (`bench_vf_mpi_coupled_drag`)
+//! 1/2/4/8-Rank MPI Decomposition Invariance Gate (`bench_vf_mpi_coupled_drag`)
 //! for volume-fraction SPH ↔ CFD coupling (`sph_cfd::volfrac`):
 //!
 //! 1. **Gate A (`ERGUN_MPI`, `ERGUN_PROFILE`)**: `bench_vf_ergun_pressure_drop`
 //!    settled granular SPH bed (`1 × 1 × 80`, decomposed `1×1×1`, `1×1×2`,
-//!    `1×1×4` cutting directly through the bed) across `Ergun`, `Gidaspow`,
-//!    `DiFelice`, `Trilinear`, and `QuadraticBSpline` at `Re_p ≈ 53` and
-//!    `Re_p ≈ 266`. Verifies:
+//!    `1×1×4`, `1×1×8` cutting directly through the bed) across `Ergun`,
+//!    `Gidaspow`, `DiFelice`, `Trilinear`, and `QuadraticBSpline` at
+//!    `Re_p ≈ 53` and `Re_p ≈ 266`. Verifies:
 //!    - Pressure drop `Δp` vs. exact compressible Ergun (`≤ 5.0%`);
 //!    - Exact global drag-pair symmetry `|Σ_c V_c S_mom,c + Σ_p F_drag,p| /
 //!      |Σ_p F_drag,p| ≤ 1e-13`;
-//!    - 1/2/4-rank decomposition invariance vs. serial for `Δp`, `F_drag_z`,
+//!    - 1/2/4/8-rank decomposition invariance vs. serial for `Δp`, `F_drag_z`,
 //!      `F_pgrad_z`, and the full axial pressure profile `p(z)` (`≤ 1e-11`).
 //!
 //! 2. **Gate B (`MOM_MPI`)**: `bench_vf_momentum_conservation` periodic 3-D
 //!    moving granular SPH cloud (`8 × 8 × 8` with `HaloPeriodicity::ALL`,
-//!    decomposed `1×1×1`, `2×1×1`, `2×2×1`) across all 6 cases (`Ergun`,
-//!    `Gidaspow`, `DiFelice` × `RK3`/`Euler` × `PointImplicit`/`Explicit` ×
-//!    `Trilinear`/`QuadraticBSpline`, plus the omit-`-V_p ∇p` negative control).
-//!    Verifies:
+//!    decomposed `1×1×1`, `2×1×1`, `2×2×1`, `2×2×2`) across all 6 cases
+//!    (`Ergun`, `Gidaspow`, `DiFelice` × `RK3`/`Euler` × `PointImplicit`/
+//!    `Explicit` × `Trilinear`/`QuadraticBSpline`, plus the omit-`-V_p ∇p`
+//!    negative control). Verifies:
 //!    - Global total momentum conservation `|ΔP_tot| / |P_tot,0| ≤ 1e-12`
 //!      (positive cases) and `≥ 1e-3` (negative control);
 //!    - Exact global drag-pair symmetry `≤ 1e-13`;
-//!    - 1/2/4-rank decomposition invariance vs. serial for `P_gas`, `P_solid`,
+//!    - 1/2/4/8-rank decomposition invariance vs. serial for `P_gas`, `P_solid`,
 //!      `F_drag`, and `F_pgrad` (`≤ 1e-11`).
+//!
+//! 3. **Gate C (`FLUIDIZE_MPI`)**: Active-SPH-stepping (`sph_substeps = 2 > 0`)
+//!    3-D fluidized granular SPH bed (`8 × 8 × 16`, `x`/`y` periodic, `z`
+//!    supercritical oblique inflow → pressure outlet, decomposed `1×1×1`,
+//!    `2×1×1`, `2×2×1`, `2×2×2`) exercising live `dev_soil_sph` Verlet
+//!    integration, constitutive stress, and `comm::exchange` particle migration
+//!    across all rank boundaries (`x`, `y`, and `z` on 8 ranks). Verifies:
+//!    - Live cross-rank particle migration (`n_migrated > 0` for `ranks ≥ 2`)
+//!      with exact global particle count conservation (`n_final == n_init`);
+//!    - Bed upward fluidization (`Δz_cm > 0`);
+//!    - Exact global drag-pair symmetry `≤ 1e-13`;
+//!    - 1/2/4/8-rank decomposition invariance vs. serial for `P_gas`, `P_solid`,
+//!      `F_drag`, `F_pgrad`, and free-bed center of mass `r_cm` (`≤ 1e-11`).
 
+use std::collections::HashSet;
 use std::f64::consts::PI;
 
 use cfd_boundary::{
@@ -689,6 +703,299 @@ fn run_momentum_mpi_case(
     ok
 }
 
+fn free_sph_stats_global(
+    parent: &App,
+    comm: &CommHandle,
+    box_len: [f64; 3],
+) -> (usize, [f64; 3], [f64; 3], HashSet<u32>) {
+    let (local_n, local_m, local_mr, local_p, tags) =
+        inspect_subapp_resource(parent, "sph", |atoms: &Atom| {
+            inspect_subapp_resource(parent, "sph", |reg: &AtomDataRegistry| {
+                let sph = reg.expect::<SphAtom>("SphAtom");
+                let mut n = 0usize;
+                let mut m_sum = 0.0f64;
+                let mut mr = [0.0; 3];
+                let mut p = [0.0; 3];
+                let mut tags = HashSet::new();
+                for i in 0..atoms.nlocal() as usize {
+                    if sph.is_boundary[i] > 0.5 {
+                        continue;
+                    }
+                    n += 1;
+                    let m = sph.particle_mass[i];
+                    m_sum += m;
+                    for d in 0..3 {
+                        let unwrapped =
+                            atoms.pos[i][d] + (atoms.image[i][d] as f64) * box_len[d];
+                        mr[d] += m * unwrapped;
+                        p[d] += m * atoms.vel[i][d];
+                    }
+                    tags.insert(atoms.tag[i]);
+                }
+                (n, m_sum, mr, p, tags)
+            })
+        });
+    let total_n = comm.all_reduce_sum(local_n as f64).round() as usize;
+    let total_m = comm.all_reduce_sum(local_m).max(1e-30);
+    let total_mr = comm.all_reduce_vec3(local_mr);
+    let cm = [
+        total_mr[0] / total_m,
+        total_mr[1] / total_m,
+        total_mr[2] / total_m,
+    ];
+    let total_p = comm.all_reduce_vec3(local_p);
+    (total_n, cm, total_p, tags)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_active_fluidize_mpi_case(
+    comm: &CommHandle,
+    name: &str,
+    law: GranularDragLaw,
+    kernel: DepositionKernel,
+    n_steps: usize,
+    sph_substeps: usize,
+) -> bool {
+    let decomp = decomp_3d_for_size(comm.size());
+    let (lx, ly, lz) = (0.04, 0.04, 0.08);
+    let cfg_mesh = UniformMeshConfig {
+        nx: 8,
+        ny: 8,
+        nz: 16,
+        ng: 2,
+        bounds_lo: [0.0, 0.0, 0.0],
+        bounds_hi: [lx, ly, lz],
+        ..Default::default()
+    };
+    #[cfg(feature = "mpi-routing")]
+    let global = GlobalUniformGrid::from_mesh_config(&cfg_mesh);
+
+    let dump_dir = std::env::temp_dir()
+        .join(format!("bench_vf_mpi_fluidize_{name}_np{}", comm.size()))
+        .to_string_lossy()
+        .into_owned();
+    let spacing = 0.005;
+    let sph_dt = 5.0e-6;
+    let toml = format!(
+        "[comm]\nprocessors_x={}\nprocessors_y={}\nprocessors_z={}\n\
+         [domain]\nx_low=0.0\nx_high={lx}\ny_low=0.0\ny_high={ly}\nz_low=0.0\nz_high={lz}\n\
+         boundary_x=\"periodic\"\nboundary_y=\"periodic\"\nboundary_z=\"fixed\"\n\
+         [neighbor]\nnewton=false\nskin_fraction=1.15\nbin_size=0.015\n\
+         [gravity]\ngx=0.0\ngy=0.0\ngz=-9.81\n\
+         [sph]\n[[sph.materials]]\nname=\"grain\"\nmu_s=0.38\nmu_2=0.64\ni0=0.28\n\
+         rho_s={RHO_S}\nrho_c=1375.0\nbulk_modulus=3.75e6\npoisson=0.3\nd=1.0e-3\nrestitution=0.7\n\
+         [[sph.insert]]\nmaterial=\"grain\"\nregion_min=[0.0,0.0,0.0]\nregion_max=[{lx},{ly},0.010]\n\
+         spacing={spacing}\nfrozen=true\n\
+         [[sph.insert]]\nmaterial=\"grain\"\nregion_min=[0.0,0.0,0.010]\nregion_max=[{lx},{ly},0.050]\n\
+         spacing={spacing}\nrest_density=1375.0\nvelocity=[2.5,-2.2,2.5]\n\
+         [output]\ndir=\"{dump_dir}\"\n\
+         [[run]]\nname=\"fluidize\"\nsteps=1000000\ndt={sph_dt}\n",
+        decomp[0], decomp[1], decomp[2]
+    );
+    let mut sph = App::new();
+    sph.add_resource(grass_io::Config::from_str(&toml));
+    sph.add_resource(grass_io::Input {
+        filename: format!("vf_mpi_fluidize_{name}_np{}", comm.size()),
+        output_dir: Some(dump_dir),
+    });
+    sph.add_plugins(CorePlugins)
+        .add_plugins(SphDefaultPlugins)
+        .add_plugins(SphGravityPlugin);
+
+    let t0 = P_OUT / (RHO_IN * R_GAS);
+    let (u_in, v_in, w_in) = (1.5, -1.2, 3.0);
+    let init_u = move |_x: Vec3| {
+        let eos = IdealGas::air();
+        eos.prim_to_cons(&PrimVar::new(RHO_IN, u_in, v_in, w_in, P_OUT, t0))
+    };
+
+    let mut bcs = BoundaryRegistry::default();
+    bcs.set(BoundarySide::XLo, Periodic);
+    bcs.set(BoundarySide::XHi, Periodic);
+    bcs.set(BoundarySide::YLo, Periodic);
+    bcs.set(BoundarySide::YHi, Periodic);
+    bcs.set(
+        BoundarySide::ZLo,
+        SubsonicInflow {
+            rho: RHO_IN,
+            u: u_in,
+            v: v_in,
+            w: w_in,
+            t: t0,
+        },
+    );
+    bcs.set(BoundarySide::ZHi, PressureOutlet { p: P_OUT });
+
+    let mut cfd = App::new();
+    cfd.add_plugins(CommPlugin)
+        .add_plugins(FieldRegistryPlugin)
+        .add_plugins(
+            UniformMeshPlugin::new(cfg_mesh)
+                .with_halo_periodicity(HaloPeriodicity::on([true, true, false])),
+        )
+        .add_plugins(CfdStatePlugin::new(init_u))
+        .add_plugins(IdealGasPlugin)
+        .add_plugins(PorosityPlugin::pure_gas())
+        .add_plugins(StructuredBoundaryPlugin::<UniformMesh>::new(bcs))
+        .add_plugins(IntegratorPlugin::rk3())
+        .add_plugins(VolumeAveragedMusclPlugin::<UniformMesh>::new(
+            Hllc,
+            IntrinsicLimiter::Minmod,
+        ))
+        .add_plugins(GranularDragPlugin::uniform(
+            GranularDragConfig {
+                viscosity: MU,
+                include_pressure_grad: true,
+                include_drag_work: true,
+                stage_weights: StageWeightScheme::TvdRk3,
+                integration: DragIntegration::PointImplicit,
+                corrupt_eps_power: false,
+            },
+            law,
+        ))
+        .add_plugins(SolverPlugin::<UniformMesh>::new(SolverConfig {
+            cfl: 0.35,
+            fixed_dt: None,
+            viscous: false,
+        }));
+
+    let pcfg = PorosityConfig {
+        kernel,
+        wrap: BoundaryWrap {
+            periodic: [true, true, false],
+        },
+        eps_min: 1e-6,
+    };
+
+    let mut parent = couple_sph_cfd_volfrac(sph, cfd, RHO_S, pcfg, 3, sph_substeps);
+
+    // Pre-deposit porosity across ranks so U_ε = ε U_intr is identical across 1/2/4/8 ranks.
+    let local_init_pts = {
+        let mut pts = Vec::new();
+        inspect_subapp_resource(&parent, "sph", |atoms: &Atom| {
+            inspect_subapp_resource(&parent, "sph", |reg: &AtomDataRegistry| {
+                let sph = reg.expect::<SphAtom>("SphAtom");
+                for i in 0..atoms.nlocal() as usize {
+                    if sph.is_boundary[i] > 0.5 {
+                        continue;
+                    }
+                    pts.push(PeriPoint {
+                        id: atoms.tag[i] as u64,
+                        pos: [atoms.pos[i][0], atoms.pos[i][1], atoms.pos[i][2]],
+                        vel: [atoms.vel[i][0], atoms.vel[i][1], atoms.vel[i][2]],
+                        volume: sph.particle_mass[i] / RHO_S,
+                    });
+                }
+            });
+        });
+        pts
+    };
+    {
+        let subs = parent
+            .get_resource_ref::<grass_multi::SubApps>()
+            .expect("SubApps");
+        let cfd_sub = subs.find("cfd").expect("cfd");
+        let mesh_c = cfd_sub
+            .resource_cell(std::any::TypeId::of::<UniformMesh>())
+            .unwrap()
+            .borrow();
+        let reg_c = cfd_sub
+            .resource_cell(std::any::TypeId::of::<FieldRegistry>())
+            .unwrap()
+            .borrow();
+        let mesh = mesh_c.downcast_ref::<UniformMesh>().unwrap();
+        let reg = reg_c.downcast_ref::<FieldRegistry>().unwrap();
+        let mut por = reg.expect_mut::<PorosityField>("PorosityField");
+        #[cfg(feature = "mpi-routing")]
+        {
+            if let Some(backend) = comm.try_backend() {
+                let mut init_bufs = MpiCouplingBuffers::default();
+                let _ = deposit_solid_fraction_mpi(
+                    mesh,
+                    &global,
+                    &local_init_pts,
+                    &mut por,
+                    pcfg,
+                    backend,
+                    &mut init_bufs,
+                );
+            } else {
+                let _ = deposit_solid_fraction(mesh, &local_init_pts, &mut por, pcfg);
+            }
+        }
+        #[cfg(not(feature = "mpi-routing"))]
+        {
+            let _ = deposit_solid_fraction(mesh, &local_init_pts, &mut por, pcfg);
+        }
+        let mut state = reg.expect_mut::<CfdState>("CfdState");
+        for c in 0..mesh.n_cells_total() {
+            state.u[c] = state.u[c] * por.eps[c];
+        }
+    }
+
+    let box_len = [lx, ly, lz];
+    let (n_init, cm_init, _p_sph0, init_tags) = free_sph_stats_global(&parent, comm, box_len);
+    let mut max_pair_err = 0.0f64;
+    let mut f_drag_final = [0.0; 3];
+    let mut f_pgrad_final = [0.0; 3];
+
+    for _step in 0..n_steps {
+        parent.run();
+        let (pair_err, fd, fp) =
+            inspect_subapp_resource(&parent, "cfd", |ff: &InterphaseForceField| {
+                let sc = vec_norm(ff.total_pd_drag_force).max(1e-30);
+                let pe = vec_norm([
+                    ff.total_cfd_drag_sink[0] + ff.total_pd_drag_force[0],
+                    ff.total_cfd_drag_sink[1] + ff.total_pd_drag_force[1],
+                    ff.total_cfd_drag_sink[2] + ff.total_pd_drag_force[2],
+                ]) / sc;
+                (pe, ff.total_pd_drag_force, ff.total_pd_pgrad_force)
+            });
+        max_pair_err = max_pair_err.max(pair_err);
+        f_drag_final = fd;
+        f_pgrad_final = fp;
+    }
+
+    let (n_final, cm_final, p_sph_final, final_tags) = free_sph_stats_global(&parent, comm, box_len);
+    let p_gas_final = total_gas_momentum_global(&parent, comm);
+    let local_arrived = final_tags.difference(&init_tags).count();
+    let n_migrated = comm.all_reduce_sum(local_arrived as f64).round() as usize;
+    let z_lift = cm_final[2] - cm_init[2];
+
+    let ok_count = n_final == n_init && n_init > 0;
+    let ok_mig = comm.size() <= 1 || n_migrated > 0;
+    let ok_lift = z_lift > 0.0;
+    let ok_pair = max_pair_err <= 1e-13;
+    let ok = ok_count && ok_mig && ok_lift && ok_pair;
+
+    if comm.is_root() {
+        println!(
+            "FLUIDIZE_MPI,{name},{},{n_init},{n_final},{n_migrated},{z_lift:.12e},{max_pair_err:.6e},\
+             {:.12e},{:.12e},{:.12e},{:.12e},{:.12e},{:.12e},\
+             {:.12e},{:.12e},{:.12e},{:.12e},{:.12e},{:.12e},\
+             {:.12e},{:.12e},{:.12e},{}",
+            comm.size(),
+            p_gas_final[0],
+            p_gas_final[1],
+            p_gas_final[2],
+            p_sph_final[0],
+            p_sph_final[1],
+            p_sph_final[2],
+            f_drag_final[0],
+            f_drag_final[1],
+            f_drag_final[2],
+            f_pgrad_final[0],
+            f_pgrad_final[1],
+            f_pgrad_final[2],
+            cm_final[0],
+            cm_final[1],
+            cm_final[2],
+            if ok { "PASS" } else { "FAIL" }
+        );
+    }
+    ok
+}
+
 fn main() {
     let comm = CommHandle::new();
     if comm.is_root() {
@@ -824,6 +1131,24 @@ fn main() {
         all_ok &= run_momentum_mpi_case(
             &comm, name, law, use_rk3, drag_int, kernel, inc_pg, is_pos, 40,
         );
+    }
+
+    // ── Gate C: Active-SPH fluidization (sph_substeps > 0) under 1/2/4/8 ranks ─
+    let fluidize_cases = [
+        (
+            "fluidize_gidaspow_trilinear",
+            GranularDragLaw::Gidaspow { diameter: 1.0e-3 },
+            DepositionKernel::Trilinear,
+        ),
+        (
+            "fluidize_difelice_bspline",
+            GranularDragLaw::DiFelice { diameter: 1.0e-3 },
+            DepositionKernel::QuadraticBSpline,
+        ),
+    ];
+
+    for (name, law, kernel) in fluidize_cases {
+        all_ok &= run_active_fluidize_mpi_case(&comm, name, law, kernel, 120, 2);
     }
 
     let ok_global = comm.all_reduce_min(if all_ok { 1.0 } else { 0.0 }) > 0.5;
