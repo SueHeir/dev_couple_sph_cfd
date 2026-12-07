@@ -266,7 +266,7 @@ def generate_video(earth_sim, earth_band, video_dir: pathlib.Path, out_mp4: path
         ax_sim.set_ylim(-5.2, 8.1)
         ax_sim.set_xlabel("Horizontal position x [cm]")
         ax_sim.set_ylabel("Elevation z [cm]")
-        ax_sim.set_title(f"3-D VolFrac SPH-CFD Centerline Slice (1 g, t = {t_frame:.3f} s)", fontweight="bold")
+        ax_sim.set_title(f"3-D RANS SST VolFrac SPH-CFD Slice (1 g, t = {t_frame:.3f} s)", fontweight="bold")
         ax_sim.legend(loc="upper left", fontsize=7.5, framealpha=0.85)
 
         # Right top: Depth d(t) vs Zenodo 1-g
@@ -575,7 +575,7 @@ def main():
     ax.grid(True, alpha=0.3)
     ax.legend(fontsize=7.8, loc="upper left")
 
-    fig.suptitle("Metzger Subsonic Pipe-Jet Scour (1 g): Volume-Fraction SPH-CFD vs Zenodo 10611667",
+    fig.suptitle("Metzger Subsonic Pipe-Jet Scour (1 g): RANS SST VolFrac SPH-CFD vs Zenodo 10611667",
                  fontweight="bold")
     fig.tight_layout()
     fig.savefig(PLOTS_DIR / "crater_1g_vs_zenodo.png")
@@ -636,9 +636,9 @@ def main():
     ax.legend(fontsize=8.2)
 
     ax = axes[1]
-    ax.plot(cfd_c["t"], cfd_c["d"] * 100, "--", color="#e76f51", lw=1.9, label="CFD coarse (16×16×20)")
-    ax.plot(earth["t"], earth["d"] * 100, "-", color="#2a9d8f", lw=2.2, label="CFD baseline (24×24×28)")
-    ax.plot(cfd_f["t"], cfd_f["d"] * 100, "-.", color="#1d3557", lw=2.0, label="CFD fine (32×32×36)")
+    ax.plot(cfd_c["t"], cfd_c["d"] * 100, "--", color="#e76f51", lw=1.9, label="CFD coarse (24×24×28)")
+    ax.plot(earth["t"], earth["d"] * 100, "-", color="#2a9d8f", lw=2.2, label="CFD baseline (32×32×36)")
+    ax.plot(cfd_f["t"], cfd_f["d"] * 100, "-.", color="#1d3557", lw=2.0, label="CFD fine (40×40×44)")
     ax.set_xlim(0.0, t_conv)
     ax.set_xlabel("Time t [s]")
     ax.set_ylabel("Crater depth d [cm]")

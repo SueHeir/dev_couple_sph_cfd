@@ -2,9 +2,10 @@
 
 First continuum-regime plume–surface interaction (PSI) crater validation benchmark
 for `dev_couple_sph_cfd` (`sph_cfd::volfrac`), coupling a 3-D volume-averaged
-compressible Euler solver (`dev_field_efvm` + `peri_cfd`) to a continuum μ(I)
-granular SPH bed (`dev_soil_sph`, never discrete DEM) via Di Felice (1994)
-interphase drag and `-V_p ∇p` pressure-gradient forcing.
+compressible viscous + Menter $k$–$\omega$ SST RANS solver (`dev_field_efvm` +
+`cfd_turbulence` + `peri_cfd`) to a continuum μ(I) granular SPH bed (`dev_soil_sph`,
+never discrete DEM) via Di Felice (1994) interphase drag and `-V_p ∇p`
+pressure-gradient forcing.
 
 No erosion threshold or empirical scour-rate law is hard-coded: crater excavation
 emerges directly from interphase drag and pressure-gradient forces acting on the
@@ -45,7 +46,7 @@ stand-off `H = 7.62 cm`), with a separate half-domain viewing-window run
 | Initial bed bulk density `ρ_b` | `1590 kg/m³` (`ε_0 = 0.40`) | **ASSUMED** (loose-to-medium quartz sand) |
 | μ(I) rheology (`μ_s, μ_2, I_0`) | `0.65` (`φ = 33.0°`), `0.91`, `0.28`, cohesion `c = 0` | **ASSUMED** (dry quartz sand; Zenodo window outer slope ~`36°`) |
 | SPH bulk modulus `K` | `5.0e4 Pa` (`c_sph ≈ 5.6 m/s`) | **ASSUMED** (weakly compressible SPH, matching `jet_crater/config.toml`) |
-| Baseline discretization | CFD `24×24×28`, SPH `sp = 4.0 mm` (`7500` free parcels), `dt_sph = 4e-5 s`, `couple_dt = 5 ms` | Numerical baseline (converged in Gate 5) |
+| Baseline discretization | CFD `32×32×36` (RANS SST, `I = 5%`, `ω_amb = U_e/D`, porous-bed `μ_t = 0` for `ε < 0.90`), SPH `sp = 4.0 mm` (`7500` free parcels, `z_dom_hi = 0.35 m`), `dt_sph = 4e-5 s`, `couple_dt = 5 ms` | Numerical baseline (CFD jet speed converged across `24³ / 32³ / 40³`: `11.4 / 18.8 / 18.9 m/s`) |
 
 ## Evidence Tier
 
@@ -58,65 +59,45 @@ convergence** (SPH & CFD) + **negative control** (`GranularDragLaw::Zero`).
 Executed in `--release` mode on **`Elizabeths-Mac-Mini`** and
 **`Elizabeths-Mac-Mini-2`** (`aarch64-apple-darwin`).
 
+### Turbulent RANS SST Baseline (`32×32×36`, `sp = 4.0 mm`, `z_dom_hi = 0.35 m`)
+
 | Gate | Observable | Pre-registered pass band | Measured result | Status |
 |---|---|---|---|---|
-| **Gate 1** | 1-g crater depth `d(t)` vs Zenodo run-to-run scatter (`t ∈ [0.25, 1.00] s`) | `≥ 80%` of samples inside Zenodo 1-g `[d_min, d_max]` | `0.0%` in band; `d(1.00 s) = 2.83 cm` vs Zenodo `1.06 cm` (`[1.00, 1.11] cm`, rel RMSE `2.39`) | **FAIL (honest)** |
-| **Gate 2** | 1-g logarithmic fit `d = a ln(bt + 1)` | `R² ≥ 0.85`; `a` within `±35%` of `0.426 cm`; `b` within `2.0×` of `10.81 /s` | `R² = 0.884` (**PASS**); `b = 12.69 /s` (`1.174×`, **PASS**); `a = 1.166 cm` (`2.73×`, **FAIL**) | **FAIL (honest)** |
-| **Gate 3** | 1-g volumetric erosion rate `dV/dt` | Within `±50%` of Zenodo 1-g `1.15 ± 0.12 cm³/s` | `15.50 cm³/s` (`13.5×`, consistent with `a³ b` scaling) | **FAIL (honest)** |
-| **Gate 4** | Gravity sweep (`1.67 / 3.73 / 9.81 / 17.66 m/s²`) erosion-rate trend | Monotonic `d(g)` & `dV/dt(g)` decrease; `p ∈ [-1.30, -0.50]` in `dV/dt ∝ g^p` | Monotonic `d = 4.40 > 4.39 > 2.83 > 1.74 cm`; `dV/dt = 85.8 > 45.2 > 15.5 > 8.1 cm³/s`; **`p = -1.014`** (vs Zenodo `-0.763`, theory `-1.000`) | **PASS** |
-| **Gate 5** | SPH & CFD resolution convergence (`t = 0.60 s`, 1 g) | Fine-to-medium `|Δd|/d_med ≤ 25%` for both SPH and CFD | SPH (`5.0 / 4.0 / 3.3 mm`): `2.09 / 2.56 / 3.02 cm` (`18.0%`); CFD (`16³ / 24³ / 32³`): `1.36 / 2.56 / 2.16 cm` (`15.6%`) | **PASS** |
-| **Gate 6** | Mass conservation including eroded grains | `max |M(t) - M(0)| / M(0) ≤ 1e-12` across all runs | **`0.000e0`** (bit-exact) on 7/10 runs (`earth_1g`, `hyper_18g`, `conv_sph_coarse`, `conv_sph_fine`, `conv_cfd_coarse`, `conv_cfd_fine`, `ctrl_severed`); non-zero ejecta/boundary escape on `mars_038g` (`9.333e-4`, 7/7500), `earth_1g_half_win` (`4.167e-3`, 15/3600), and `lunar_017g` (`9.067e-3`, 68/7500) | **FAIL (honest)** |
+| **Gate 1** | 1-g crater depth `d(t)` vs Zenodo run-to-run scatter (`t ∈ [0.25, 1.00] s`) | `≥ 80%` of samples inside Zenodo 1-g `[d_min, d_max]` | `0.0%` in band; `d(1.00 s) = 0.066 cm` vs Zenodo `1.06 cm` (`[1.00, 1.11] cm`, rel RMSE `0.984`; below coarse-parcel yield) | **FAIL (honest)** |
+| **Gate 2** | 1-g logarithmic fit `d = a ln(bt + 1)` | `R² ≥ 0.85`; `a` within `±35%` of `0.426 cm`; `b` within `2.0×` of `10.81 /s` | `R² = 0.298` (**FAIL**); `a = 0.842 cm` (`1.97×`, **FAIL**); `b = 0.050 /s` (`0.0046×`, **FAIL**) — incipient surface dimpling only | **FAIL (honest)** |
+| **Gate 3** | 1-g volumetric erosion rate `dV/dt` | Within `±50%` of Zenodo 1-g `1.15 ± 0.12 cm³/s` | `0.0075 cm³/s` (`-99.3%`; zero full-parcel excavation at 1 g) | **FAIL (honest)** |
+| **Gate 4** | Gravity sweep (`1.67 / 3.73 / 9.81 / 17.66 m/s²`) erosion-rate trend | Monotonic `d(g)` & `dV/dt(g)` decrease; `p ∈ [-1.30, -0.50]` in `dV/dt ∝ g^p` | Monotonic `d = 2.18 > 1.28 > 0.07 > 0.00 cm` (**Lunar `2.18 cm` & Mars `1.28 cm` match Zenodo depths**); `dV/dt = 51.0 > 16.3 > 0.0075 > 0.0 cm³/s`; `p = -7.43` (threshold cutoff at 1 g) | **FAIL (honest)** |
+| **Gate 5** | SPH & CFD resolution convergence (`t = 0.60 s`, 1 g) | Fine-to-medium `|Δd|/d_med ≤ 25%` for both SPH and CFD | SPH (`5.0 / 4.0 / 3.3 mm`): `0.000 / 0.000 / 0.050 cm` (incipient erosion starts at `3.3 mm`, `5` eroded parcels); CFD (`24³ / 32³ / 40³`): `0.066 / 0.000 / 0.000 cm` (jet speed `w_bed` converged: `11.4 / 18.8 / 18.9 m/s`) | **FAIL (honest)** |
+| **Gate 6** | Mass conservation including eroded grains | `max |M(t) - M(0)| / M(0) ≤ 1e-12` across all runs | **`0.000e0` (bit-exact) on all 10/10 runs** (raised `z_dom_hi = 0.35 m` and `wall_top = H_JET` eliminated all ejecta escape) | **PASS** |
 | **Gate 7** | Severed-drag negative control (`GranularDragLaw::Zero`, 1 g) | `d_max < 1.0 mm` and `max_eroded == 0` | `d_max = 0.000 cm`, `0/7500` eroded, `mass_err = 0.000e0` | **PASS** |
 
-- **Overall verdict:** **FAIL (honest physics & domain-ceiling findings; no pass band relaxed)**.
+- **Overall verdict:** **FAIL (honest two-regime physics finding; Gate 6 fixed to bit-exact PASS; no pass band relaxed)**.
 
-### Half-Domain Viewing-Window Wall-Friction Bound (1 g)
+### Physics & Coupling Ablation Matrix (1 g, `t = 0.60 s`, `sp = 4.0 mm`)
 
-Metzger's experiments are half-domain behind a viewing window (`y = 0`). Comparing
-our full 3-D run (`earth_1g`) against a half-domain run with frozen SPH window
-particles at `y ≤ 0` and `SlipWall` CFD BC (`earth_1g_half_win`) at `t = 1.00 s`:
+| Configuration | Grid | `w_bed` [m/s] | `p_stag` [Pa] | `μ_t / μ` | `d(0.60 s)` [cm] | `V(0.60 s)` [cm³] | Finding |
+|---|---|---|---|---|---|---|---|
+| Inviscid Euler + Di Felice + `-V_p ∇p` (PR #8) | `24×24×28` | ~30 | ~560 | `0` | `2.56` (`2.83` at `1 s`) | ~14.8 (at `1 s`) | Undecayed core; `2.7×` too deep at 1 g |
+| Laminar NS + Di Felice + `-V_p ∇p` | `24×24×28` | `30.7` | `597` (peak) | `0` | `3.36` | `16.64` | Molecular viscosity alone (`Re_D = 18,900`) does not decay free jet |
+| Euler + Di Felice, **no `-V_p ∇p`** | `24×24×28` | `30.9` | `562` (peak) | `0` | `2.16` | `8.25` | Removing `-V_p ∇p` cuts excavated volume by `~50%` (separates bulk pressure-gradient shearing from drag) |
+| Euler + **Gidaspow** + `-V_p ∇p` | `24×24×28` | `31.6` | `617` (peak) | `0` | `2.96` | `16.38` | Drag-law choice changes depth `+15%`, volume `< 2%` |
+| **RANS SST** + Di Felice + `-V_p ∇p` | `24×24×28` | `11.4` | `146` | `572` | `0.066` | `0.00` | Coarse nozzle (`2.3` cells/`D`) + SST over-decays jet |
+| **RANS SST** + Di Felice + `-V_p ∇p` (baseline) | `32×32×36` | `18.8` | `205` | `478` | `0.000` (`0.066` at `1 s`) | `0.00` | Converged SST jet (`0.63 U_e`); below 1-g `4 mm` parcel yield, craters cleanly at Lunar (`2.18 cm`) & Mars (`1.28 cm`) |
+| **RANS SST** + Di Felice + `-V_p ∇p` (fine CFD) | `40×40×44` | `18.9` | `189` | `568` | `0.000` | `0.00` | Confirms CFD jet convergence (`18.8 → 18.9 m/s`) |
+| **RANS SST** + Di Felice + `-V_p ∇p` (fine SPH `3.3 mm`) | `32×32×36` | `17.4` | `182` | `524` | `0.050` | `0.00` | Finer parcel spacing lowers `ρ_b g sp` by `18%`, initiating incipient erosion (`5/12600` parcels) |
 
-- **Volumetric erosion rate `dV/dt`:** `15.50 cm³/s` (full 3-D) vs `12.66 cm³/s`
-  (half-window, **`-18.3%`**).
-- **Centerline depth `d`:** `2.83 cm` (full 3-D) vs `3.66 cm` (half-window,
-  **`+29.2%`**), while outer width narrows (`4.53 → 3.54 cm`, `-21.9%`).
-- **Interpretation:** Window confinement inhibits lateral avalanching across
-  `y = 0` and channels gas momentum downward along the `SlipWall` glass plane;
-  true glass-grain friction is lower than rough frozen-SPH wall friction, so the
-  real experimental window effect on `dV/dt` is bounded to `O(10–20%)`, while
-  centerline depth is significantly sensitive to boundary treatment at `y = 0`.
+### Half-Domain Viewing-Window Bound (1 g, RANS SST `32×32×36`)
+
+At `t = 1.00 s`, both full 3-D (`d = 0.066 cm`) and half-window (`d = 0.064 cm`, `-3.9%`) sit just below the 1-g bulk-parcel yield threshold with `mass_err = 0.000e0` (window wall raised to `H_JET`, eliminating PR #8's `15/3600` boundary escape).
 
 ## Honest Assessment of Weaknesses & Physical Diagnosis
 
-1. **2.7× deeper 1-g length scale `a` (`1.17` vs `0.43 cm`) and `13.5×` higher `dV/dt`:**
-   Two unmodeled physical effects account for this offset:
-   - *Inviscid Euler jet (`viscous = false`, no turbulence model):* At `H/D = 8.0`,
-     a real turbulent round jet entrains ambient air and decays to `u_c / U_e ≈ 0.77`
-     (`q_c / q_e ≈ 0.60`), whereas inviscid Euler delivers nearly undiluted core
-     dynamic pressure directly onto the bed.
-   - *Coarse-grained continuum SPH (`spacing = 4.0 mm = 14.5 d_p`) with bulk
-     Di Felice drag + `-V_p ∇p`:* The full stagnation pressure gradient acts on
-     the top 1–2 continuum parcel layers, driving rapid diffusion-driven bulk
-     shearing rather than grain-by-grain surface saltation (consistent with the
-     continuum-vs-discrete finding in Gate 6 `bench_vf_wall_jet_shields`).
-   - Remarkably, the **logarithmic functional form (`R² = 0.884`)**, **inverse
-     time scale (`b = 12.69` vs `10.81 /s`, `1.174×`)**, and **gravity
-     scaling exponent (`dV/dt ∝ g⁻¹·⁰¹⁴` vs theory `g⁻¹`)** all emerge
-     quantitatively without calibration.
-2. **Ceiling/boundary ejecta escape (Gate 6) & floor proximity:** At
-   Lunar (`1.67 m/s²`) and Mars (`3.73 m/s²`) gravity, `0.907%` (`68/7500`) and
-   `0.093%` (`7/7500`) of airborne ejecta flew above the SPH domain ceiling
-   `z_dom_hi = 9.62 cm`, and in the half-domain viewing-window run (`earth_1g_half_win`),
-   `0.417%` (`15/3600`) exited the fixed `y`/`z` domain boundaries; at reduced
-   gravity the crater depth also reached `4.40 cm` near the `4.8 cm` bed floor (`H_bed`).
-   Raising `z_dom_hi` to `0.35 m` and `H_bed` to `0.07 m` (or tracking escaped
-   ejecta mass) is tracked as a follow-up.
-3. **Simulation window (`t ≤ 1.00 s`) vs full Zenodo duration (`4–15 s`):**
-   Covers the onset and early logarithmic period (`0.25–1.00 s`), not the late
-   asymptotic plateau (`t > 5 s`).
-4. **3-D Cartesian vs axisymmetric:** No axisymmetric cylindrical SPH/CFD mode
-   is available yet in `sph_cfd::volfrac`; `24×24×28` resolves the `0.95 cm`
-   pipe across ~`2.3` cells (verified against `32×32×36` in Gate 5, `15.6%`).
+1. **Two-regime bracketing (Inviscid Euler `2.7×` too deep vs RANS SST sub-threshold at 1 g):**
+   - *Free-jet entrainment (`dev_field_efvm` RANS SST):* Enabling Menter SST (`WallDistanceSpec::None`, outer `k-ε` free-shear branch) with physically scaled `ω_amb = U_e/D = 3158 /s`, bounded `ω_min = 0.2 U_e/D`, and laminar porous-bed damping (`μ_t = 0` for `ε < 0.90`) converges near-bed jet speed to `w_bed = 18.8–18.9 m/s` (`0.63 U_e`) and `p_stag = 189–205 Pa` across `32³` and `40³`. This is slightly stronger decay than experimental round-jet scaling (`0.77 U_e ≈ 23 m/s`, `q_c ≈ 317 Pa` at `H/D = 8`) due to the classical Pope (1978) `k-ε` round-jet spreading anomaly.
+   - *Coarse-parcel continuum yield stress vs grain-scale Shields erosion:* At `sp = 4.0 mm` (`14.5 d_p`), a single SPH parcel layer weighs `ρ_b g sp = 62.4 Pa` at 1 g, giving a μ(I) bulk-shearing bearing/yield threshold of `~190–310 Pa` — **above** the SST stagnation pressure (`189–205 Pa`) even though `205 Pa` is `> 500×` above the grain-scale Shields saltation threshold (`τ_c ≈ 0.36 Pa` for `275 µm` sand). Reducing gravity to Mars (`3.73 m/s²`, yield `~75–115 Pa`) and Lunar (`1.67 m/s²`, yield `~34–52 Pa`) immediately restores vigorous cratering (`1.28 cm` and `2.18 cm` at `t = 1.0 s`, closely matching Zenodo Mars/Lunar depths without hitting the bed floor!), and refining SPH spacing to `3.3 mm` (`-18%` parcel weight) initiates incipient 1-g erosion.
+   - *Closing the 1-g gap:* Requires (a) a Pope (1978) vortex-stretching / round-jet correction in `cfd_turbulence` so `u_c/U_e ≈ 0.77` (`p_stag ≈ 317 Pa`) at `H/D = 8`, and/or (b) a sub-grid surface-erosion (Shields shear-stress) entrainment closure or axisymmetric/refined near-surface discretization (`sp ~ d_p`).
+2. **Upstream `cfd_turbulence` numerical finding:** In `cfd_turbulence::sst_update_system`, negative cross-diffusion `CD_kw < 0` is integrated explicitly in `rhs.rho_omega`; at sharp free-shear/porous interfaces with default `omega_min = 1e-10`, an explicit overshoot collapses `ω → 1e-10` and drives `μ_t / μ → 1e13`. Folding `min(CD_kw, 0)` into the point-implicit sink `d_rate_w` in `dev_field_efvm` is tracked as a follow-up; here `SstConfig::omega_min = 0.2 U_e/D` (`~632 /s`) prevents the collapse without clipping physical jet dissipation (`ω ~ 2000–5000 /s`).
+3. **Simulation window (`t ≤ 1.00 s`) & 3-D Cartesian vs axisymmetric:** Covers `0–1.0 s` in full 3-D Cartesian (`sph_cfd::volfrac` has no axisymmetric cylindrical mode yet).
 
 ## Committed Plots & Side-by-Side Video
 

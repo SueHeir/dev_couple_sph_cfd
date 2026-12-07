@@ -717,3 +717,41 @@ in `--release` on **`Elizabeths-Mac-Mini`** & **`Elizabeths-Mac-Mini-2`** (`aarc
   [`mdot_scaling_vs_stubbs.png`](bench_stubbs_sonic/plots/mdot_scaling_vs_stubbs.png),
   [`crater_dt_vt_vs_stubbs.png`](bench_stubbs_sonic/plots/crater_dt_vt_vs_stubbs.png),
   [`height_sweep_and_convergence.png`](bench_stubbs_sonic/plots/height_sweep_and_convergence.png).
+
+---
+
+## Addendum (2026-12-07): Turbulent RANS SST & coupling-ablation follow-up — [`bench_metzger_scour`](bench_metzger_scour/README.md)
+
+Follow-up enabling viscous + Menter $k$–$\omega$ SST RANS turbulence (`cfd_turbulence`,
+`dev_field_efvm` PR #97) with free-shear `ω_amb = U_e/D = 3158 /s`, bounded
+`ω_min = 0.2 U_e/D` (preventing explicit negative `CD_kw < 0` collapse in
+`sst_update_system`), laminar porous-bed damping (`μ_t = 0` for `ε < 0.90`), raised
+SPH ceiling `z_dom_hi = 0.35 m` and window wall `wall_top = H_JET`, and a refined
+`32×32×36` baseline grid (`24³ / 32³ / 40³` CFD convergence). Executed in `--release`
+on **`Elizabeths-Mac-Mini`** / **`Elizabeths-Mac-Mini-2`** (`aarch64-apple-darwin`).
+
+- **Re-gated results vs unchanged pre-registered pass bands:**
+  - **Gate 6 (Mass conservation — PASS, fixed from FAIL):** bit-exact **`0.000e0`**
+    across all **10/10** runs (zero ejecta escape even at Lunar `1.67 m/s²` and half-window).
+  - **Gate 7 (Severed-drag negative control — PASS):** `d_max = 0.000 cm`, `0/7500` eroded, `mass_err = 0.000e0`.
+  - **Reduced-gravity cratering (Lunar & Mars):** SST jet decay (`w_bed = 18.8 m/s`,
+    `p_stag ≈ 189–205 Pa`, converged across `32³ → 40³`: `18.8 → 18.9 m/s`) eliminates
+    PR #8's bed-floor collision and brings Lunar (`d = 2.18 cm`, `V = 40.2 cm³`) and
+    Mars (`d = 1.28 cm`, `V = 13.6 cm³`) depths closely in line with Zenodo 10611667.
+  - **Gates 1–5 (1-g & Hyper-g — FAIL, honest two-regime physics finding):**
+    - Under RANS SST (`F1 = 0` free-shear `k-ε` branch, subject to Pope's 1978 round-jet
+      anomaly), `w_bed = 18.8 m/s` (`0.63 U_e` vs experimental `0.77 U_e ≈ 23 m/s`)
+      yields `p_stag = 189–205 Pa`, which lies just below the `sp = 4.0 mm` (`14.5 d_p`)
+      continuum μ(I) parcel bulk-shearing yield stress (`~190–310 Pa` at 1 g), giving
+      only incipient dimpling (`d(1 s) = 0.066 cm`, `dV/dt = 0.0075 cm³/s`), while
+      refining SPH spacing to `3.3 mm` (`-18%` parcel weight) initiates incipient erosion
+      (`d = 0.050 cm`, `5/12600` eroded).
+    - Coupling ablations (`24×24×28`, `1 g`, `t = 0.60 s`) isolate the mechanisms:
+      Laminar NS (`d = 3.36 cm`, `V = 16.64 cm³`, `w_bed = 30.7 m/s`) confirms molecular
+      viscosity alone does not decay the jet; removing `-V_p ∇p` (`--no-pressure-grad`)
+      cuts excavated volume by ~50% (`16.6 → 8.25 cm³`, `d = 2.16 cm`); switching
+      `DiFelice → Gidaspow` shifts depth `+15%` (`2.96 cm`) and volume `< 2%` (`16.38 cm³`).
+- **Overall verdict:** **FAIL (honest)** — Gate 6 fixed to bit-exact PASS; Euler
+  (`2.7×` deep) and RANS SST (sub-threshold at 1 g, accurate at Lunar/Mars) bracket the
+  1-g experiment and quantify the Pope round-jet correction + grain-scale surface-erosion
+  gap. All plots, `results_summary.json`, and `metzger_scour_comparison.mp4` regenerated.
