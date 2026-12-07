@@ -3,8 +3,8 @@
 for `bench_rocket_landing` (dev_couple_sph_cfd PSI headline demo).
 
 Produces:
-  - plots/rocket_landing_1080p.mp4   (1920x1080, 30 fps full descent + plume + crater + touchdown)
-  - plots/crater_closeup_1080p.mp4   (1920x1080, 30 fps close-up of crater, ejecta & footpad penetration)
+  - plots/rocket_landing_1080p.mp4   (1920x1080, 24 fps full descent + plume + crater + touchdown)
+  - plots/crater_closeup_1080p.mp4   (1920x1080, 24 fps close-up of crater, ejecta & footpad penetration)
   - plots/rocket_landing_keyframes.png
   - plots/stage_a_crater_and_scaling.png
   - plots/resolution_convergence_and_gates.png
@@ -19,12 +19,14 @@ import json
 import math
 import os
 import subprocess
+import sys
 from pathlib import Path
 
 import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import matplotlib.patches as patches
+from matplotlib.cm import ScalarMappable
 from matplotlib.colors import Normalize
 import numpy as np
 from scipy.optimize import curve_fit
@@ -61,8 +63,8 @@ def metzger_log(t, a, b):
 
 
 def fit_metzger_depth(t, d, t_td=0.60):
-    """Fit Metzger d(t) = a * ln(b * (t - t0) + 1) over the active plume growth window."""
-    mask = (t <= t_td + 1e-9) & (d > 1e-4)
+    """Fit Metzger d(t) = a * ln(b * (t - t0) + 1) over the active crater-growth window (d >= 1 cm)."""
+    mask = (t <= t_td + 1e-9) & (d >= 0.01)
     if np.sum(mask) < 6:
         return None
     t_fit = t[mask]
@@ -325,19 +327,30 @@ def evaluate_gates():
         v_post = sb["v_lander_ms"][mask_post]
         v_td = float(v_post[0])
         v_peak_down = float(np.min(v_post))
+        v_peak_up = float(np.max(v_post))
         v_end = float(v_post[-1])
         f_max = float(np.max(sb["f_pad_z_n"]))
+        f_end = float(sb["f_pad_z_n"][-1])
         z_min = float(np.min(sb["z_pad_m"]))
+        z_end = float(sb["z_pad_m"][-1])
         lander_weight = 35.0 * 3.73
         summary["gates"]["stage_b_twoway_offset"] = {
             "v_at_td_ms": v_td,
             "v_peak_down_ms": v_peak_down,
+            "v_peak_up_ms": v_peak_up,
             "v_final_ms": v_end,
             "f_pad_max_n": f_max,
+            "f_pad_final_n": f_end,
             "lander_weight_n": lander_weight,
             "z_pad_min_m": z_min,
+            "z_pad_final_m": z_end,
             "d_final_m": float(sb["depth_m"][-1]),
-            "pass": (f_max > lander_weight and v_end > v_peak_down),
+            "pass": (
+                f_max > lander_weight
+                and v_end > v_peak_down
+                and abs(v_end) < 0.05
+                and f_end > 0.5 * lander_weight
+            ),
         }
 
     # Mission-scale context (never pass/fail)
@@ -505,7 +518,7 @@ def plot_stage_b(summary):
     if sb is None:
         return
 
-    fig, axes = plt.subplots(1, 3, figsize=(13.5, 4.4), dpi=160)
+    fig, axes = plt.subplots(1, 3, figsize=(14.4, 4.5), dpi=160)
     t = sb["t_s"]
 
     ax = axes[0]
@@ -536,7 +549,7 @@ def plot_stage_b(summary):
     ax.axvline(0.60, color="#555", ls=":", lw=1.2)
     ax.set_xlabel("Time t [s]")
     ax.set_ylabel("Vertical force [N]")
-    ax.set_title("4-Legged Footpad Bed Reaction (x_off = +12 cm)")
+    ax.set_title("4-Legged Footpad Reaction (x_off = +12 cm)")
     ax.legend(fontsize=8.5)
     ax.grid(alpha=0.3)
 
@@ -665,13 +678,38 @@ def render_videos_and_keyframes(vdir: Path, summary):
 
     fig_f = plt.figure(figsize=(19.2, 10.8), dpi=100, facecolor="#0b0f17")
     gs_f = fig_f.add_gridspec(2, 2, width_ratios=[1.25, 1.0], height_ratios=[1.15, 0.85],
-                              left=0.055, right=0.96, top=0.91, bottom=0.07, wspace=0.20, hspace=0.28)
+                              left=0.055, right=0.92, top=0.91, bottom=0.07, wspace=0.25, hspace=0.28)
     ax_mach = fig_f.add_subplot(gs_f[:, 0])
     ax_temp = fig_f.add_subplot(gs_f[0, 1])
     ax_tel = fig_f.add_subplot(gs_f[1, 1])
 
+    # Static colorbars for full 1080p video
+    sm_mach = ScalarMappable(norm=Normalize(0.0, 3.2), cmap="inferno")
+    sm_temp = ScalarMappable(norm=Normalize(250.0, 1600.0), cmap="hot")
+    sm_spd = ScalarMappable(norm=Normalize(0.0, 2.5), cmap="cool")
+    cax_m = fig_f.add_axes([0.505, 0.52, 0.012, 0.37])
+    cb_m = fig_f.colorbar(sm_mach, cax=cax_m)
+    cb_m.set_label("Gas Mach", color="#e2e8f0", fontsize=9.5)
+    cb_m.ax.tick_params(colors="#cbd5e1", labelsize=8.5)
+    cax_s = fig_f.add_axes([0.505, 0.08, 0.012, 0.37])
+    cb_s = fig_f.colorbar(sm_spd, cax=cax_s)
+    cb_s.set_label("SPH Speed [m/s]", color="#e2e8f0", fontsize=9.5)
+    cb_s.ax.tick_params(colors="#cbd5e1", labelsize=8.5)
+    cax_t = fig_f.add_axes([0.935, 0.49, 0.012, 0.40])
+    cb_t = fig_f.colorbar(sm_temp, cax=cax_t)
+    cb_t.set_label("Gas Temp [K]", color="#e2e8f0", fontsize=9.5)
+    cb_t.ax.tick_params(colors="#cbd5e1", labelsize=8.5)
+
     fig_c = plt.figure(figsize=(19.2, 10.8), dpi=100, facecolor="#0b0f17")
-    ax_c = fig_c.add_axes([0.07, 0.09, 0.85, 0.82])
+    ax_c = fig_c.add_axes([0.07, 0.09, 0.79, 0.82])
+    cax_cm = fig_c.add_axes([0.885, 0.53, 0.015, 0.36])
+    cb_cm = fig_c.colorbar(ScalarMappable(norm=Normalize(0.0, 3.0), cmap="inferno"), cax=cax_cm)
+    cb_cm.set_label("Plume Mach", color="#e2e8f0", fontsize=11)
+    cb_cm.ax.tick_params(colors="#cbd5e1", labelsize=10)
+    cax_cs = fig_c.add_axes([0.885, 0.10, 0.015, 0.36])
+    cb_cs = fig_c.colorbar(sm_spd, cax=cax_cs)
+    cb_cs.set_label("SPH Grain Speed [m/s]", color="#e2e8f0", fontsize=11)
+    cb_cs.ax.tick_params(colors="#cbd5e1", labelsize=10)
 
     for idx in range(n_frames):
         fd = load_frame_data(vdir, idx)
@@ -862,6 +900,16 @@ def main():
     plot_stage_b(summary)
     if not args.skip_video:
         render_videos_and_keyframes(OUT_DIR / "frames_stage_a", summary)
+
+    all_pass = True
+    print("\n=== bench_rocket_landing VALIDATION SUMMARY ===")
+    for name, gate in summary["gates"].items():
+        ok = bool(gate.get("pass", False))
+        all_pass = all_pass and ok
+        print(f"  {name:28s}: {'PASS' if ok else 'FAIL'}")
+    print(f"OVERALL: {'PASS' if all_pass else 'FAIL'}")
+    if not all_pass:
+        sys.exit(1)
 
 
 if __name__ == "__main__":

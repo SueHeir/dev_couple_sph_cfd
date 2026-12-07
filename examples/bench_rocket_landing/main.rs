@@ -85,6 +85,9 @@ const PAD_HALF_W: f64 = 0.06;
 const PAD_THICK: f64 = 0.05;
 /// Generic lander dry mass [kg] for Stage B two-way vehicle dynamics (ASSUMED: 35 kg, T/W ≈ 1.2 on Mars).
 const M_LANDER_DEFAULT: f64 = 35.0;
+/// Generic landing-leg oleo-strut / crushable-honeycomb viscous damping [N·s/m] active during
+/// bed contact (`F_pad > 1 N`) in Stage B two-way vehicle dynamics (ASSUMED: ζ ≈ 0.23).
+const C_STRUT_DAMP: f64 = 400.0;
 
 /// Regolith simulant grain diameter [m] (ASSUMED: 2.5 mm coarse basaltic/quartz simulant, Kn_grain ~ 2.4e-3).
 const D_GRAIN: f64 = 2.5e-3;
@@ -298,11 +301,18 @@ impl SharedLanderState {
 
 // ─── SPH Bed + 4 Rigid Footpads Builder ──────────────────────────────────────
 
+/// Return a workspace-local or `$TMPDIR`-backed scratch directory for SPH output (never `/tmp`).
+fn sph_scratch_dir(tag: &str) -> PathBuf {
+    let base = std::env::var_os("TMPDIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("examples/bench_rocket_landing/out/_sph_scratch"));
+    let dir = base.join(format!("bench_rocket_landing_{tag}"));
+    let _ = fs::create_dir_all(&dir);
+    dir
+}
+
 fn build_sph_lander_app(cfg: &RunArgs, x_off: f64, decomp: [i32; 3], z_pad0: f64) -> App {
-    let dump_dir = std::env::temp_dir()
-        .join(format!("bench_rocket_landing_{}", cfg.tag))
-        .to_string_lossy()
-        .into_owned();
+    let dump_dir = sph_scratch_dir(&cfg.tag).to_string_lossy().into_owned();
     let sp = cfg.spacing;
     let bin = 3.5 * sp;
     let floor_lo = -H_BED - 2.0 * sp;
@@ -502,46 +512,26 @@ fn detect_host() -> String {
         .unwrap_or_else(|| "unknown".to_string())
 }
 
-fn measure_initial_bed_top(parent: &App) -> f64 {
-    let mut zs = Vec::new();
-    inspect_subapp_resource(parent, "sph", |atoms: &Atom| {
-        inspect_subapp_resource(parent, "sph", |reg: &AtomDataRegistry| {
-            let sph = reg.expect::<SphAtom>("SphAtom");
-            for i in 0..atoms.nlocal() as usize {
-                if sph.is_boundary[i] <= 0.5 {
-                    zs.push(atoms.pos[i][2]);
-                }
-            }
-        });
-    });
-    if zs.is_empty() {
-        return 0.0;
-    }
-    zs.sort_by(|a, b| a.partial_cmp(b).unwrap());
-    let idx = ((zs.len() as f64) * 0.98) as usize;
-    zs[idx.min(zs.len() - 1)]
-}
-
-fn measure_crater(
+/// Build the smooth 2-D bed surface elevation `z_bed(x, y)` using linear vertical tent-kernel
+/// deposition on sub-cell vertical bins (`dz_b = 0.5 * spacing`), eliminating integer-count
+/// stair-stepping in crater depth while preserving exact solid volume.
+fn extract_bed_surface(
     parent: &App,
     spacing: f64,
-    z0_bed: f64,
-    x_center: f64,
-) -> CraterMetrics {
+) -> (usize, usize, f64, Vec<f64>, f64, usize, f64, usize) {
     let col_w = (1.25 * spacing).max(0.032);
     let nx_b = ((2.0 * HALF_XY) / col_w).round() as usize;
     let ny_b = nx_b;
-    let dz_b = spacing;
-    let nz_b = ((H_BED + 0.08) / dz_b).ceil() as usize;
+    let dz_b = 0.5 * spacing;
+    let nz_b = ((H_BED + 0.12) / dz_b).ceil() as usize;
 
-    let mut counts = vec![0usize; nx_b * ny_b * nz_b];
+    let mut vol_bins = vec![0.0f64; nx_b * ny_b * nz_b];
     let mut mass_free_kg = 0.0;
     let mut n_free = 0usize;
-    let mut n_eroded = 0usize;
     let mut v_max_sph = 0.0f64;
     let mut n_nan_sph = 0usize;
     let cell_vol = col_w * col_w * dz_b;
-    let mut v_p_sum = 0.0;
+    let inv_rho_s = 1.0 / RHO_S;
 
     inspect_subapp_resource(parent, "sph", |atoms: &Atom| {
         inspect_subapp_resource(parent, "sph", |reg: &AtomDataRegistry| {
@@ -563,52 +553,51 @@ fn measure_crater(
                     continue;
                 }
                 let m = sph.particle_mass[i];
+                let vp = m * inv_rho_s;
                 mass_free_kg += m;
-                let v2 = v[0] * v[0] + v[1] * v[1] + v[2] * v[2];
-                let spd = v2.sqrt();
+                let spd = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
                 if spd > v_max_sph {
                     v_max_sph = spd;
                 }
-                v_p_sum += m / RHO_S;
                 n_free += 1;
-                if p[2] > z0_bed + spacing || spd > 0.10 {
-                    n_eroded += 1;
-                }
+
                 let ix = ((p[0] + HALF_XY) / col_w).floor() as isize;
                 let iy = ((p[1] + HALF_XY) / col_w).floor() as isize;
-                let iz = ((p[2] + H_BED) / dz_b).floor() as isize;
-                if ix >= 0
-                    && (ix as usize) < nx_b
-                    && iy >= 0
-                    && (iy as usize) < ny_b
-                    && iz >= 0
-                    && (iz as usize) < nz_b
-                {
-                    counts[(iy as usize * nx_b + ix as usize) * nz_b + iz as usize] += 1;
+                if ix >= 0 && (ix as usize) < nx_b && iy >= 0 && (iy as usize) < ny_b {
+                    let base = (iy as usize * nx_b + ix as usize) * nz_b;
+                    // Partition-of-unity linear tent kernel of half-width `spacing` on `dz_b = 0.5 * spacing`
+                    // bins: a uniform vertical lattice of spacing `spacing` yields a ripple-free `phi`
+                    // field with zero inter-layer gaps while conserving exact solid volume.
+                    let inv_sp = 1.0 / spacing;
+                    let iz_lo = (((p[2] - spacing + H_BED) / dz_b) - 0.5).ceil() as isize;
+                    let iz_hi = (((p[2] + spacing + H_BED) / dz_b) - 0.5).floor() as isize;
+                    for iz in iz_lo..=iz_hi {
+                        if iz >= 0 && (iz as usize) < nz_b {
+                            let z_bin = -H_BED + (iz as f64 + 0.5) * dz_b;
+                            let w = (1.0 - (p[2] - z_bin).abs() * inv_sp).max(0.0) * 0.5;
+                            vol_bins[base + iz as usize] += vp * w;
+                        }
+                    }
                 }
             }
         });
     });
 
-    let mean_vp = if n_free > 0 {
-        v_p_sum / (n_free as f64)
-    } else {
-        spacing.powi(3) * 0.6
-    };
     let phi_thresh = 0.18;
-
     let mut z_bed = vec![-H_BED; nx_b * ny_b];
     for iy in 0..ny_b {
         for ix in 0..nx_b {
             let base = (iy * nx_b + ix) * nz_b;
             let mut top_z = -H_BED;
             let mut prev_phi = 0.0;
+            let mut entered_bed = false;
             for iz in 0..nz_b {
-                let phi = (counts[base + iz] as f64) * mean_vp / cell_vol;
+                let phi = vol_bins[base + iz] / cell_vol;
                 if phi >= phi_thresh {
                     top_z = -H_BED + (iz as f64 + 0.5) * dz_b;
                     prev_phi = phi;
-                } else if iz > 0 {
+                    entered_bed = true;
+                } else if entered_bed {
                     let denom = (prev_phi - phi).max(1e-12);
                     let frac = ((prev_phi - phi_thresh) / denom).clamp(0.0, 1.0);
                     top_z = -H_BED + ((iz as f64 - 0.5) + frac) * dz_b;
@@ -618,6 +607,45 @@ fn measure_crater(
             z_bed[iy * nx_b + ix] = top_z;
         }
     }
+
+    (nx_b, ny_b, col_w, z_bed, mass_free_kg, n_free, v_max_sph, n_nan_sph)
+}
+
+fn measure_initial_bed_top(parent: &App, spacing: f64) -> f64 {
+    let (_, _, _, mut z_bed, _, _, _, _) = extract_bed_surface(parent, spacing);
+    if z_bed.is_empty() {
+        return 0.0;
+    }
+    z_bed.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    z_bed[z_bed.len() / 2]
+}
+
+fn measure_crater(
+    parent: &App,
+    spacing: f64,
+    z0_bed: f64,
+    x_center: f64,
+) -> CraterMetrics {
+    let (nx_b, ny_b, col_w, z_bed, mass_free_kg, n_free, v_max_sph, n_nan_sph) =
+        extract_bed_surface(parent, spacing);
+
+    let mut n_eroded = 0usize;
+    inspect_subapp_resource(parent, "sph", |atoms: &Atom| {
+        inspect_subapp_resource(parent, "sph", |reg: &AtomDataRegistry| {
+            let sph = reg.expect::<SphAtom>("SphAtom");
+            for i in 0..atoms.nlocal() as usize {
+                if sph.is_boundary[i] > 0.5 {
+                    continue;
+                }
+                let p = atoms.pos[i];
+                let v = atoms.vel[i];
+                let spd = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+                if p[2] > z0_bed + spacing || spd > 0.10 {
+                    n_eroded += 1;
+                }
+            }
+        });
+    });
 
     // Centerline crater depth within r <= max(1.5*R_NOZZLE, col_w) of nozzle axis
     let r_center = (1.5 * R_NOZZLE).max(col_w);
@@ -1071,7 +1099,7 @@ fn run_landing_simulation(cfg: &RunArgs, two_way: bool, severed: bool) {
 
     // 1. Settle granular SPH bed hydrostatically before engine ignition
     settle_sph_bed_hydrostatic(&mut parent, 600, 40, 0.94);
-    let z0_bed = measure_initial_bed_top(&parent);
+    let z0_bed = measure_initial_bed_top(&parent, cfg.spacing);
     let m0 = measure_crater(&parent, cfg.spacing, z0_bed, cfg.x_offset);
     let m_init = m0.mass_free_kg;
     println!(
@@ -1263,12 +1291,18 @@ fn run_landing_simulation(cfg: &RunArgs, two_way: bool, severed: bool) {
                     subs.tick("sph");
                 }
                 let pf = read_footpad_force(&parent);
-                // Vertical equation of motion: m * dv_z/dt = F_pad_z - m * g - c_damp * v_z
-                // Small structural oleo-strut damping (c_damp = 0.05 * m) prevents artificial bounce
-                // on weakly-compressible SPH while preserving genuine bed bearing deceleration.
-                let az = (pf.force[2] / cfg.m_lander) - cfg.g_acc;
+                // Vertical equation of motion: m * dv_z/dt = F_pad_z - m * g - F_strut_damp
+                // Generic oleo-strut / crushable-honeycomb damping (`C_STRUT_DAMP`) is active
+                // only while footpads are in contact with the regolith bed (`F_pad_z > 1 N`),
+                // dissipating touchdown rebound energy so the lander settles onto the bed.
+                let f_damp = if pf.force[2] > 1.0 {
+                    C_STRUT_DAMP * vz_cur
+                } else {
+                    0.0
+                };
+                let az = ((pf.force[2] - f_damp) / cfg.m_lander) - cfg.g_acc;
                 vz_cur += az * dt;
-                // Do not let footpads bounce upward off the floor or penetrate below the frozen floor
+                // Do not let footpads penetrate below the frozen floor
                 if z_pad_cur <= -H_BED + 2.0 * cfg.spacing && vz_cur < 0.0 {
                     vz_cur = 0.0;
                 }
@@ -1411,10 +1445,7 @@ fn accumulate_volfrac_budget_sources(
 /// (`[-0.30, 0.30]^2 × [-0.15, 0.0]` inside `[-HALF_XY, HALF_XY]^2 × [-H_BED, Z_CFD_HI]`)
 /// so `eps = 1.0` on all domain and IBM faces for exact global budget closure.
 fn build_interior_sph_budget_app(dt: f64, g_acc: f64, spacing: f64) -> App {
-    let dump_dir = std::env::temp_dir()
-        .join("bench_rocket_landing_budget_gate")
-        .to_string_lossy()
-        .into_owned();
+    let dump_dir = sph_scratch_dir("budget_gate").to_string_lossy().into_owned();
     let bin = 3.5 * spacing;
     let floor_lo = -H_BED - 2.0 * spacing;
     let toml = format!(
@@ -1525,7 +1556,7 @@ fn run_budget_gate(cfg: &RunArgs) {
         bud.current_fluid = q0;
     }
 
-    let z0_bed = measure_initial_bed_top(&parent);
+    let z0_bed = measure_initial_bed_top(&parent, sp_budget);
     let m0 = measure_crater(&parent, sp_budget, z0_bed, 0.0);
 
     let n_steps = 90usize;

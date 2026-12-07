@@ -636,26 +636,27 @@ two-way SPH bed-reaction vehicle dynamics). Executed in `--release` on
     across all 9/9 runs (`Z_SPH_HI = 15.0 m`), drag-pair symmetry **`3.96e-15`** ($\le 10^{-12}$),
     global gas mass closure **`5.56e-14`**, momentum closure **`2.70e-15`**, and energy closure
     **`1.01e-15`** (all $\le 10^{-12}$), with active moving-IBM cell transitions **`n_covered = 36`**, **`n_fresh = 36`**.
-  - **Gate 2 (Crater scaling & footpad touchdown — PASS):** unbounded crater growth through
-    touchdown ($d_{\text{td}} = 30.23\text{ cm} < H_{\text{bed}} = 36\text{ cm}$); Metzger fit
-    $d = a\ln(bt+1)$ gives $a = 25.22\text{ cm}$, $b = 4.14\text{ s}^{-1}$,
-    **$R^2 = 0.984 \ge 0.85$**; Mars/Earth gravity scaling $dV/dt \propto g^p$
-    gives **$p = -1.405 \in [-1.50, -0.50]$** ($d_{\text{Mars}} = 30.23\text{ cm} > d_{\text{Earth}} = 11.83\text{ cm}$);
+  - **Gate 2 (Crater scaling & footpad touchdown — PASS):** smooth sub-cell tent-kernel
+    crater growth ($d_{\text{td}} = 32.64\text{ cm}$, $d_{\text{final}} = 33.14\text{ cm}$); Metzger fit
+    $d = a\ln(bt+1)$ gives $a = 27.60\text{ cm}$, $b = 4.05\text{ s}^{-1}$,
+    **$R^2 = 0.992 \ge 0.85$**; Mars/Earth gravity scaling $dV/dt \propto g^p$
+    gives **$p = -1.062 \in [-1.50, -0.50]$** (vs theoretical $-1.00$; $d_{\text{Mars}} = 32.64\text{ cm} > d_{\text{Earth}} = 14.68\text{ cm}$);
     post-touchdown footpad reaction $F_{\text{pad,post-td,max}} = 489.7\text{ N}$ ($94.7\text{ N}$ sustained at rest).
   - **Gate 3 (CFD & SPH convergence — PASS):** all 5 convergence runs start hydrostatically settled
     (`n_eroded(t=0) = 0`) and complete to final post-TD $t = 0.85\text{ s}$; CFD (`18/24/30`)
-    $\Delta d = 0.0\%$, $\Delta R = 10.6\%$; SPH (`4.5/3.6/3.0 cm`)
-    $\Delta d = 16.8\%$, $\Delta R = 20.9\%$ (all $\le 25\%$).
+    $d = [31.43, 33.14, 33.00]\text{ cm}$ ($\Delta d = 0.43\%$), $\Delta R = 12.8\%$; SPH (`4.5/3.6/3.0 cm`)
+    $d = [35.80, 33.14, 27.51]\text{ cm}$ ($\Delta d = 17.0\%$), $\Delta R = 10.0\%$ (all $\le 25\%$).
   - **Gate 4 (Positivity — PASS):** 9/9 runs strictly positive
     ($\min\rho = 8.54\times 10^{-4}\text{ kg/m}^3$, $\min p = 321.0\text{ Pa}$,
     $\min T = 231.7\text{ K}$, $0$ NaNs).
   - **Gate 5 (MPI 1/2/4-rank invariance — PASS):** max rel diff **`2.84e-13`**
     ($\le 10^{-11}$) across all 7 conserved gas, nozzle, drag, and pressure-gradient metrics.
-  - **Negative control (Severed coupling — PASS):** $d_{\text{pre-td}} = 0.000\text{ cm}$,
+  - **Negative control (Severed coupling — PASS):** $d_{\text{pre-td}} = 0.256\text{ cm} < 1.0\text{ cm}$,
     $F_{\text{pad,max}} = 583.2\text{ N}$, mass err `0.000e0`.
-  - **Stage B stretch (Two-way dynamics + $+12\text{ cm}$ lateral offset — PASS):**
-    $F_{\text{pad,max}} = 427.2\text{ N} > mg = 130.6\text{ N}$, actively braking
-    $v_z$ from $-0.467\text{ m/s}$ through $0$ ($+0.022\text{ m/s}$) and settling to $-0.158\text{ m/s}$.
+  - **Stage B stretch (Two-way dynamics + $+12\text{ cm}$ lateral offset, $t_{\text{end}} = 1.15\text{ s}$ — PASS):**
+    $F_{\text{pad,max}} = 416.1\text{ N} > mg = 130.6\text{ N}$, actively braking
+    $v_z$ from $-0.467\text{ m/s}$ (rebound $+0.191\text{ m/s}$) and settling to **`-0.00045 m/s`**
+    at $z_{\text{pad}} = -0.73\text{ cm}$ with $F_{\text{pad,final}} = 114.8\text{ N}$ supporting lander weight.
 - **Overall verdict:** **7 / 7 PASS** (zero relaxed pass bands, zero wall-cap truncations).
 - **Committed artifacts:** 1080p MP4s [`rocket_landing_1080p.mp4`](bench_rocket_landing/plots/rocket_landing_1080p.mp4)
   and [`crater_closeup_1080p.mp4`](bench_rocket_landing/plots/crater_closeup_1080p.mp4),
