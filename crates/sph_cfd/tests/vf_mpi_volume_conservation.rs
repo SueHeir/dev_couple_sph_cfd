@@ -5,7 +5,7 @@
 
 use std::f64::consts::PI;
 
-use field_core::{StructuredMesh, UniformMesh, UniformMeshConfig};
+use field_core::{UniformMesh, UniformMeshConfig};
 use grass_mpi::{get_mpi_world, CommBackend, MpiCommBackend};
 use sph_cfd::volfrac::*;
 use sph_core::prelude::*;
@@ -118,7 +118,7 @@ fn mpi_sph_volume_conservation_across_ranks_and_motion() {
                 })
                 .collect();
 
-            let stats = deposit_solid_fraction_mpi(
+            let (_stats, global_deposited) = deposit_solid_fraction_mpi(
                 &sub_mesh,
                 &global,
                 &moved,
@@ -127,7 +127,6 @@ fn mpi_sph_volume_conservation_across_ranks_and_motion() {
                 &comm,
                 &mut mpi_bufs,
             );
-            let global_deposited = comm.all_reduce_sum_f64(stats.deposited_volume_local);
             let rel_err = relative_volume_error(global_deposited, expected_total_v);
             assert!(
                 rel_err < 1e-13,

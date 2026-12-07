@@ -368,3 +368,19 @@ configuration and no pass band. Exit codes are captured directly from queue jobs
 suite would still not be scientific evidence; see
 [`VALIDATION.md`](VALIDATION.md) for what this repository does and does not
 establish physically.
+
+---
+
+## Addendum (2026-12-07): Volume-fraction (porous overlap) SPH ↔ CFD verification (`sph_cfd::volfrac`)
+
+Executed in `--release` mode on **`Elizabeths-Mac-Mini`** /
+**`Elizabeths-Mac-Mini-2`** (`aarch64-apple-darwin`). All deposition,
+interpolation, and volume-averaged Euler operators are reused directly from
+`peri_cfd` (`dev_couple_peri_cfd`).
+
+| Gate | Benchmark / Test | Evidence tier | Measured result | Pass band | Status |
+|---|---|---|---|---|---|
+| Gate 1 | [`bench_vf_volume_conservation`](bench_vf_volume_conservation/README.md) + `vf_mpi_volume_conservation` (`mpirun -np 4`) | Conservation / MPI / adjoint | Moving SPH bed (9 cases, 3 kernels × `N_z ∈ {8,16,24}`): max vol err **`1.06e-15 – 1.75e-14`**, `0` clamped; 5 rank decompositions (`1×1×1`–`4×2×1`): vol err `6.12e-15 – 6.24e-15`, max `|Δφ| = 1.22e-15`; adjoint `9.25e-16 – 6.97e-15`; live 4-rank OpenMPI (`2×2×1`, 3 kernels × 8 moving steps): **4/4 ranks PASS** | vol/adjoint `≤ 1e-13`; `|Δφ| ≤ 1e-14`; `0` clamped | **PASS** |
+| Gate 2 | [`bench_vf_still_bed_uniform_gas`](bench_vf_still_bed_uniform_gas/README.md) | Well-balancing + neg. control | Quiescent (`Gidaspow`, `DiFelice`) & parallel (`u_x = 10 m/s`), 1st-order & MUSCL (100 RK3 steps): max `|Δρ|/ρ_0 ≤ 5.18e-15`, `|Δp|/p_0 ≤ 2.76e-15`, `|Δu| ≤ 1.11e-12 m/s`; neg. controls (no `p ∇ε`): `|Δp|/p_0 = 80.6% / 76.6%` | `|Δρ|/ρ_0, |Δp|/p_0 ≤ 1e-12`; `|Δu| ≤ 1e-10`; neg. control `≥ 1e-2` | **PASS** |
+| Gate 5 | [`bench_vf_momentum_conservation`](bench_vf_momentum_conservation/README.md) | Analytical conservation + neg. control | 5 positive cases (`Ergun`/`Gidaspow`/`DiFelice` × `RK3`/`Euler` × `PointImplicit`/`Explicit` × `Trilinear`/`QuadraticBSpline`, 40 steps, moving SPH): **`4.70e-16 – 6.39e-16`**; omit-`-V_p ∇p` neg. control: **`1.854e-3`** | positive `≤ 1e-12`; neg. control `≥ 1e-3` | **PASS** |
+| Unit tests | `cargo test --release --workspace` | Unit | 6/6 tests pass (`sph_cfd::volfrac` drag limits, point-implicit solver residual, exact momentum conservation + 3 legacy tests) | 100% pass | **PASS** |

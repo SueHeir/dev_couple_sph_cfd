@@ -254,11 +254,11 @@ fn run_wall_jet_point(
         }
     }
 
-    // Live two-way coupled evolution: 1200 steps = 2.4 ms.
+    // Live two-way coupled evolution: 1500 steps = 3.0 ms.
     let mut tau_sum = 0.0;
     let mut tau_cnt = 0usize;
     let area = LX * LY;
-    let n_steps = 1200usize;
+    let n_steps = 1500usize;
     for step in 0..n_steps {
         parent.run();
         if step >= n_steps / 2 {
@@ -274,11 +274,14 @@ fn run_wall_jet_point(
     let theta = tau_b / ((RHO_S - RHO_F) * g_acc * D_GRAIN);
 
     // Measure surface-layer grain horizontal velocity (top 1.5 grain diameters).
+    // Dimensionally consistent incipient-motion velocity threshold:
+    //   v_onset = 0.015 * g * T  (excess acceleration a_x >= 0.015 g, i.e. Δθ ~ 0.01 above yield).
+    let t_total = n_steps as f64 * dt;
+    let v_mob_thresh = 0.015 * g_acc * t_total;
     let mut sum_vx = 0.0;
     let mut n_surf = 0usize;
     let mut n_mob = 0usize;
     let z_surf_cut = H_BED - 1.5 * SPACING;
-    let v_mob_thresh = 0.005; // 5 mm/s sustained downstream drift
     inspect_subapp_resource(&parent, "sph", |atoms: &Atom| {
         inspect_subapp_resource(&parent, "sph", |reg: &AtomDataRegistry| {
             let sph = reg.expect::<SphAtom>("SphAtom");
@@ -308,8 +311,10 @@ fn run_wall_jet_point(
 
 fn find_critical_wall_jet(g_acc: f64, mu_s: f64, label: &str) -> (f64, WallJetResult) {
     let law = GranularDragLaw::DiFelice { diameter: D_GRAIN };
-    let v_onset = 0.005; // 5 mm/s surface-layer onset threshold
-    let (mut lo, mut hi) = (0.5f64, 50.0f64);
+    // Dimensionally consistent incipient-motion threshold: a_x = v_surf / T >= 0.015 g.
+    let t_total = 1500.0 * 2.0e-6;
+    let v_onset = 0.015 * g_acc * t_total;
+    let (mut lo, mut hi) = (0.05f64, 15.0f64);
     let mut last_res = run_wall_jet_point(g_acc, mu_s, hi, law, &format!("{label}_init"));
     for iter in 0..8 {
         let mid = 0.5 * (lo + hi);

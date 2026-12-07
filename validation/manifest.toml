@@ -9,3 +9,45 @@ mode = "smoke"
 kind = "example-smoke"
 command = "cargo run --release --example packed_bed_seam -- examples/packed_bed_seam/config.toml"
 reference = "A homogeneous, imposed-flow executable smoke case. Same-seam DEM and Wen & Yu are diagnostics only; sensitivity probes exercise altered coupling paths. No local result is an acceptance criterion or scientific evidence."
+
+[[validation]]
+id = "vf_volume_conservation"
+mode = "gate"
+kind = "verification"
+command = "cargo run --release --example bench_vf_volume_conservation"
+reference = "Gate 1: conservative solid volume-fraction deposition (peri_cfd::deposit) on moving SPH particles, MPI rank-decomposition invariance, and discrete adjointness (<= 1e-13)."
+
+[[validation]]
+id = "vf_still_bed_uniform_gas"
+mode = "gate"
+kind = "verification"
+command = "cargo run --release --example bench_vf_still_bed_uniform_gas"
+reference = "Gate 2: still granular SPH bed preserves uniform gas state to round-off (<= 1e-12) under well-balanced p grad(eps) volume-averaged Euler (peri_cfd::euler_porous), with negative control (>= 1e-2)."
+
+[[validation]]
+id = "vf_ergun_pressure_drop"
+mode = "gate"
+kind = "validation"
+command = "cargo run --release --example bench_vf_ergun_pressure_drop"
+reference = "Gate 3: packed granular SPH bed pressure drop vs. compressible Ergun (1952) integral over Re_p in [1, 542] (<= 5%), Gidaspow dense-regime equivalence, and corrupt-eps-power negative control (>= 25%)."
+
+[[validation]]
+id = "vf_umf_fluidization"
+mode = "gate"
+kind = "validation"
+command = "cargo run --release --example bench_vf_umf_fluidization"
+reference = "Gate 4: minimum-fluidization velocity via live volume-averaged compressible CFD vs. Wen & Yu (1966) (<= 20%) and recovered plume_surface (<= 15%), omit-gradP negative control (> 20%), and live two-way dynamical fluidization sweep."
+
+[[validation]]
+id = "vf_momentum_conservation"
+mode = "gate"
+kind = "verification"
+command = "cargo run --release --example bench_vf_momentum_conservation"
+reference = "Gate 5: two-way gas + moving SPH total momentum conservation across Ergun/Gidaspow/Di Felice, RK3/Euler, PointImplicit/Explicit, Trilinear/QuadraticBSpline (<= 1e-12), with omit-gradP negative control (>= 1e-3)."
+
+[[validation]]
+id = "vf_wall_jet_shields"
+mode = "gate"
+kind = "validation"
+command = "cargo run --release --example bench_vf_wall_jet_shields"
+reference = "Gate 6: emergent incipient motion of surface SPH grains under a compressible wall jet (Di Felice 1994 drag) vs. Shields (1936) / Soulsby & Whitehouse (1997) across Moon/Mars/Earth gravity, with severed-drag and low-friction negative controls."

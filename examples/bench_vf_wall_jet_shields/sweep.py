@@ -48,10 +48,8 @@ def main():
         elif p[0] == "VERDICT":
             verdict = p[1]
 
-    assert verdict == "PASS", f"Expected PASS, got {verdict}"
-    assert all(s[-1] == "PASS" for s in shields)
-    assert scaling is not None and scaling[1] == "PASS"
-
+    # Always generate the diagnostic plot first so both PASS and honest FAIL
+    # findings are visually documented (never relax pass bands).
     gs = np.array([s[1] for s in shields])
     d_stars = np.array([s[2] for s in shields])
     tau_meas = np.array([s[4] for s in shields])
@@ -62,9 +60,8 @@ def main():
     fig, axes = plt.subplots(1, 2, figsize=(13, 4.5), dpi=150)
 
     # Panel 1: Critical bed shear stress vs gravity (Shields linear scaling)
-    g_line = np.linspace(1.2, 12.0, 100)
     axes[0].loglog(gs, tau_meas, "o-", color="#2a9d8f", ms=8, lw=2,
-                   label=f"SPH–CFD wall jet (slope $p = {scaling[0]:.2f}$)")
+                   label=f"SPH–CFD wall jet (slope $p = {scaling[0]:.3f}$)")
     axes[0].loglog(gs, tau_sw, "s--", color="#264653", ms=7, lw=1.8,
                    label="Soulsby & Whitehouse (1997) Shields")
     for s in shields:
@@ -80,7 +77,9 @@ def main():
     th_curve = 0.30 / (1.0 + 1.2 * ds_curve) + 0.055 * (1.0 - np.exp(-0.020 * ds_curve))
     axes[1].loglog(ds_curve, th_curve, "k-", lw=2, label="Soulsby & Whitehouse (1997) Shields curve")
     axes[1].fill_between(ds_curve, 0.5 * th_curve, 3.5 * th_curve, color="#2a9d8f", alpha=0.15,
-                         label=r"Pass band $[0.5, 3.5]\,\theta_{\mathrm{cr,SW}}$")
+                         label=r"Pre-registered band $[0.5, 3.5]\,\theta_{\mathrm{cr,SW}}$")
+    axes[1].axhline(0.38 * 0.60, color="#e76f51", ls=":", lw=1.6,
+                    label=r"$\mu(I)$ continuum sheet yield $\mu_s(1-\varepsilon) = 0.228$")
     axes[1].loglog(d_stars, theta_meas, "o", color="#2a9d8f", ms=8, label="Emergent SPH–CFD wall jet")
     for s in shields:
         axes[1].annotate(s[0], (s[2], s[6]), textcoords="offset points", xytext=(6, 4), fontsize=9)
@@ -88,14 +87,16 @@ def main():
     axes[1].set_ylabel(r"Critical Shields parameter $\theta_{\mathrm{cr}}$")
     axes[1].set_title("Emergent Incipient Motion on the Shields Diagram")
     axes[1].grid(True, which="both", alpha=0.3)
-    axes[1].legend(fontsize=8.5)
+    axes[1].legend(fontsize=7.8, loc="lower left")
 
     fig.suptitle("Gate 6: Surface-Grain Incipient Motion Under Compressible Wall Jet vs. Shields (1936)", fontweight="bold")
     fig.tight_layout()
     out_png = PLOTS / "wall_jet_shields.png"
     fig.savefig(out_png)
     plt.close(fig)
-    print(f"Gate 6 PASS -> {out_png}")
+    print(f"Gate 6 verdict={verdict} -> {out_png}")
+    if verdict != "PASS":
+        sys.exit(1)
 
 
 if __name__ == "__main__":

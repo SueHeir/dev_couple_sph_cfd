@@ -119,6 +119,23 @@ current `main` (`sph_cfd` layout, current `dev_soil_sph` and `dev_field_efvm`):
   `grass_multi` exchange ports, including a 1080p MP4 of the jet cratering the bed
   ([`examples/jet_crater/plots/jet_crater.mp4`](examples/jet_crater/plots/jet_crater.mp4)).
 
+## Volume-fraction (porous overlap) SPH ↔ CFD coupling (`sph_cfd::volfrac`)
+
+`crates/sph_cfd/src/volfrac.rs` adds two-way volume-fraction coupling between
+granular SPH (`dev_soil_sph`) and volume-averaged compressible CFD
+(`dev_field_efvm`), directly reusing `peri_cfd`'s conservative solid-volume
+deposition, well-balanced `p ∇ε` Euler operator, and adjoint gas interpolation
+from `dev_couple_peri_cfd`, paired with granular drag closures (Ergun 1952,
+MacDonald et al. 1979, Wen & Yu 1966, Gidaspow 1994, Di Felice 1994) and
+`-V_p ∇p` pressure-gradient forcing:
+
+- Gate 1: [`examples/bench_vf_volume_conservation`](examples/bench_vf_volume_conservation/README.md) + 4-rank OpenMPI test `vf_mpi_volume_conservation` (**PASS**)
+- Gate 2: [`examples/bench_vf_still_bed_uniform_gas`](examples/bench_vf_still_bed_uniform_gas/README.md) (**PASS**)
+- Gate 3: [`examples/bench_vf_ergun_pressure_drop`](examples/bench_vf_ergun_pressure_drop/README.md) (**PASS**, max `0.52 %` error over `Re_p ∈ [1.05, 542]`)
+- Gate 4: [`examples/bench_vf_umf_fluidization`](examples/bench_vf_umf_fluidization/README.md) (**PASS**, `U_mf = 0.2026 m/s`, plus 1080p MP4 [`bed_fluidization.mp4`](examples/bench_vf_umf_fluidization/plots/bed_fluidization.mp4))
+- Gate 5: [`examples/bench_vf_momentum_conservation`](examples/bench_vf_momentum_conservation/README.md) (**PASS**, `4.7e-16 – 6.4e-16`)
+- Gate 6: [`examples/bench_vf_wall_jet_shields`](examples/bench_vf_wall_jet_shields/README.md) (**FAIL (honest)** on single-grain `θ_cr` magnitude vs. Soulsby & Whitehouse 1997 because a continuum μ(I) bed yields as a sheet at `μ_s(1-ε) ≈ 0.27`; **PASS** on Shields gravity scaling `p = 0.9792`, onset bracketing, and both negative controls).
+
 ## License
 
 MIT OR Apache-2.0

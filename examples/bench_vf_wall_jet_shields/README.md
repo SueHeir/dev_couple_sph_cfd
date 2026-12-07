@@ -1,0 +1,87 @@
+# bench_vf_wall_jet_shields (Gate 6)
+
+Emergent incipient motion of surface grains in a granular SPH bed
+(`dev_soil_sph`, μ(I) rheology, `d = 2 mm`, `μ_s = 0.38`, `ρ_s = 2500 kg/m³`)
+under a tangential compressible wall jet (`dev_field_efvm` + `sph_cfd::volfrac`,
+Di Felice 1994 drag + `-V_p ∇p`), compared against the Shields (1936) / Soulsby
+& Whitehouse (1997) threshold-of-motion criterion.
+
+No erosion threshold is hard-coded: grain mobilization emerges directly from
+interphase drag and pressure-gradient forces overcoming gravitational weight and
+μ(I) granular friction.
+
+## References
+
+- A. Shields, *Anwendung der Ähnlichkeitsmechanik und der Turbulenzforschung auf
+  die Geschiebebewegung*, Mitt. Preuß. Versuchsanst. Wasserbau Schiffbau **26**,
+  Berlin (1936).
+- R. L. Soulsby & R. J. S. Whitehouse, "Threshold of sediment motion in coastal
+  environments," *Proc. Pacific Coasts and Ports '97*, Christchurch, pp. 149–154
+  (1997): `θ_cr(D_*) = 0.30 / (1 + 1.2 D_*) + 0.055 * (1 - exp(-0.020 D_*))`.
+- R. Di Felice, *Int. J. Multiphase Flow* **20**(1):153–159 (1994).
+
+## Evidence tier
+
+Published empirical threshold-of-motion curve (Shields 1936 / Soulsby &
+Whitehouse 1997) + dimensional gravity-scaling law + executable negative
+controls.
+
+## Pre-registered pass bands (never relaxed)
+
+- Gravity scaling of critical bed shear stress `τ_{b,cr} ∝ g^p` across Moon
+  (`1.62`), Mars (`3.72`), Earth (`9.81 m/s²`): `p ∈ [0.80, 1.20]` (Shields
+  theory: `p = 1.0`).
+- Measured critical Shields parameter `θ_{cr,meas}` within
+  `[0.5, 3.5] × θ_{cr,SW}` at each gravity level.
+- Sub-threshold (`0.5 × U_cr`) stays static (`frac_mob <= 0.05`);
+  super-threshold (`1.8 × U_cr`) erodes (`frac_mob >= 0.50`).
+- Negative controls: severed drag (`GranularDragLaw::Zero`) at `1.8 × U_cr`
+  yields `frac_mob == 0`; low-friction bed (`μ_s = 0.08` vs. `0.38`) lowers
+  `τ_{b,cr}` by at least `40 %`.
+
+## Result (recorded honestly — band not relaxed)
+
+- **Host:** `Elizabeths-Mac-Mini` (`aarch64-apple-darwin`), `--release`
+- **Shields gravity scaling (`Moon / Mars / Earth`):**
+  `τ_{b,cr} = 2.25 / 5.15 / 13.13 Pa`, fitted exponent **`p = 0.9792`** vs.
+  `1.0000` (`[0.80, 1.20]`) — **PASS**.
+- **Onset bracketing (Earth):** `0.5 × U_cr` → **`0.0 %`** mobilized;
+  `1.8 × U_cr` → **`100.0 %`** mobilized — **PASS**.
+- **Negative controls:**
+  - Severed drag (`GranularDragLaw::Zero`): `surf_vx = 8.67e-20 m/s`, **`0.0 %`**
+    mobilized — **PASS**.
+  - Low friction (`μ_s = 0.08` vs. `0.38`): `τ_{b,cr}` drops **`69.6 %`**
+    (`13.13 → 3.99 Pa`, `>= 40 %`) — **PASS**.
+- **Absolute `θ_{cr,meas}` vs. single-grain Shields (1936) / Soulsby &
+  Whitehouse (1997):**
+  - Moon (`D_* = 49.3`): `θ_{cr,meas} = 0.2779` vs. `θ_{cr,SW} = 0.0395` (`7.04×`) — **FAIL**.
+  - Mars (`D_* = 65.1`): `θ_{cr,meas} = 0.2768` vs. `θ_{cr,SW} = 0.0438` (`6.32×`) — **FAIL**.
+  - Earth (`D_* = 89.9`): `θ_{cr,meas} = 0.2679` vs. `θ_{cr,SW} = 0.0486` (`5.51×`) — **FAIL**.
+- **Overall gate verdict:** **FAIL (honest physics finding; pass band not relaxed)**.
+
+### Physical explanation of the `5.5–7.0×` offset
+
+Across all three gravities, `θ_{cr,meas} ≈ 0.27–0.28` is invariant with `g` and
+agrees closely with the analytical **μ(I) continuum Coulomb sheet-yield**
+threshold for a surface layer of thickness `h_s ≈ d`:
+
+```text
+  θ_{cr,Coulomb} = μ_s (1 - ε) (h_s / d) ≈ 0.38 × 0.60 × 1.2 ≈ 0.274.
+```
+
+By contrast, Shields (1936) / Soulsby & Whitehouse (1997) measure **individual
+exposed sphere rolling/pivoting** out of a surface pocket (`θ_{cr,SW} ≈ 0.04–0.05`).
+Because a continuum μ(I) SPH bed has no discrete protruding spheres to pivot
+individually, the entire continuum surface sheet must yield simultaneously along
+the Coulomb plane. Capturing single-grain Shields rolling at `θ_{cr} ≈ 0.045`
+requires either discrete DEM surface grains or a sub-grain rolling/entrainment
+closure on top of the continuum bed.
+
+![Wall-jet incipient motion vs Shields (1936)](plots/wall_jet_shields.png)
+
+## How to run
+
+```bash
+cargo run --release --example bench_vf_wall_jet_shields
+uv run --with matplotlib --with numpy python3 examples/bench_vf_wall_jet_shields/sweep.py
+```
