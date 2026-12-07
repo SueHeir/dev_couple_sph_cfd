@@ -959,8 +959,16 @@ fn main() {
             sst_bcs.with(BoundarySide::YLo, SstBc::Outflow)
         };
 
+        let sst_cfg = SstConfig {
+            // Prevent explicit negative cross-diffusion CD_kw < 0 from collapsing
+            // omega to 1e-10 (which blows up mu_t/mu -> 1e13 and freezes dt_diff).
+            // Physical jet omega is O(2000-5000 /s), so 0.2 * U_e/D (~630 /s)
+            // never clips physical jet dissipation.
+            omega_min: 0.2 * omega_amb,
+            ..SstConfig::default()
+        };
         cfd.add_plugins(
-            SstPlugin::<UniformMesh>::new(SstConfig::default(), k_amb, omega_amb, sst_bcs)
+            SstPlugin::<UniformMesh>::new(sst_cfg, k_amb, omega_amb, sst_bcs)
                 .with_wall_distance(WallDistanceSpec::None),
         );
         cfd.add_update_system(porous_bed_sst_damping_system, MeshScheduleSet::PostUpdate);
