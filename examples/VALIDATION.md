@@ -714,3 +714,35 @@ in `--release` on **`Elizabeths-Mac-Mini`** & **`Elizabeths-Mac-Mini-2`** (`aarc
   [`mdot_scaling_vs_stubbs.png`](bench_stubbs_sonic/plots/mdot_scaling_vs_stubbs.png),
   [`crater_dt_vt_vs_stubbs.png`](bench_stubbs_sonic/plots/crater_dt_vt_vs_stubbs.png),
   [`height_sweep_and_convergence.png`](bench_stubbs_sonic/plots/height_sweep_and_convergence.png).
+
+---
+
+## Addendum (2026-12-07): Viscous RANS SST turbulence + raised ceiling/bed — [`bench_metzger_scour`](bench_metzger_scour/README.md)
+
+Follow-up sweep on [`bench_metzger_scour`](bench_metzger_scour/README.md) enabling
+viscous Navier–Stokes + `cfd_turbulence::SstPlugin` (`SST-Vm`, `WallDistanceSpec::None`
+outer `k-ε` mode, `I_jet = 5%`, `l_t = 0.07 D`) with an allocation-free
+`turbulent_diffusive_cfl_clamp_system`, raising the SPH domain ceiling to
+`z_dom_hi = 0.40 m` (`>= 0.35 m`), deepening the bed to `H_bed = 0.072 m`
+(`>= 0.07 m`), and extending `--half-window` walls to `0.20 m`. Executed in
+`--release` on **`Elizabeths-Mac-Mini`** & **`Elizabeths-Mac-Mini-2`**
+(`aarch64-apple-darwin`) across all 10 full-cadence runs (zero wall-cap truncations).
+
+- **Gate 6 (Mass conservation including eroded grains — PASS, fixed):**
+  **`0.000e0`** (bit-exact) across **10/10 runs** — completely eliminating all
+  reduced-g (`Lunar 0.17 g`, `Mars 0.38 g`) and half-window ejecta escape.
+- **Gate 7 (Severed-drag negative control — PASS):** `d_max = 0.000 cm`,
+  `0/11250` eroded, `mass_err = 0.000e0`.
+- **Gate 5 (Resolution convergence — PASS, caveated):** SPH (`5.0 / 4.0 / 3.3 mm`)
+  `0.00 / 0.00 / 0.00 cm` (`0.0%`); CFD (`16×16×24 / 24×24×34 / 32×32×44`)
+  `0.28 / 0.00 / 0.00 cm` (`0.0%`) — trivially satisfied because the 1-g jet
+  falls below incipient scour.
+- **Gates 1–4 (1-g crater depth/fit/volume & gravity sweep — FAIL, honest Pope 1978 finding):**
+  Unmodified outer-SST (`k-ε`) decays the `H/D = 8.0` round-jet centerline speed to
+  `wc_bed = 9.5–14.7 m/s` (`u_c / U_e = 0.32–0.49`, vs empirical `0.72–0.77`), dropping
+  1-g (`0.00 cm`, `0.004 cm³/s`) and 1.8-g (`0.00 cm`) below scour threshold while
+  Lunar (`2.57 cm`, `25.8 cm³/s`, `R² = 0.801`) and Mars (`0.99 cm`, `5.15 cm³/s`)
+  still excavate cleanly (`p = -7.14`). Inviscid Euler (`2.83 cm`) and unmodified
+  outer-SST (`0.00 cm`) **bracket** the Zenodo 1-g crater (`1.06 cm`), isolating the
+  classic **Pope (1978) round-jet spreading anomaly** in `cfd_turbulence`.
+- **Overall verdict:** **FAIL (honest; Gate 6 fixed to bit-exact PASS across 10/10 runs; no pass band relaxed)**.
