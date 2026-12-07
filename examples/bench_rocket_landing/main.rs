@@ -48,8 +48,8 @@ use cfd_solver::{
 };
 use cfd_state::{CfdState, ConsVar, PrimVar, SolidMask};
 use field_core::{
-    BoundarySide, FieldDefaultPlugins, FieldRegistry, FvMesh, MeshScheduleSet, StructuredMesh,
-    UniformMesh, UniformMeshConfig, Vec3,
+    BoundarySide, FieldDefaultPlugins, FieldRegistry, FvMesh, StructuredMesh, UniformMesh,
+    UniformMeshConfig, Vec3,
 };
 use grass_app::prelude::*;
 use grass_multi::SubApps;
@@ -1282,106 +1282,6 @@ fn run_landing_simulation(cfg: &RunArgs, two_way: bool, severed: bool) {
 
 // ─── Gate 1 & Gate 4: Exact Coupled Mass/Momentum/Energy Budget + Positivity ─
 
-/// Accumulator for exact RK3 stage-weighted volumetric interphase & porous sources
-/// on fluid cells during `--mode budget`, enabling machine-precision global closure
-/// checks for mass, momentum, AND total energy alongside `IbmBudget`.
-#[derive(Clone, Debug, Default)]
-struct BudgetSourceTracker {
-    p_gradeps_mom: [f64; 3],
-    drag_mom_sink: [f64; 3],
-    drag_work_sink: f64,
-    compaction_work: f64,
-}
-
-impl BudgetSourceTracker {
-    fn total_cons_source(&self) -> ConsVar {
-        ConsVar {
-            rho: 0.0,
-            rho_u: self.p_gradeps_mom[0] + self.drag_mom_sink[0],
-            rho_v: self.p_gradeps_mom[1] + self.drag_mom_sink[1],
-            rho_w: self.p_gradeps_mom[2] + self.drag_mom_sink[2],
-            rho_e: self.drag_work_sink + self.compaction_work,
-        }
-    }
-}
-
-/// `PostFlux` observer system for `--mode budget`: accumulates exact TVD-RK3
-/// stage-weighted volumetric sources (`p ∇ε`, interphase drag momentum sink,
-/// interphase drag work, and `-p ∂ε/∂t` compaction work) over all fluid cells.
-#[allow(clippy::too_many_arguments)]
-fn accumulate_volfrac_budget_sources(
-    mesh: Res<UniformMesh>,
-    reg: Res<FieldRegistry>,
-    eos: Res<EosResource>,
-    solver: Res<SolverState>,
-    points: Res<PeriPointSet>,
-    iff: Res<InterphaseForceField>,
-    mut tracker: ResMut<BudgetSourceTracker>,
-) {
-    let w_stage = match solver.rk_stage {
-        cfd_solver::RkStage::First => 1.0 / 6.0,
-        cfd_solver::RkStage::Second => 1.0 / 6.0,
-        cfd_solver::RkStage::Third => 2.0 / 3.0,
-    };
-    let w_dt = w_stage * solver.dt;
-    let state = reg.expect::<CfdState>("CfdState");
-    let por = reg.expect::<PorosityField>("PorosityField");
-    let mask = reg.expect::<SolidMask>("SolidMask");
-    let n_total = mesh.n_cells_total();
-
-    // Compute exact discrete `grad_eps` identically to `VolumeAveragedFluxPlugin`
-    let mut grad_eps = vec![[0.0f64; 3]; n_total];
-    mesh.for_each_face(&mut |f| {
-        let an = f.area_normal;
-        let area = (an[0] * an[0] + an[1] * an[1] + an[2] * an[2]).sqrt();
-        if area == 0.0 {
-            return;
-        }
-        let nhat = [an[0] / area, an[1] / area, an[2] / area];
-        let eps_f = 0.5 * (por.eps[f.owner] + por.eps[f.other]);
-        let inv_vo = area / mesh.cell_volume(f.owner);
-        grad_eps[f.owner][0] += eps_f * inv_vo * nhat[0];
-        grad_eps[f.owner][1] += eps_f * inv_vo * nhat[1];
-        grad_eps[f.owner][2] += eps_f * inv_vo * nhat[2];
-        if f.patch.is_none() && mesh.is_local_cell(f.other) {
-            let inv_vr = area / mesh.cell_volume(f.other);
-            grad_eps[f.other][0] -= eps_f * inv_vr * nhat[0];
-            grad_eps[f.other][1] -= eps_f * inv_vr * nhat[1];
-            grad_eps[f.other][2] -= eps_f * inv_vr * nhat[2];
-        }
-    });
-
-    let has_deps_dt = por.deps_dt.len() >= n_total;
-    let mut pg_mom = [0.0; 3];
-    let mut comp_w = 0.0;
-    for c in 0..n_total {
-        if !mesh.is_local_cell(c) || mask.solid[c] {
-            continue;
-        }
-        let vol = mesh.cell_volume(c);
-        let u_intr = state.u[c] * (1.0 / por.eps[c]);
-        let p = eos.0.pressure(&u_intr);
-        pg_mom[0] += vol * p * grad_eps[c][0];
-        pg_mom[1] += vol * p * grad_eps[c][1];
-        pg_mom[2] += vol * p * grad_eps[c][2];
-        if has_deps_dt {
-            comp_w -= vol * p * por.deps_dt[c];
-        }
-    }
-
-    let mut drag_w = 0.0;
-    for (f, pt) in iff.forces.iter().zip(points.points.iter()) {
-        drag_w -= f.drag[0] * pt.vel[0] + f.drag[1] * pt.vel[1] + f.drag[2] * pt.vel[2];
-    }
-
-    for d in 0..3 {
-        tracker.p_gradeps_mom[d] += w_dt * pg_mom[d];
-        tracker.drag_mom_sink[d] += w_dt * iff.total_cfd_drag_sink[d];
-    }
-    tracker.drag_work_sink += w_dt * drag_w;
-    tracker.compaction_work += w_dt * comp_w;
-}
-
 /// Build an interior granular SPH bed strictly away from all outer domain faces
 /// (`[-0.30, 0.30]^2 × [-0.15, 0.0]` inside `[-HALF_XY, HALF_XY]^2 × [-H_BED, Z_CFD_HI]`)
 /// so `eps = 1.0` on all domain and IBM faces for exact global budget closure.
@@ -1467,8 +1367,7 @@ fn run_budget_gate(cfg: &RunArgs) {
         0.30,
         Some(dt_phys),
     );
-    cfd.add_resource(BudgetSourceTracker::default());
-    cfd.add_update_system(accumulate_volfrac_budget_sources, MeshScheduleSet::PostFlux);
+    cfd.add_plugins(VolFracBudgetPlugin);
 
     let sp_budget = 0.05;
     let sph = build_interior_sph_budget_app(dt_phys, cfg.g_acc, sp_budget);
@@ -1689,7 +1588,9 @@ fn run_budget_gate(cfg: &RunArgs) {
 #[cfg(feature = "mpi-routing")]
 fn run_mpi_gate(cfg: &RunArgs) {
     use cfd_ibm::PrescribedMotion;
-    use field_core::{CommPlugin, FieldRegistryPlugin, HaloPeriodicity, UniformMeshPlugin};
+    use field_core::{
+        CommPlugin, FieldRegistryPlugin, HaloPeriodicity, MeshScheduleSet, UniformMeshPlugin,
+    };
 
     let comm = CommHandle::new();
     let rank = comm.rank();

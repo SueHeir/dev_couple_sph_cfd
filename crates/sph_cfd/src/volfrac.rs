@@ -62,9 +62,16 @@ use grass_scheduler::prelude::*;
 use grass_scheduler::{Res, ResMut};
 use sph_core::prelude::*;
 
+pub mod budget;
+pub use budget::{
+    accumulate_volfrac_budget_sources, BudgetSourceTracker, VolFracBudgetPlugin,
+};
+
 pub mod nozzle;
 pub use nozzle::{
-    pipe_jet_nozzle_bc_system, PipeJetNozzleBc, PipeJetNozzleConfig, PipeJetNozzlePlugin,
+    pipe_jet_nozzle_bc_system, sonic_nozzle_bc_system, CompressibleNozzleState, PipeJetNozzleBc,
+    PipeJetNozzleConfig, PipeJetNozzlePlugin, SonicNozzleBc, SonicNozzleConfig, SonicNozzlePlugin,
+    GAMMA_AIR,
 };
 pub mod settle;
 pub use settle::{
