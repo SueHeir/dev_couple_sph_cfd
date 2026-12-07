@@ -58,3 +58,10 @@ mode = "gate"
 kind = "validation"
 command = "cargo run --release --example bench_metzger_scour -- --g 9.81 --u-jet 30.0 --t-end 1.0"
 reference = "First PSI crater validation: 3-D volfrac SPH-CFD subsonic pipe-jet scour (D=0.95 cm, H=7.62 cm, 30 m/s, 250-300 um sand) vs. Zenodo doi:10.5281/zenodo.10611667 (1.67/3.73/9.81/17.66 m/s^2) and Metzger et al. (2009) P&G."
+
+[[validation]]
+id = "stubbs_sonic"
+mode = "gate"
+kind = "validation"
+command = "cargo run --release --example bench_stubbs_sonic -- --underexpanded-check --npr 15.0"
+reference = "First compressible PSI crater gate: 3-D volfrac SPH-CFD sonic 4.93 mm nozzle jet on 600-850 um sand at 101 kPa (mdot=5.2/7.0/8.5 g/s, h/D=25-80) vs. digitized Stubbs (PhD 2024, Auburn ETD 10415/9325, Figs. 5.1/5.13/5.16/5.17), Stubbs & Mehta (NTRS 20250011216 Fig. 7), and Crist/Ashkenas-Sherman Mach-disk correlation."

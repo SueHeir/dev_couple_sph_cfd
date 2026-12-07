@@ -664,3 +664,53 @@ two-way SPH bed-reaction vehicle dynamics). Executed in `--release` on
   [`stage_a_crater_and_scaling.png`](bench_rocket_landing/plots/stage_a_crater_and_scaling.png),
   [`resolution_convergence_and_gates.png`](bench_rocket_landing/plots/resolution_convergence_and_gates.png),
   and [`stage_b_twoway_offset.png`](bench_rocket_landing/plots/stage_b_twoway_offset.png).
+
+---
+
+## Addendum (2026-12-07): First compressible sonic-jet crater gate — [`bench_stubbs_sonic`](bench_stubbs_sonic/README.md)
+
+Reproduces Stubbs's atmospheric sonic-nozzle cratering experiments (`D = 4.93 mm`,
+choked sonic `M_e = 1.0`, `u_e = 313.8 m/s = const`, `J = ṁ u_e ∝ ṁ`,
+`ṁ = 5.2 / 7.0 / 8.5 g/s`, `h/D = 25–80`, `101.3 kPa`, `600–850 µm` quartz sand,
+`ρ_b = 1650 kg/m³`) against digitized primary `d(t)`, `V(t)`, and `dV/dt` curves
+from **Stubbs (PhD 2024, Auburn ETD `10415/9325`, Ch. 2 & Ch. 5 Figs. 5.1, 5.13,
+5.16, 5.17)** and **Stubbs & Mehta (NASA NTRS `20250011216`, Sec. IV.A Eq. 21 & Fig. 7)**
+(also documenting a verified `1000×` y-axis exponent typo in NTRS Fig. 7 vs.
+Stubbs 2024 Fig. 5.17; AIAA J. **63**(3):1062 paywalled) using 3-D
+`sph_cfd::volfrac` (`LowMachPrecond::None`, HLLC + Minmod + TVD-RK3, Di Felice
+drag + `-V_p ∇p`) coupled to a continuum μ(I) SPH bed (`dev_soil_sph`). Executed
+in `--release` on **`Elizabeths-Mac-Mini`** & **`Elizabeths-Mac-Mini-2`** (`aarch64-apple-darwin`).
+
+- **Evidence tier:** Experiment (digitized Stubbs 2024 Ch. 5 across `3 ṁ × 5 h/D`)
+  + empirical Mach-disk correlation (Crist 1966; Ashkenas & Sherman 1966) +
+  SPH/CFD convergence + severed-drag negative control.
+- **Measured results vs pre-registered pass bands (never relaxed):**
+  - **Underexpanded sonic Mach disk (Gate 1 — PASS):** `NPR = 15.0`, `M_max = 3.323`,
+    `x_M/D_eff = 2.686` vs Crist/Ashkenas–Sherman `2.547` (**`5.45%`** error `≤ 25%`),
+    `min_p = 19.6 kPa`, `n_nonphys = 0`.
+  - **Linear mass-flow scaling `dV/dt = k·ṁ + b` (Gate 2 — FAIL, honest):**
+    strictly positive & monotonic at both `55D` (`307.7 < 325.9 < 389.9 cm³/s`,
+    slope `k = 24.4 cm³/g` [`-44.4%` vs Stubbs `43.9`, inside `±50%`], `R² = 0.874`)
+    and `70D` (`300.6 < 381.6 < 525.1 cm³/s`, `R² = 0.956 ≥ 0.90`, `k = 67.3` [`+53.2%`]);
+    Stubbs experimental reference passes Gate 2 (`R² = 0.995`).
+  - **Absolute `dV/dt`, `d(t)`, `V(t)` & height sweep (Gates 3–5 — FAIL, honest):**
+    at `8.5 g/s, 55D`, `V(t)` tracks Stubbs Fig. 5.13 to **`44.4%`** rel RMSE (inside
+    the `50%` `V` sub-band) and `dV/dt` is nearly height-independent across `55–80D`
+    (**`CV = 15.0% ≤ 35%`**), with monotonic early depth `d(0.30 s) = 63.3 > 50.9 > 10.9 > 0.0 = 0.0 mm`;
+    inviscid Euler jet without turbulent mixing overpredicts `dV/dt` (`1.7–3.7×`)
+    and saturates `d(t)` at the `63.3 mm` bed floor by `t = 0.88 s`.
+  - **Resolution convergence & mass conservation (Gate 6 — FAIL on minor parcel escape):**
+    SPH `0.04%` / CFD `0.00%` (floor-saturated at `t = 0.415 s`); bit-exact `0.000e0`
+    mass on 8/14 runs (incl. `conv_sph_fine`), `1.78e-4`–`7.11e-4` (1–4/5625 parcels) on 6 runs.
+  - **Severed-drag negative control (Gate 7 — FAIL, honest `-V_p ∇p` finding):**
+    `GranularDragLaw::Zero` cuts final crater volume **283×** (`249.4 → 0.88 cm³`, peak `4.01 cm³`)
+    and depth **5.8×** (`63.3 → 10.92 mm`), with `10.92 mm` transient indentation driven by stagnation `-V_p ∇p`.
+- **Overall verdict:** **FAIL (honest)** — Gate 1 passes (`5.45%`), all three `ṁ`
+  actively excavate and scale monotonically (`R² = 0.874 / 0.956`, `55D` slope within
+  `-44.4%` of Stubbs), `V(t)` at `8.5 g/s, 55D` (`44.4%`) and `dV/dt` height-invariance
+  (`CV = 15.0%`) match Stubbs, while the inviscid Euler jet (no turbulent entrainment over
+  `h/D = 25–80`) overpredicts `dV/dt` and saturates the `7.2 cm` bed floor.
+- **Committed artifacts:** [`underexpanded_mach_disk.png`](bench_stubbs_sonic/plots/underexpanded_mach_disk.png),
+  [`mdot_scaling_vs_stubbs.png`](bench_stubbs_sonic/plots/mdot_scaling_vs_stubbs.png),
+  [`crater_dt_vt_vs_stubbs.png`](bench_stubbs_sonic/plots/crater_dt_vt_vs_stubbs.png),
+  [`height_sweep_and_convergence.png`](bench_stubbs_sonic/plots/height_sweep_and_convergence.png).

@@ -1,0 +1,14 @@
+{
+  "host": "Elizabeths-Mac-Mini-2",
+  "npr": 15.0000,
+  "d_nozzle_m": 0.004930,
+  "d_eff_m": 0.004818,
+  "m_max": 3.32319,
+  "xm_over_deff": 2.68623,
+  "xm_ref_crist_ashkenas": 2.54745,
+  "rel_err": 0.05448,
+  "min_p_pa": 19640.855,
+  "min_rho": 0.711568,
+  "n_nonphys": 0,
+  "wall_s": 0.55
+}
