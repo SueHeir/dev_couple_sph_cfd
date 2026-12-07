@@ -1,0 +1,678 @@
+#!/usr/bin/env python3
+"""DIRT-standard validation sweep, plot, and side-by-side video generator for bench_metzger_scour.
+
+Compares 3-D volume-fraction SPH-CFD coupled impinging-jet cratering against
+Metzger (2024) Zenodo doi:10.5281/zenodo.10611667 and Metzger et al. (2009) P&G.
+
+Pre-registered pass bands (NEVER relaxed; honest PASS/FAIL recorded):
+  - Gate 1 (1-g depth envelope): >=80% of sampled times in [0.25, 1.0] s inside
+    Zenodo 1-g [d_min, d_max] run-to-run scatter.
+  - Gate 2 (1-g logarithmic fit d = a ln(bt+1)): R^2 >= 0.85, a within +-35% of
+    Zenodo 1-g mean (0.426 cm), b within 2.0x of Zenodo 1-g mean (10.81 /s).
+  - Gate 3 (1-g volumetric rate dV/dt): within +-50% of Zenodo 1-g mean (1.15 cm^3/s).
+  - Gate 4 (Gravity sweep 1.67/3.73/9.81/17.66 m/s^2): monotonic depth & dV/dt
+    decrease with g, and fitted exponent p in dV/dt ~ g^p within [-1.30, -0.50].
+  - Gate 5 (Resolution convergence): fine-to-medium relative depth change <= 25%
+    for both SPH particle spacing and CFD grid refinement.
+  - Gate 6 (Mass conservation): max |M(t)-M(0)|/M(0) <= 1e-12 across all runs.
+  - Gate 7 (Severed-drag negative control): d_max < 1.0 mm and max_eroded == 0.
+"""
+import csv
+import json
+import math
+import pathlib
+import subprocess
+import sys
+
+import matplotlib
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt
+import numpy as np
+from scipy.optimize import curve_fit
+
+HERE = pathlib.Path(__file__).resolve().parent
+DATA_DIR = HERE / "data" / "zenodo_10611667"
+SUMMARY_JSON = HERE / "data" / "zenodo_summary.json"
+OUT_DIR = HERE / "out"
+PLOTS_DIR = HERE / "plots"
+
+FPS = 30.0
+IN_TO_M = 0.0254
+IN3_TO_M3 = 0.0254 ** 3
+
+
+def load_zenodo_run(path: pathlib.Path):
+    """Load a single Zenodo .txt run with identical onset alignment as analyze_zenodo.py."""
+    rows = []
+    for line in path.read_text().splitlines()[1:]:
+        parts = line.strip().split()
+        if len(parts) >= 9:
+            rows.append([float(x) for x in parts[:9]])
+    arr = np.asarray(rows, dtype=float)
+    t_raw = arr[:, 0] / FPS
+    depth_m = arr[:, 1] * IN_TO_M
+    width_m = arr[:, 5] * IN_TO_M
+    vol_raw = arr[:, 7] * IN3_TO_M3
+    if np.median(vol_raw[-20:]) > np.median(vol_raw[:20]):
+        vol_m3 = vol_raw
+    else:
+        vol_m3 = -vol_raw
+
+    valid = (depth_m >= 0.0) & (depth_m < 0.06) & (vol_m3 > -5e-6) & (vol_m3 < 1.5e-4)
+    t_v, d_v, w_v, v_v = t_raw[valid], depth_m[valid], width_m[valid], vol_m3[valid]
+
+    n_b = min(30, max(5, len(d_v) // 5))
+    d_base = float(np.percentile(d_v[:n_b], 20))
+    v_base = float(np.percentile(v_v[:n_b], 20))
+    onset = 0
+    for k in range(len(d_v) - 4):
+        if float(np.median(d_v[k:k + 5])) > d_base + 0.0015:
+            onset = max(0, k - 1)
+            break
+
+    t = t_v[onset:] - t_v[onset]
+    d = np.maximum(0.0, d_v[onset:] - d_base)
+    w = w_v[onset:]
+    v = np.maximum(0.0, v_v[onset:] - v_base)
+    return t, d, w, v
+
+
+def load_sim_csv(path: pathlib.Path):
+    """Load a simulation CSV produced by bench_metzger_scour."""
+    data = {
+        "t": [], "d": [], "w": [], "v": [],
+        "mass": [], "mass_err": [], "eroded": [], "umax": [], "wall": [],
+    }
+    with path.open() as f:
+        r = csv.DictReader(f)
+        for row in r:
+            data["t"].append(float(row["t_s"]))
+            data["d"].append(float(row["depth_m"]))
+            data["w"].append(float(row["width_m"]))
+            data["v"].append(float(row["volume_m3"]))
+            data["mass"].append(float(row["mass_free_kg"]))
+            data["mass_err"].append(float(row["rel_mass_err"]))
+            data["eroded"].append(int(row["n_eroded"]))
+            data["umax"].append(float(row["u_max_gas"]))
+            data["wall"].append(float(row["wall_s"]))
+    return {k: np.asarray(v) for k, v in data.items()}
+
+
+def fit_log_crater(t: np.ndarray, d: np.ndarray):
+    """Fit Metzger d(t) = a * ln(b * t + 1) on t > 0."""
+    mask = t > 0.0
+    tt, dd = t[mask], d[mask]
+    if len(tt) < 5 or np.max(dd) <= 1e-6:
+        return float("nan"), float("nan"), float("nan")
+    try:
+        popt, _ = curve_fit(
+            lambda x, a, b: a * np.log(b * x + 1.0),
+            tt,
+            dd,
+            p0=[0.01, 10.0],
+            bounds=([1e-5, 0.05], [0.20, 500.0]),
+            maxfev=20000,
+        )
+        a, b = float(popt[0]), float(popt[1])
+        pred = a * np.log(b * tt + 1.0)
+        ss_res = float(np.sum((dd - pred) ** 2))
+        ss_tot = float(np.sum((dd - np.mean(dd)) ** 2))
+        r2 = 1.0 - ss_res / max(1e-18, ss_tot)
+        return a, b, r2
+    except Exception:
+        return float("nan"), float("nan"), float("nan")
+
+
+def fit_vol_rate(t: np.ndarray, v: np.ndarray, t_min: float = 0.05):
+    """Linear slope dV/dt [m^3/s] over t >= t_min."""
+    mask = t >= t_min
+    if np.sum(mask) < 4:
+        mask = t >= 0.0
+    slope, intercept = np.polyfit(t[mask], v[mask], 1)
+    pred = slope * t[mask] + intercept
+    ss_res = float(np.sum((v[mask] - pred) ** 2))
+    ss_tot = float(np.sum((v[mask] - np.mean(v[mask])) ** 2))
+    r2 = 1.0 - ss_res / max(1e-24, ss_tot)
+    return float(slope), float(r2)
+
+
+def build_zenodo_band(label: str, t_grid: np.ndarray):
+    """Compute min/mean/max envelopes for depth, width, volume across Zenodo runs."""
+    files = sorted(DATA_DIR.glob(f"Sand {label} grav *.txt"))
+    ds, ws, vs = [], [], []
+    runs = []
+    for f in files:
+        t, d, w, v = load_zenodo_run(f)
+        runs.append((f.name, t, d, w, v))
+        if t[-1] >= t_grid[-1]:
+            ds.append(np.interp(t_grid, t, d))
+            ws.append(np.interp(t_grid, t, w))
+            vs.append(np.interp(t_grid, t, v))
+    ds = np.asarray(ds)
+    ws = np.asarray(ws)
+    vs = np.asarray(vs)
+    return {
+        "runs": runs,
+        "d_min": np.min(ds, axis=0),
+        "d_mean": np.mean(ds, axis=0),
+        "d_max": np.max(ds, axis=0),
+        "w_min": np.min(ws, axis=0),
+        "w_mean": np.mean(ws, axis=0),
+        "w_max": np.max(ws, axis=0),
+        "v_min": np.min(vs, axis=0),
+        "v_mean": np.mean(vs, axis=0),
+        "v_max": np.max(vs, axis=0),
+    }
+
+
+def generate_video(earth_sim, earth_band, video_dir: pathlib.Path, out_mp4: pathlib.Path):
+    """Generate side-by-side MP4: simulated crater cross-section + measured Zenodo 1-g traces."""
+    import imageio_ffmpeg
+
+    sph_files = sorted(video_dir.glob("sph_*.csv"))
+    if not sph_files:
+        print(f"WARNING: no video frames in {video_dir}; skipping MP4")
+        return False
+
+    ffmpeg_exe = imageio_ffmpeg.get_ffmpeg_exe()
+    tmp_frames = OUT_DIR / "_video_pngs"
+    tmp_frames.mkdir(parents=True, exist_ok=True)
+    for old in tmp_frames.glob("frame_*.png"):
+        old.unlink()
+
+    t_max = float(earth_sim["t"][-1])
+    t_grid = np.linspace(0.0, t_max, 200)
+    z_d_min = np.interp(t_grid, np.linspace(0.0, 1.0, len(earth_band["d_min"])), earth_band["d_min"]) * 100.0
+    z_d_max = np.interp(t_grid, np.linspace(0.0, 1.0, len(earth_band["d_max"])), earth_band["d_max"]) * 100.0
+    z_d_mean = np.interp(t_grid, np.linspace(0.0, 1.0, len(earth_band["d_mean"])), earth_band["d_mean"]) * 100.0
+    z_w_min = np.interp(t_grid, np.linspace(0.0, 1.0, len(earth_band["w_min"])), earth_band["w_min"]) * 100.0
+    z_w_max = np.interp(t_grid, np.linspace(0.0, 1.0, len(earth_band["w_max"])), earth_band["w_max"]) * 100.0
+    z_w_mean = np.interp(t_grid, np.linspace(0.0, 1.0, len(earth_band["w_mean"])), earth_band["w_mean"]) * 100.0
+
+    d_ylim = max(float(np.max(earth_sim["d"]) * 100.0) * 1.15, float(np.max(z_d_max)) * 1.2, 2.0)
+    w_ylim = max(float(np.max(earth_sim["w"]) * 100.0) * 1.25, 5.5)
+
+    for idx, sf in enumerate(sph_files):
+        cf = video_dir / sf.name.replace("sph_", "cfd_")
+        pf = video_dir / sf.name.replace("sph_", "prof_")
+
+        # Parse timestamp from header
+        with sf.open() as fh:
+            hdr = fh.readline().strip()
+        t_frame = float(hdr.split("=")[1]) if "=" in hdr else idx * (t_max / max(1, len(sph_files) - 1))
+
+        sph_arr = np.loadtxt(sf, delimiter=",", skiprows=2)
+        cfd_arr = np.loadtxt(cf, delimiter=",", skiprows=2)
+        prof_arr = np.loadtxt(pf, delimiter=",", skiprows=1)
+
+        if sph_arr.ndim == 1:
+            sph_arr = sph_arr[None, :]
+        if prof_arr.ndim == 1:
+            prof_arr = prof_arr[None, :]
+
+        fig = plt.figure(figsize=(12.8, 7.2), dpi=100)
+        gs = fig.add_gridspec(2, 2, width_ratios=[1.25, 1.0], hspace=0.34, wspace=0.25)
+        ax_sim = fig.add_subplot(gs[:, 0])
+        ax_d = fig.add_subplot(gs[0, 1])
+        ax_w = fig.add_subplot(gs[1, 1])
+
+        # Left panel: CFD gas speed field + SPH particles + crater profile
+        cx = np.unique(cfd_arr[:, 0]) * 100.0
+        cz = np.unique(cfd_arr[:, 1]) * 100.0
+        nx_c, nz_c = len(cx), len(cz)
+        u_g = cfd_arr[:, 2].reshape(nz_c, nx_c)
+        w_g = cfd_arr[:, 3].reshape(nz_c, nx_c)
+        spd_g = np.hypot(u_g, w_g)
+
+        pcm = ax_sim.pcolormesh(cx, cz, spd_g, shading="auto", cmap="Blues", vmin=0.0, vmax=32.0)
+        cbar = fig.colorbar(pcm, ax=ax_sim, fraction=0.042, pad=0.02)
+        cbar.set_label("Gas speed |u_g| [m/s]", fontsize=9)
+
+        # Quiver subsampled
+        skip = max(1, nx_c // 12)
+        ax_sim.quiver(
+            cx[::skip], cz[::skip], u_g[::skip, ::skip], w_g[::skip, ::skip],
+            color="#0b3c5d", alpha=0.55, scale=350.0, width=0.003,
+        )
+
+        # SPH particles: frozen floor vs free granular bed
+        is_b = sph_arr[:, 6] > 0.5
+        free = ~is_b
+        if np.any(is_b):
+            ax_sim.scatter(
+                sph_arr[is_b, 0] * 100.0, sph_arr[is_b, 1] * 100.0,
+                s=18, c="#4a4a4a", marker="s", alpha=0.85, label="Frozen floor",
+            )
+        if np.any(free):
+            sc = ax_sim.scatter(
+                sph_arr[free, 0] * 100.0, sph_arr[free, 1] * 100.0,
+                s=20, c=np.clip(sph_arr[free, 4], 0.0, 1.0), cmap="YlOrBr_r",
+                vmin=0.0, vmax=1.0, edgecolors="#5c3a21", linewidths=0.25, label="SPH sand",
+            )
+
+        # Extracted crater profile & initial bed line
+        ax_sim.axhline(0.0, color="#222222", ls="--", lw=1.0, alpha=0.7, label="Initial bed z=0")
+        ax_sim.plot(prof_arr[:, 0] * 100.0, prof_arr[:, 1] * 100.0, color="#d62828", lw=2.2, label="Crater profile")
+
+        # Draw pipe nozzle at top
+        ax_sim.plot([-0.475, -0.475], [7.62, 8.2], color="black", lw=2.5)
+        ax_sim.plot([0.475, 0.475], [7.62, 8.2], color="black", lw=2.5)
+        ax_sim.annotate(
+            "0.95 cm N2 jet\n30 m/s", xy=(0.0, 7.4), xytext=(1.5, 6.5),
+            fontsize=8.5, arrowprops=dict(arrowstyle="->", color="black", lw=1.0),
+        )
+
+        ax_sim.set_xlim(-5.0, 5.0)
+        ax_sim.set_ylim(-5.2, 8.1)
+        ax_sim.set_xlabel("Horizontal position x [cm]")
+        ax_sim.set_ylabel("Elevation z [cm]")
+        ax_sim.set_title(f"3-D VolFrac SPH-CFD Centerline Slice (1 g, t = {t_frame:.3f} s)", fontweight="bold")
+        ax_sim.legend(loc="upper left", fontsize=7.5, framealpha=0.85)
+
+        # Right top: Depth d(t) vs Zenodo 1-g
+        ax_d.fill_between(t_grid, z_d_min, z_d_max, color="#457b9d", alpha=0.25, label="Zenodo 1-g scatter (n=5)")
+        ax_d.plot(t_grid, z_d_mean, "--", color="#1d3557", lw=1.6, label="Zenodo 1-g mean")
+        m_t = earth_sim["t"] <= t_frame + 1e-9
+        ax_d.plot(earth_sim["t"][m_t], earth_sim["d"][m_t] * 100.0, color="#d62828", lw=2.3, label="SPH-CFD 1-g")
+        if np.any(m_t):
+            ax_d.plot(earth_sim["t"][m_t][-1], earth_sim["d"][m_t][-1] * 100.0, "o", color="#d62828", ms=6)
+        ax_d.set_xlim(0.0, t_max)
+        ax_d.set_ylim(0.0, d_ylim)
+        ax_d.set_xlabel("Time t [s]")
+        ax_d.set_ylabel("Crater depth d [cm]")
+        ax_d.set_title("Crater Depth vs Zenodo 10611667 (1 g)")
+        ax_d.grid(True, alpha=0.3)
+        ax_d.legend(loc="upper left", fontsize=7.8)
+
+        # Right bottom: Outer Width W(t) vs Zenodo 1-g
+        ax_w.fill_between(t_grid, z_w_min, z_w_max, color="#2a9d8f", alpha=0.25, label="Zenodo 1-g outer width")
+        ax_w.plot(t_grid, z_w_mean, "--", color="#1b4332", lw=1.6, label="Zenodo 1-g mean")
+        ax_w.plot(earth_sim["t"][m_t], earth_sim["w"][m_t] * 100.0, color="#e76f51", lw=2.3, label="SPH-CFD 1-g")
+        if np.any(m_t):
+            ax_w.plot(earth_sim["t"][m_t][-1], earth_sim["w"][m_t][-1] * 100.0, "o", color="#e76f51", ms=6)
+        ax_w.set_xlim(0.0, t_max)
+        ax_w.set_ylim(0.0, w_ylim)
+        ax_w.set_xlabel("Time t [s]")
+        ax_w.set_ylabel("Crater outer width W [cm]")
+        ax_w.set_title("Crater Width vs Zenodo 10611667 (1 g)")
+        ax_w.grid(True, alpha=0.3)
+        ax_w.legend(loc="upper left", fontsize=7.8)
+
+        fig.suptitle(
+            "Metzger Subsonic Pipe-Jet Scour (D = 0.95 cm, H = 7.62 cm, 30 m/s, 250-300 um sand, 1 g)",
+            fontsize=11.5, fontweight="bold", y=0.98,
+        )
+        fig.savefig(tmp_frames / f"frame_{idx:04d}.png", dpi=100)
+        plt.close(fig)
+
+    out_mp4.parent.mkdir(parents=True, exist_ok=True)
+    cmd = [
+        ffmpeg_exe, "-y",
+        "-framerate", "16",
+        "-i", str(tmp_frames / "frame_%04d.png"),
+        "-c:v", "libx264",
+        "-pix_fmt", "yuv420p",
+        "-crf", "22",
+        str(out_mp4),
+    ]
+    subprocess.check_call(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    for old in tmp_frames.glob("frame_*.png"):
+        old.unlink()
+    tmp_frames.rmdir()
+    print(f"Wrote video -> {out_mp4} ({len(sph_files)} frames)")
+    return True
+
+
+def main():
+    PLOTS_DIR.mkdir(parents=True, exist_ok=True)
+    zsum = json.loads(SUMMARY_JSON.read_text())
+
+    # Load all simulation outputs
+    earth = load_sim_csv(OUT_DIR / "earth_1g.csv")
+    mars = load_sim_csv(OUT_DIR / "mars_038g.csv")
+    lunar = load_sim_csv(OUT_DIR / "lunar_017g.csv")
+    hyper = load_sim_csv(OUT_DIR / "hyper_18g.csv")
+    half_win = load_sim_csv(OUT_DIR / "earth_1g_half_win.csv")
+    severed = load_sim_csv(OUT_DIR / "ctrl_severed.csv")
+    sph_c = load_sim_csv(OUT_DIR / "conv_sph_coarse.csv")
+    sph_f = load_sim_csv(OUT_DIR / "conv_sph_fine.csv")
+    cfd_c = load_sim_csv(OUT_DIR / "conv_cfd_coarse.csv")
+    cfd_f = load_sim_csv(OUT_DIR / "conv_cfd_fine.csv")
+
+    t_common = np.linspace(0.0, 1.0, 201)
+    bands = {
+        lbl: build_zenodo_band(lbl, t_common)
+        for lbl in ("Lunar", "Mars", "Earth", "Hyper")
+    }
+
+    # ── Gate 1: 1-g depth d(t) vs Zenodo run-to-run scatter in [0.25, 1.0] s ──
+    t_eval = np.linspace(0.25, min(1.0, float(earth["t"][-1])), 16)
+    d_sim_eval = np.interp(t_eval, earth["t"], earth["d"])
+    d_min_exp = np.interp(t_eval, t_common, bands["Earth"]["d_min"])
+    d_max_exp = np.interp(t_eval, t_common, bands["Earth"]["d_max"])
+    d_mean_exp = np.interp(t_eval, t_common, bands["Earth"]["d_mean"])
+    in_band = (d_sim_eval >= d_min_exp) & (d_sim_eval <= d_max_exp)
+    frac_in_scatter = float(np.mean(in_band))
+    rel_rmse_d = float(np.sqrt(np.mean(((d_sim_eval - d_mean_exp) / np.maximum(d_mean_exp, 1e-6)) ** 2)))
+    g1_pass = frac_in_scatter >= 0.80
+
+    # ── Gate 2: 1-g logarithmic fit d = a ln(bt + 1) ──
+    a_sim, b_sim, r2_d_sim = fit_log_crater(earth["t"], earth["d"])
+    a_exp = zsum["gravities"]["Earth"]["a_mean_m"]
+    b_exp = zsum["gravities"]["Earth"]["b_mean_inv_s"]
+    a_rel_err = abs(a_sim - a_exp) / a_exp
+    b_ratio = b_sim / b_exp if np.isfinite(b_sim) else float("nan")
+    g2_r2_pass = bool(np.isfinite(r2_d_sim) and r2_d_sim >= 0.85)
+    g2_a_pass = bool(np.isfinite(a_rel_err) and a_rel_err <= 0.35)
+    g2_b_pass = bool(np.isfinite(b_ratio) and 0.5 <= b_ratio <= 2.0)
+    g2_pass = g2_r2_pass and g2_a_pass and g2_b_pass
+
+    # ── Gate 3: 1-g volumetric erosion rate dV/dt ──
+    dvdt_sim_1g, r2_v_1g = fit_vol_rate(earth["t"], earth["v"])
+    dvdt_exp_1g = zsum["gravities"]["Earth"]["dvdt_mean_m3_s"]
+    dvdt_rel_err = abs(dvdt_sim_1g - dvdt_exp_1g) / dvdt_exp_1g
+    g3_pass = dvdt_rel_err <= 0.50
+
+    # ── Gate 4: Gravity sweep erosion-rate trend (1.67 / 3.73 / 9.81 / 17.66 m/s^2) ──
+    grav_runs = [
+        ("Lunar", 1.67, lunar),
+        ("Mars", 3.73, mars),
+        ("Earth", 9.81, earth),
+        ("Hyper", 17.66, hyper),
+    ]
+    g_vals, dvdt_sims, d_end_sims = [], [], []
+    t_grav_cmp = min(float(r["t"][-1]) for _, _, r in grav_runs)
+    grav_summary = {}
+    for lbl, g_acc, sim in grav_runs:
+        rate, r2v = fit_vol_rate(sim["t"], sim["v"])
+        a_g, b_g, r2d = fit_log_crater(sim["t"], sim["d"])
+        d_at = float(np.interp(t_grav_cmp, sim["t"], sim["d"]))
+        g_vals.append(g_acc)
+        dvdt_sims.append(max(rate, 1e-12))
+        d_end_sims.append(d_at)
+        grav_summary[lbl] = {
+            "g_m_s2": g_acc,
+            "t_end_s": float(sim["t"][-1]),
+            "d_at_cmp_m": d_at,
+            "d_final_m": float(sim["d"][-1]),
+            "w_final_m": float(sim["w"][-1]),
+            "v_final_m3": float(sim["v"][-1]),
+            "a_m": a_g,
+            "b_inv_s": b_g,
+            "r2_log": r2d,
+            "dvdt_m3_s": rate,
+            "r2_vol": r2v,
+            "max_mass_err": float(np.max(sim["mass_err"])),
+        }
+    p_sim, _ = np.polyfit(np.log(g_vals), np.log(dvdt_sims), 1)
+    p_exp = zsum["gravity_scaling_dvdt_exponent"]
+    mono_depth = all(d_end_sims[i] > d_end_sims[i + 1] for i in range(len(d_end_sims) - 1))
+    mono_vol = all(dvdt_sims[i] > dvdt_sims[i + 1] for i in range(len(dvdt_sims) - 1))
+    g4_exp_pass = bool(-1.30 <= p_sim <= -0.50)
+    g4_pass = g4_exp_pass and mono_depth and mono_vol
+
+    # ── Gate 5: Resolution convergence (SPH spacing & CFD grid) ──
+    t_conv = min(
+        float(sph_c["t"][-1]), float(earth["t"][-1]), float(sph_f["t"][-1]),
+        float(cfd_c["t"][-1]), float(cfd_f["t"][-1]),
+    )
+    d_sph_c = float(np.interp(t_conv, sph_c["t"], sph_c["d"]))
+    d_sph_m = float(np.interp(t_conv, earth["t"], earth["d"]))
+    d_sph_f = float(np.interp(t_conv, sph_f["t"], sph_f["d"]))
+    d_cfd_c = float(np.interp(t_conv, cfd_c["t"], cfd_c["d"]))
+    d_cfd_f = float(np.interp(t_conv, cfd_f["t"], cfd_f["d"]))
+    sph_rel_diff = abs(d_sph_f - d_sph_m) / max(d_sph_m, 1e-6)
+    cfd_rel_diff = abs(d_cfd_f - d_sph_m) / max(d_sph_m, 1e-6)
+    g5_pass = (sph_rel_diff <= 0.25) and (cfd_rel_diff <= 0.25)
+
+    # ── Gate 6: Mass conservation including eroded grains ──
+    all_sims = {
+        "earth_1g": earth, "mars_038g": mars, "lunar_017g": lunar, "hyper_18g": hyper,
+        "earth_1g_half_win": half_win, "ctrl_severed": severed,
+        "conv_sph_coarse": sph_c, "conv_sph_fine": sph_f,
+        "conv_cfd_coarse": cfd_c, "conv_cfd_fine": cfd_f,
+    }
+    max_mass_err_all = max(float(np.max(s["mass_err"])) for s in all_sims.values())
+    g6_pass = max_mass_err_all <= 1e-12
+
+    # ── Gate 7: Severed-drag negative control ──
+    sev_d_max = float(np.max(severed["d"]))
+    sev_eroded_max = int(np.max(severed["eroded"]))
+    g7_pass = (sev_d_max < 1e-3) and (sev_eroded_max == 0)
+
+    # ── Diagnostic: Half-domain viewing window wall friction bound ──
+    t_hw = min(float(earth["t"][-1]), float(half_win["t"][-1]))
+    d_full_hw = float(np.interp(t_hw, earth["t"], earth["d"]))
+    d_half_hw = float(np.interp(t_hw, half_win["t"], half_win["d"]))
+    dvdt_hw, _ = fit_vol_rate(half_win["t"], half_win["v"])
+    hw_depth_pct = 100.0 * (d_half_hw - d_full_hw) / max(d_full_hw, 1e-6)
+    hw_dvdt_pct = 100.0 * (dvdt_hw - dvdt_sim_1g) / max(dvdt_sim_1g, 1e-12)
+
+    results = {
+        "gates": {
+            "gate1_1g_depth_scatter": {
+                "pass": g1_pass,
+                "frac_in_scatter": frac_in_scatter,
+                "rel_rmse_vs_mean": rel_rmse_d,
+                "band": ">= 0.80 of samples in [d_min, d_max]",
+            },
+            "gate2_1g_log_fit": {
+                "pass": g2_pass,
+                "r2_pass": g2_r2_pass,
+                "a_pass": g2_a_pass,
+                "b_pass": g2_b_pass,
+                "a_sim_cm": a_sim * 100.0,
+                "a_exp_cm": a_exp * 100.0,
+                "a_rel_err": a_rel_err,
+                "b_sim_inv_s": b_sim,
+                "b_exp_inv_s": b_exp,
+                "b_ratio": b_ratio,
+                "r2_sim": r2_d_sim,
+            },
+            "gate3_1g_volume_rate": {
+                "pass": g3_pass,
+                "dvdt_sim_cm3_s": dvdt_sim_1g * 1e6,
+                "dvdt_exp_cm3_s": dvdt_exp_1g * 1e6,
+                "rel_err": dvdt_rel_err,
+            },
+            "gate4_gravity_scaling": {
+                "pass": g4_pass,
+                "p_sim": float(p_sim),
+                "p_exp": float(p_exp),
+                "mono_depth": mono_depth,
+                "mono_vol": mono_vol,
+                "t_cmp_s": t_grav_cmp,
+                "gravities": grav_summary,
+            },
+            "gate5_resolution_convergence": {
+                "pass": g5_pass,
+                "t_cmp_s": t_conv,
+                "d_sph_coarse_cm": d_sph_c * 100.0,
+                "d_sph_med_cm": d_sph_m * 100.0,
+                "d_sph_fine_cm": d_sph_f * 100.0,
+                "sph_fine_med_rel_diff": sph_rel_diff,
+                "d_cfd_coarse_cm": d_cfd_c * 100.0,
+                "d_cfd_med_cm": d_sph_m * 100.0,
+                "d_cfd_fine_cm": d_cfd_f * 100.0,
+                "cfd_fine_med_rel_diff": cfd_rel_diff,
+            },
+            "gate6_mass_conservation": {
+                "pass": g6_pass,
+                "max_rel_mass_err": max_mass_err_all,
+            },
+            "gate7_severed_drag_control": {
+                "pass": g7_pass,
+                "d_max_m": sev_d_max,
+                "max_eroded": sev_eroded_max,
+            },
+        },
+        "half_window_diagnostic": {
+            "t_cmp_s": t_hw,
+            "d_full_cm": d_full_hw * 100.0,
+            "d_half_cm": d_half_hw * 100.0,
+            "depth_change_pct": hw_depth_pct,
+            "dvdt_full_cm3_s": dvdt_sim_1g * 1e6,
+            "dvdt_half_cm3_s": dvdt_hw * 1e6,
+            "dvdt_change_pct": hw_dvdt_pct,
+        },
+        "overall_pass": all([g1_pass, g2_pass, g3_pass, g4_pass, g5_pass, g6_pass, g7_pass]),
+    }
+    (HERE / "results_summary.json").write_text(json.dumps(results, indent=2) + "\n")
+
+    # ── Plot 1: 1-g crater depth, width, volume vs Zenodo 10611667 ──
+    fig, axes = plt.subplots(1, 3, figsize=(15.0, 4.6), dpi=150)
+
+    # (a) Depth
+    ax = axes[0]
+    ax.fill_between(t_common, bands["Earth"]["d_min"] * 100, bands["Earth"]["d_max"] * 100,
+                    color="#457b9d", alpha=0.25, label="Zenodo 1-g scatter (n=5)")
+    ax.plot(t_common, bands["Earth"]["d_mean"] * 100, "--", color="#1d3557", lw=1.8, label="Zenodo 1-g mean")
+    ax.plot(earth["t"], earth["d"] * 100, color="#d62828", lw=2.2, label=f"SPH-CFD 1-g (full 3-D)")
+    if np.isfinite(a_sim):
+        ax.plot(earth["t"], a_sim * np.log(b_sim * earth["t"] + 1.0) * 100, ":",
+                color="#780000", lw=1.6, label=f"Fit: a={a_sim*100:.2f}cm, b={b_sim:.1f}/s (R²={r2_d_sim:.3f})")
+    ax.plot(half_win["t"], half_win["d"] * 100, "-.", color="#f77f00", lw=1.8, label="Half-domain window")
+    ax.plot(severed["t"], severed["d"] * 100, color="#6c757d", lw=1.5, label="Severed drag control")
+    ax.set_xlabel("Time t [s]")
+    ax.set_ylabel("Crater depth d [cm]")
+    ax.set_title("(a) 1-g Crater Depth vs Zenodo 10611667")
+    ax.set_xlim(0.0, 1.0)
+    ax.grid(True, alpha=0.3)
+    ax.legend(fontsize=7.5, loc="upper left")
+
+    # (b) Outer width
+    ax = axes[1]
+    ax.fill_between(t_common, bands["Earth"]["w_min"] * 100, bands["Earth"]["w_max"] * 100,
+                    color="#2a9d8f", alpha=0.25, label="Zenodo 1-g scatter (n=5)")
+    ax.plot(t_common, bands["Earth"]["w_mean"] * 100, "--", color="#1b4332", lw=1.8, label="Zenodo 1-g mean")
+    ax.plot(earth["t"], earth["w"] * 100, color="#e76f51", lw=2.2, label="SPH-CFD 1-g (full 3-D)")
+    ax.plot(half_win["t"], half_win["w"] * 100, "-.", color="#f77f00", lw=1.8, label="Half-domain window")
+    ax.set_xlabel("Time t [s]")
+    ax.set_ylabel("Crater outer width W [cm]")
+    ax.set_title("(b) 1-g Outer Crater Width")
+    ax.set_xlim(0.0, 1.0)
+    ax.set_ylim(0.0, 6.5)
+    ax.grid(True, alpha=0.3)
+    ax.legend(fontsize=7.8, loc="upper left")
+
+    # (c) Volume
+    ax = axes[2]
+    ax.fill_between(t_common, bands["Earth"]["v_min"] * 1e6, bands["Earth"]["v_max"] * 1e6,
+                    color="#457b9d", alpha=0.25, label="Zenodo 1-g scatter (n=5)")
+    ax.plot(t_common, bands["Earth"]["v_mean"] * 1e6, "--", color="#1d3557", lw=1.8,
+            label=f"Zenodo mean ({dvdt_exp_1g*1e6:.2f} cm³/s)")
+    ax.plot(earth["t"], earth["v"] * 1e6, color="#d62828", lw=2.2,
+            label=f"SPH-CFD 1-g ({dvdt_sim_1g*1e6:.1f} cm³/s)")
+    ax.plot(half_win["t"], half_win["v"] * 1e6, "-.", color="#f77f00", lw=1.8,
+            label=f"Half-window ({dvdt_hw*1e6:.1f} cm³/s)")
+    ax.set_xlabel("Time t [s]")
+    ax.set_ylabel("Excavated volume V [cm³]")
+    ax.set_title("(c) 1-g Excavated Volume")
+    ax.set_xlim(0.0, 1.0)
+    ax.grid(True, alpha=0.3)
+    ax.legend(fontsize=7.8, loc="upper left")
+
+    fig.suptitle("Metzger Subsonic Pipe-Jet Scour (1 g): Volume-Fraction SPH-CFD vs Zenodo 10611667",
+                 fontweight="bold")
+    fig.tight_layout()
+    fig.savefig(PLOTS_DIR / "crater_1g_vs_zenodo.png")
+    plt.close(fig)
+
+    # ── Plot 2: Gravity sweep (1.67 / 3.73 / 9.81 / 17.66 m/s^2) ──
+    fig, axes = plt.subplots(1, 2, figsize=(12.5, 4.8), dpi=150)
+    colors = {"Lunar": "#264653", "Mars": "#e76f51", "Earth": "#2a9d8f", "Hyper": "#9b5de5"}
+    ax = axes[0]
+    for lbl, g_acc, sim in grav_runs:
+        c = colors[lbl]
+        ax.plot(sim["t"], sim["d"] * 100, color=c, lw=2.2, label=f"Sim {lbl} ({g_acc:.2f} m/s²)")
+        ax.plot(t_common, bands[lbl]["d_mean"] * 100, "--", color=c, lw=1.3, alpha=0.75,
+                label=f"Exp {lbl} mean")
+    ax.set_xlabel("Time t [s]")
+    ax.set_ylabel("Crater depth d [cm]")
+    ax.set_title("(a) Crater Depth Across Gravity Sweep")
+    ax.set_xlim(0.0, 1.0)
+    ax.grid(True, alpha=0.3)
+    ax.legend(fontsize=7.3, ncol=2, loc="upper left")
+
+    ax = axes[1]
+    exp_rates = [zsum["gravities"][lbl]["dvdt_mean_m3_s"] * 1e6 for lbl, _, _ in grav_runs]
+    exp_stds = [zsum["gravities"][lbl]["dvdt_std_m3_s"] * 1e6 for lbl, _, _ in grav_runs]
+    sim_rates = [r * 1e6 for r in dvdt_sims]
+    ax.errorbar(g_vals, exp_rates, yerr=exp_stds, fmt="s-", color="#1d3557", lw=2.0, ms=7,
+                capsize=4, label=f"Zenodo 10611667 (dV/dt ∝ g^{p_exp:.2f})")
+    ax.plot(g_vals, sim_rates, "o-", color="#d62828", lw=2.2, ms=7,
+            label=f"SPH-CFD VolFrac (dV/dt ∝ g^{p_sim:.2f})")
+    g_ref = np.geomspace(1.4, 20.0, 50)
+    ax.plot(g_ref, exp_rates[2] * (g_ref / 9.81) ** (-1.0), ":", color="gray", lw=1.5,
+            label="Metzger/Stubbs theory (∝ g⁻¹)")
+    ax.set_xscale("log")
+    ax.set_yscale("log")
+    ax.set_xlabel("Gravity g [m/s²]")
+    ax.set_ylabel("Mean volumetric erosion rate dV/dt [cm³/s]")
+    ax.set_title("(b) Gravity Scaling of Volumetric Erosion Rate")
+    ax.grid(True, which="both", alpha=0.3)
+    ax.legend(fontsize=8.2)
+
+    fig.suptitle("Reduced- & Hyper-Gravity Sweep: Erosion-Rate Trend vs Zenodo 10611667", fontweight="bold")
+    fig.tight_layout()
+    fig.savefig(PLOTS_DIR / "gravity_sweep_scaling.png")
+    plt.close(fig)
+
+    # ── Plot 3: SPH & CFD resolution convergence + window friction + mass conservation ──
+    fig, axes = plt.subplots(1, 3, figsize=(15.0, 4.5), dpi=150)
+
+    ax = axes[0]
+    ax.plot(sph_c["t"], sph_c["d"] * 100, "--", color="#e76f51", lw=1.9, label="SPH coarse (5.0 mm)")
+    ax.plot(earth["t"], earth["d"] * 100, "-", color="#2a9d8f", lw=2.2, label="SPH baseline (4.0 mm)")
+    ax.plot(sph_f["t"], sph_f["d"] * 100, "-.", color="#1d3557", lw=2.0, label="SPH fine (3.3 mm)")
+    ax.set_xlim(0.0, t_conv)
+    ax.set_xlabel("Time t [s]")
+    ax.set_ylabel("Crater depth d [cm]")
+    ax.set_title(f"(a) SPH Spacing Convergence (Δ={sph_rel_diff*100:.1f}%)")
+    ax.grid(True, alpha=0.3)
+    ax.legend(fontsize=8.2)
+
+    ax = axes[1]
+    ax.plot(cfd_c["t"], cfd_c["d"] * 100, "--", color="#e76f51", lw=1.9, label="CFD coarse (16×16×20)")
+    ax.plot(earth["t"], earth["d"] * 100, "-", color="#2a9d8f", lw=2.2, label="CFD baseline (24×24×28)")
+    ax.plot(cfd_f["t"], cfd_f["d"] * 100, "-.", color="#1d3557", lw=2.0, label="CFD fine (32×32×36)")
+    ax.set_xlim(0.0, t_conv)
+    ax.set_xlabel("Time t [s]")
+    ax.set_ylabel("Crater depth d [cm]")
+    ax.set_title(f"(b) CFD Grid Convergence (Δ={cfd_rel_diff*100:.1f}%)")
+    ax.grid(True, alpha=0.3)
+    ax.legend(fontsize=8.2)
+
+    ax = axes[2]
+    ax.plot(earth["t"], earth["d"] * 100, "-", color="#2a9d8f", lw=2.2, label="Full 3-D (no window)")
+    ax.plot(half_win["t"], half_win["d"] * 100, "--", color="#f77f00", lw=2.0,
+            label=f"Half-window ({hw_depth_pct:+.1f}% depth)")
+    ax.plot(severed["t"], severed["d"] * 100, ":", color="#6c757d", lw=2.0, label="Severed drag (0.00 cm)")
+    ax.set_xlim(0.0, t_hw)
+    ax.set_xlabel("Time t [s]")
+    ax.set_ylabel("Crater depth d [cm]")
+    ax.set_title(f"(c) Window Bound & Control (mass err ≤ {max_mass_err_all:.1e})", fontsize=10.5)
+    ax.grid(True, alpha=0.3)
+    ax.legend(fontsize=8.0)
+
+    fig.suptitle("Resolution Convergence, Half-Domain Window Bound & Negative Control (1 g)", fontweight="bold")
+    fig.tight_layout()
+    fig.savefig(PLOTS_DIR / "resolution_convergence_and_window.png")
+    plt.close(fig)
+
+    # ── Side-by-side MP4 video ──
+    vid_dir = OUT_DIR / "video_earth_1g"
+    if vid_dir.exists():
+        generate_video(earth, bands["Earth"], vid_dir, PLOTS_DIR / "metzger_scour_comparison.mp4")
+
+    # ── Print concise PASS/FAIL report ──
+    print("\n=== bench_metzger_scour VALIDATION SUMMARY ===")
+    for k, v in results["gates"].items():
+        status = "PASS" if v["pass"] else "FAIL"
+        print(f"  {k:32s}: {status}  {v}")
+    print(f"  half_window_diagnostic          : {results['half_window_diagnostic']}")
+    print(f"  OVERALL                         : {'PASS' if results['overall_pass'] else 'FAIL (honest)'}")
+
+
+if __name__ == "__main__":
+    main()

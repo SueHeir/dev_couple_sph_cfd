@@ -51,3 +51,10 @@ mode = "gate"
 kind = "validation"
 command = "cargo run --release --example bench_vf_wall_jet_shields"
 reference = "Gate 6: emergent incipient motion of surface SPH grains under a compressible wall jet (Di Felice 1994 drag) vs. Shields (1936) / Soulsby & Whitehouse (1997) across Moon/Mars/Earth gravity, with severed-drag and low-friction negative controls."
+
+[[validation]]
+id = "metzger_scour"
+mode = "gate"
+kind = "validation"
+command = "cargo run --release --example bench_metzger_scour -- --g 9.81 --u-jet 30.0 --t-end 1.0"
+reference = "First PSI crater validation: 3-D volfrac SPH-CFD subsonic pipe-jet scour (D=0.95 cm, H=7.62 cm, 30 m/s, 250-300 um sand) vs. Zenodo doi:10.5281/zenodo.10611667 (1.67/3.73/9.81/17.66 m/s^2) and Metzger et al. (2009) P&G."

@@ -568,3 +568,46 @@ forcing. Executed in `--release` mode on **`Elizabeths-Mac-Mini`** /
 Numerical verification gates (Gate 1 volume conservation + 4-rank OpenMPI,
 Gate 2 still-bed uniform-gas preservation, Gate 5 two-way momentum conservation)
 are recorded in [`VERIFICATION.md`](VERIFICATION.md).
+
+---
+
+## Addendum (2026-12-07): First PSI crater validation — [`bench_metzger_scour`](bench_metzger_scour/README.md)
+
+Reproduces Metzger's subsonic pipe-jet scour holes (`D = 0.95 cm`, `H = 7.62 cm`,
+`30 m/s`, `101.3 kPa`, `250–300 µm` sand) against the 22 committed Zenodo
+`doi:10.5281/zenodo.10611667` reduced-gravity runs (`1.67 / 3.73 / 9.81 / 17.66 m/s²`;
+Metzger et al. 2009 P&G; Stubbs & Mehta 2025 NTRS 20250011216) using 3-D
+`sph_cfd::volfrac` (Di Felice 1994 drag + `-V_p ∇p`) coupled to a continuum μ(I)
+granular SPH bed (`dev_soil_sph`). Executed in `--release` on
+**`Elizabeths-Mac-Mini`** / **`Elizabeths-Mac-Mini-2`** (`aarch64-apple-darwin`).
+
+- **Evidence tier:** Experiment (Zenodo 10611667, `n = 22` runs) + scaling laws +
+  SPH/CFD resolution convergence + half-domain window bound + severed-drag control.
+- **Measured results vs pre-registered pass bands (never relaxed):**
+  - **Gravity scaling (Gate 4 — PASS):** monotonic depth (`4.40 > 4.39 > 2.17 > 1.76 cm`)
+    and volume rate (`82.0 > 42.3 > 16.0 > 7.5 cm³/s`), fitted **`dV/dt ∝ g⁻¹·⁰⁰⁷`**
+    (`∈ [-1.30, -0.50]`, vs Zenodo `-0.763` and Metzger/Stubbs theory `-1.000`).
+  - **Logarithmic growth & 1-g depth/volume (Gates 1–3 — FAIL, honest):**
+    logarithmic fit `d = a ln(bt + 1)` achieves **`R² = 0.927`** (`≥ 0.85`, **PASS**)
+    and **`b = 9.84 /s`** vs Zenodo `10.81 ± 1.49 /s` (`0.910×`, **PASS**), but
+    length scale **`a = 1.192 cm`** is `2.79×` Zenodo `0.426 ± 0.020 cm` (**FAIL**),
+    putting `0%` of `d(t)` inside the 1-g scatter envelope and yielding
+    `dV/dt = 16.0` vs `1.15 ± 0.12 cm³/s` (`13.9×`, **FAIL**).
+  - **Resolution convergence (Gate 5 — PASS):** SPH (`5.0 / 4.0 / 3.3 mm`)
+    `2.22 / 2.45 / 3.04 cm` (`24.2% ≤ 25%`); CFD (`16×16×20 / 24×24×28 / 32×32×36`)
+    `1.68 / 2.45 / 2.17 cm` (`11.2% ≤ 25%`).
+  - **Mass conservation (Gate 6 — FAIL on reduced-g ceiling escape):** bit-exact
+    **`0.000e0`** on Earth 1-g, Hyper 1.8-g, CFD convergence, SPH coarse, and
+    severed-drag; `6.67e-4` (Mars, 5/7500) and `8.80e-3` (Lunar, 66/7500) from
+    airborne ejecta exiting the open SPH top `z_dom_hi = 9.62 cm`.
+  - **Severed-drag negative control (Gate 7 — PASS):** `d_max = 0.000 cm`, `0/5625` eroded.
+  - **Half-domain viewing-window bound (1 g):** `+8.3%` in `dV/dt` (`16.0 → 17.3 cm³/s`),
+    `+87.9%` in centerline depth (`2.17 → 4.08 cm`), `-17.7%` in width (`4.30 → 3.54 cm`).
+- **Overall verdict:** **FAIL (honest)** — scaling, logarithmic form, timescale `b`,
+  convergence, and negative control pass; absolute 1-g depth/volume overpredicts
+  due to inviscid Euler jet (no turbulent entrainment at `H/D = 8`) and coarse-grained
+  `4 mm` continuum SPH parcels under bulk drag.
+- **Committed artifacts:** [`crater_1g_vs_zenodo.png`](bench_metzger_scour/plots/crater_1g_vs_zenodo.png),
+  [`gravity_sweep_scaling.png`](bench_metzger_scour/plots/gravity_sweep_scaling.png),
+  [`resolution_convergence_and_window.png`](bench_metzger_scour/plots/resolution_convergence_and_window.png),
+  and side-by-side MP4 [`metzger_scour_comparison.mp4`](bench_metzger_scour/plots/metzger_scour_comparison.mp4).

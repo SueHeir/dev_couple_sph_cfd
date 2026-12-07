@@ -321,20 +321,23 @@ fn build_sph_bed_app(cfg: &RunArgs) -> App {
     let floor_lo = -H_BED - 2.0 * sp;
     let z_dom_hi = H_JET + 0.02;
 
-    let (y_dom_lo, y_bed_lo, y_bc, window_block) = if cfg.half_window {
+    let (y_dom_lo, y_dom_hi, y_bed_lo, y_bc, window_block) = if cfg.half_window {
         let win_lo = -2.0 * sp;
+        let back_hi = HALF_XY + 2.0 * sp;
         let wb = format!(
             "[[sph.insert]]\nmaterial=\"sand\"\nregion_min=[-{HALF_XY},{win_lo},{floor_lo}]\n\
-             region_max=[{HALF_XY},0.0,0.004]\nspacing={sp}\nfrozen=true\n"
+             region_max=[{HALF_XY},0.0,0.004]\nspacing={sp}\nfrozen=true\n\
+             [[sph.insert]]\nmaterial=\"sand\"\nregion_min=[-{HALF_XY},{HALF_XY},{floor_lo}]\n\
+             region_max=[{HALF_XY},{back_hi},0.004]\nspacing={sp}\nfrozen=true\n"
         );
-        (win_lo, 0.0, "fixed", wb)
+        (win_lo, back_hi, 0.0, "fixed", wb)
     } else {
-        (-HALF_XY, -HALF_XY, "periodic", String::new())
+        (-HALF_XY, HALF_XY, -HALF_XY, "periodic", String::new())
     };
 
     let toml = format!(
         "[comm]\nprocessors_x=1\nprocessors_y=1\nprocessors_z=1\n\
-         [domain]\nx_low=-{HALF_XY}\nx_high={HALF_XY}\ny_low={y_dom_lo}\ny_high={HALF_XY}\n\
+         [domain]\nx_low=-{HALF_XY}\nx_high={HALF_XY}\ny_low={y_dom_lo}\ny_high={y_dom_hi}\n\
          z_low={floor_lo}\nz_high={z_dom_hi}\n\
          boundary_x=\"periodic\"\nboundary_y=\"{y_bc}\"\nboundary_z=\"fixed\"\n\
          [neighbor]\nnewton=false\nskin_fraction=1.2\nbin_size={bin}\n\
