@@ -100,8 +100,9 @@ cfd_eos      = { git = "https://github.com/SueHeir/dev_field_efvm.git", branch =
 cfd_boundary = { git = "https://github.com/SueHeir/dev_field_efvm.git", branch = "main" }
 cfd_ibm      = { git = "https://github.com/SueHeir/dev_field_efvm.git", branch = "main" }
 cfd_riemann  = { git = "https://github.com/SueHeir/dev_field_efvm.git", branch = "main" }
-cfd_solver   = { git = "https://github.com/SueHeir/dev_field_efvm.git", branch = "main" }
-cfd_state    = { git = "https://github.com/SueHeir/dev_field_efvm.git", branch = "main" }
+cfd_solver     = { git = "https://github.com/SueHeir/dev_field_efvm.git", branch = "main" }
+cfd_state      = { git = "https://github.com/SueHeir/dev_field_efvm.git", branch = "main" }
+cfd_turbulence = { git = "https://github.com/SueHeir/dev_field_efvm.git", branch = "main" }
 
 # Example-local case setup still builds the SPH bed and parent grass_multi driver.
 sph_core        = { git = "https://github.com/SueHeir/dev_soil_sph.git", branch = "main" }
