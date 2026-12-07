@@ -20,19 +20,28 @@ use std::any::TypeId;
 use std::fs::{self, File};
 use std::io::{BufWriter, Write};
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::Instant;
 
 use cfd_boundary::{BoundaryRegistry, SlipWall};
-use cfd_eos::{Eos, EosResource, IdealGas};
+use cfd_eos::{Eos, EosResource, IdealGas, Prandtl, Viscosity};
 use cfd_riemann::Hllc;
-use cfd_solver::{CfdStatePlugin, IdealGasPlugin, IntegratorPlugin, SolverConfig, SolverPlugin};
-use cfd_state::{CfdState, PrimVar};
+use cfd_solver::{
+    CfdStatePlugin, IdealGasPlugin, IntegratorPlugin, RkStage, SolverConfig, SolverPlugin,
+    SolverState,
+};
+use cfd_state::{CfdState, EddyViscosity, PrimVar};
+use cfd_turbulence::{
+    SstBc, SstBoundaryRegistry, SstConfig, SstPlugin, SstState, SstVariant, WallDistanceSpec,
+    WallTreatment,
+};
 use field_core::{
     BoundarySide, FieldDefaultPlugins, FieldRegistry, FvMesh, MeshScheduleSet, StructuredMesh,
     UniformMesh, UniformMeshConfig, Vec3,
 };
 use grass_app::prelude::*;
 use grass_multi::SubApps;
+use grass_scheduler::{Res, ResMut};
 use sph_cfd::volfrac::*;
 use sph_core::prelude::*;
 
@@ -66,8 +75,15 @@ const BULK_MODULUS: f64 = 5.0e4;
 
 /// Horizontal domain half-width [m] (full box = 10 cm × 10 cm, crater radius ~2.5–3.5 cm).
 const HALF_XY: f64 = 0.05;
-/// Initial granular bed depth [m] (4.8 cm; prevents floor contact during 1-g and reduced-g excavation).
-const H_BED: f64 = 0.048;
+/// Initial granular bed depth [m] (7.2 cm >= 0.07 m; 18 SPH layers at 4 mm spacing,
+/// preventing floor contact during 1-g and reduced-g Lunar/Mars excavation).
+const H_BED: f64 = 0.072;
+/// SPH domain ceiling height [m] (0.40 m >= 0.35 m; eliminates reduced-g airborne
+/// ejecta escape at Lunar 1.67 m/s² and Mars 3.73 m/s²).
+const Z_DOM_HI: f64 = 0.40;
+/// Frozen viewing-window / back-wall height [m] in `--half-window` mode so airborne
+/// ejecta cannot escape over the wall lip and exit the fixed y-boundaries.
+const HALF_WIN_WALL_HI: f64 = 0.20;
 
 // ─── CLI configuration ───────────────────────────────────────────────────────
 
@@ -85,6 +101,7 @@ struct RunArgs {
     cfd_init_substeps: usize,
     half_window: bool,
     severed_drag: bool,
+    inviscid: bool,
     out_csv: Option<PathBuf>,
     video_dir: Option<PathBuf>,
     max_secs: f64,
@@ -97,18 +114,19 @@ impl Default for RunArgs {
             g_acc: 9.81,
             u_jet: 30.0,
             nx: 24,
-            nz: 28,
+            nz: 34,
             spacing: 0.004,
             t_end: 1.0,
             dt_sph: 4.0e-5,
             couple_dt: 0.005,
             cfd_substeps: 20,
-            cfd_init_substeps: 140,
+            cfd_init_substeps: 450,
             half_window: false,
             severed_drag: false,
+            inviscid: false,
             out_csv: None,
             video_dir: None,
-            max_secs: 600.0,
+            max_secs: 1800.0,
             tag: "earth_1g".to_string(),
         }
     }
@@ -166,6 +184,9 @@ fn parse_args() -> RunArgs {
             "--severed-drag" => {
                 cfg.severed_drag = true;
             }
+            "--inviscid" => {
+                cfg.inviscid = true;
+            }
             "--out-csv" => {
                 i += 1;
                 cfg.out_csv = Some(PathBuf::from(&args[i]));
@@ -201,16 +222,16 @@ fn build_sph_bed_app(cfg: &RunArgs) -> App {
     let sp = cfg.spacing;
     let bin = 3.5 * sp;
     let floor_lo = -H_BED - 2.0 * sp;
-    let z_dom_hi = H_JET + 0.02;
+    let z_dom_hi = Z_DOM_HI;
 
     let (y_dom_lo, y_dom_hi, y_bed_lo, y_bc, window_block) = if cfg.half_window {
         let win_lo = -2.0 * sp;
         let back_hi = HALF_XY + 2.0 * sp;
         let wb = format!(
             "[[sph.insert]]\nmaterial=\"sand\"\nregion_min=[-{HALF_XY},{win_lo},{floor_lo}]\n\
-             region_max=[{HALF_XY},0.0,0.004]\nspacing={sp}\nfrozen=true\n\
+             region_max=[{HALF_XY},0.0,{HALF_WIN_WALL_HI}]\nspacing={sp}\nfrozen=true\n\
              [[sph.insert]]\nmaterial=\"sand\"\nregion_min=[-{HALF_XY},{HALF_XY},{floor_lo}]\n\
-             region_max=[{HALF_XY},{back_hi},0.004]\nspacing={sp}\nfrozen=true\n"
+             region_max=[{HALF_XY},{back_hi},{HALF_WIN_WALL_HI}]\nspacing={sp}\nfrozen=true\n"
         );
         (win_lo, back_hi, 0.0, "fixed", wb)
     } else {
@@ -271,7 +292,7 @@ fn measure_crater(
     let nx_b = ((2.0 * HALF_XY) / col_w).round() as usize;
     let y_lo = if half_window { 0.0 } else { -HALF_XY };
     let ny_b = ((HALF_XY - y_lo) / col_w).round() as usize;
-    let dz_b = spacing;
+    let dz_b = (1.5 * spacing).max(0.005);
     let nz_b = ((H_BED + 0.012) / dz_b).ceil() as usize;
 
     let mut counts = vec![0usize; nx_b * ny_b * nz_b];
@@ -400,6 +421,62 @@ fn measure_crater(
     }
 }
 
+fn settle_deep_bed_hydrostatic(
+    parent: &mut App,
+    phase1_steps: usize,
+    phase2_max_steps: usize,
+    verify_steps: usize,
+) {
+    let cell = parent.get_mut_resource(TypeId::of::<SubApps>()).unwrap();
+    let mut gd = cell.borrow_mut();
+    let subs = gd.downcast_mut::<SubApps>().unwrap();
+    // Phase 1: light critical damping (0.995) so the 7.2 cm bed rapidly reaches
+    // full hydrostatic compression without overdamped terminal-velocity creep.
+    for _ in 0..phase1_steps {
+        subs.tick("sph");
+        let sph_sub = subs.find("sph").expect("sph");
+        let mut atom_c = sph_sub
+            .resource_cell(TypeId::of::<Atom>())
+            .unwrap()
+            .borrow_mut();
+        let atoms = atom_c.downcast_mut::<Atom>().unwrap();
+        let n = atoms.nlocal() as usize;
+        for i in 0..n {
+            atoms.vel[i][0] *= 0.995;
+            atoms.vel[i][1] *= 0.995;
+            atoms.vel[i][2] *= 0.995;
+        }
+    }
+    // Phase 2: stronger damping (0.985) until residual velocity < 0.005 m/s.
+    for step in 0..phase2_max_steps {
+        subs.tick("sph");
+        let sph_sub = subs.find("sph").expect("sph");
+        let mut atom_c = sph_sub
+            .resource_cell(TypeId::of::<Atom>())
+            .unwrap()
+            .borrow_mut();
+        let atoms = atom_c.downcast_mut::<Atom>().unwrap();
+        let n = atoms.nlocal() as usize;
+        let mut vmax2 = 0.0f64;
+        for i in 0..n {
+            atoms.vel[i][0] *= 0.985;
+            atoms.vel[i][1] *= 0.985;
+            atoms.vel[i][2] *= 0.985;
+            let v = atoms.vel[i];
+            let s2 = v[0] * v[0] + v[1] * v[1] + v[2] * v[2];
+            if s2 > vmax2 {
+                vmax2 = s2;
+            }
+        }
+        if step >= 200 && step % 50 == 0 && vmax2 < 0.005 * 0.005 {
+            break;
+        }
+    }
+    // Undamped verification phase: no artificial damping is active once the jet starts.
+    for _ in 0..verify_steps {
+        subs.tick("sph");
+    }
+}
 fn measure_initial_bed_top(parent: &App) -> f64 {
     let mut zs = Vec::new();
     inspect_subapp_resource(parent, "sph", |atoms: &Atom| {
@@ -556,6 +633,105 @@ fn max_cfd_speed_and_nan(parent: &App) -> (f64, usize) {
     (umax, n_nan)
 }
 
+/// Allocation-free `MeshScheduleSet::PreFlux` system that clamps `SolverState::dt`
+/// by the explicit viscous + turbulent diffusive CFL stability bound when
+/// `QuasiSteadyAdvancePlugin`'s `precond_cfl_system` (inviscid Weiss–Smith CFL)
+/// is active alongside `SolverConfig { viscous: true }` and `SstPlugin`.
+fn turbulent_diffusive_cfl_clamp_system(
+    mesh: Res<UniformMesh>,
+    reg: Res<FieldRegistry>,
+    eos: Res<EosResource>,
+    visc: Res<Viscosity>,
+    config: Res<SolverConfig>,
+    mut solver: ResMut<SolverState>,
+) {
+    if !config.viscous || solver.rk_stage != RkStage::First {
+        return;
+    }
+    let state = reg.expect::<CfdState>("CfdState");
+    let eddy = reg.get::<EddyViscosity>();
+    let [nx, ny, nz] = mesh.dims();
+    let ng = mesh.n_ghost();
+    let hx = mesh.spacing(0, 0);
+    let hy = mesh.spacing(1, 0);
+    let hz = mesh.spacing(2, 0);
+    let inv_h2 = 1.0 / (hx * hx) + 1.0 / (hy * hy) + 1.0 / (hz * hz);
+    let eos_ref = eos.0.as_ref();
+    let mut lam_diff_max = 0.0f64;
+    for iz in 0..nz {
+        for iy in 0..ny {
+            for ix in 0..nx {
+                let c = mesh.idx_raw(ix + ng, iy + ng, iz + ng);
+                let u = &state.u[c];
+                if u.rho <= 0.0 || !u.rho.is_finite() {
+                    continue;
+                }
+                let t = eos_ref.cons_to_prim(u).t;
+                let mu_lam = visc.mu(t);
+                let mu_t = eddy.as_deref().map_or(0.0, |e| e.mu_t[c]);
+                let gamma = eos_ref.gamma_state(u);
+                // Conservative diffusivity seen by viscous_system on U_eps = eps * U_intr:
+                // nu_eff = (mu_lam + mu_t) / u.rho; thermal factor = gamma / min(Pr, Pr_t).
+                let nu_eff = (mu_lam + mu_t) / u.rho.max(1e-30);
+                let diff_factor = (gamma / 0.72_f64).max(4.0 / 3.0);
+                let lam = 2.0 * nu_eff * diff_factor * inv_h2;
+                if lam.is_finite() && lam > lam_diff_max {
+                    lam_diff_max = lam;
+                }
+            }
+        }
+    }
+    if lam_diff_max > 0.0 {
+        let dt_diff = config.cfl / lam_diff_max;
+        if dt_diff < solver.dt {
+            solver.dt = dt_diff;
+        }
+    }
+}
+
+/// Measure peak eddy-viscosity ratio `max(mu_t) / MU_GAS` and centerline downward
+/// jet speed `|w_c|` at `z ≈ 0.01 m` (just above the initial bed, `H/D ≈ 7`).
+fn turbulence_and_jet_metrics(parent: &App, half_window: bool) -> (f64, f64) {
+    let mut max_mut_ratio = 0.0f64;
+    let mut w_center_bed = 0.0f64;
+    inspect_subapp_resource(parent, "cfd", |mesh: &UniformMesh| {
+        inspect_subapp_resource(parent, "cfd", |reg: &FieldRegistry| {
+            let state = reg.expect::<CfdState>("CfdState");
+            let por = reg.expect::<PorosityField>("PorosityField");
+            let eddy = reg.get::<EddyViscosity>();
+            let [nx, ny, nz] = mesh.dims();
+            let ng = mesh.n_ghost();
+            if let Some(ev) = eddy.as_deref() {
+                for iz in 0..nz {
+                    for iy in 0..ny {
+                        for ix in 0..nx {
+                            let c = mesh.idx_raw(ix + ng, iy + ng, iz + ng);
+                            let ratio = ev.mu_t[c] / MU_GAS;
+                            if ratio.is_finite() && ratio > max_mut_ratio {
+                                max_mut_ratio = ratio;
+                            }
+                        }
+                    }
+                }
+            }
+            // Sample centerline jet downward velocity near z = 0.01 m (H/D ~ 7 above z = 0)
+            let ix_c = nx / 2;
+            let iy_c = if half_window { 0 } else { ny / 2 };
+            let mut best_dz = f64::INFINITY;
+            for iz in 0..nz {
+                let c = mesh.idx_raw(ix_c + ng, iy_c + ng, iz + ng);
+                let z = mesh.cell_centroid(c)[2];
+                let dz = (z - 0.01).abs();
+                if dz < best_dz && por.eps[c] > 0.9 {
+                    best_dz = dz;
+                    w_center_bed = (-state.u[c].velocity()[2]).max(0.0);
+                }
+            }
+        });
+    });
+    (max_mut_ratio, w_center_bed)
+}
+
 // ─── Main driver ─────────────────────────────────────────────────────────────
 
 fn main() {
@@ -614,10 +790,10 @@ fn main() {
         GranularDragLaw::DiFelice { diameter: D_GRAIN }
     };
 
+    let dx = (2.0 * HALF_XY) / (cfg.nx as f64);
+    let dy = (HALF_XY - y_lo) / (ny as f64);
     let nozzle_bc = {
         let m = UniformMesh::from_config(&cfg_mesh);
-        let dx = (2.0 * HALF_XY) / (cfg.nx as f64);
-        let dy = (HALF_XY - y_lo) / (ny as f64);
         PipeJetNozzleBc::new(
             &m,
             dx,
@@ -651,8 +827,68 @@ fn main() {
         .add_plugins(SolverPlugin::<UniformMesh>::new(SolverConfig {
             cfl: 0.45,
             fixed_dt: None,
-            viscous: false,
+            viscous: !cfg.inviscid,
         }));
+
+    cfd.add_resource(Viscosity::Constant(MU_GAS));
+    cfd.add_resource(Prandtl::AIR);
+
+    if !cfg.inviscid {
+        // Turbulent pipe-jet exit conditions at Re_D = rho * U_jet * D / mu (~1.9e4):
+        //   I_jet = 5% (standard fully developed pipe flow: 0.16 * Re_D^(-1/8) ≈ 0.047)
+        //   k_jet = 1.5 * (I_jet * U_jet)^2
+        //   l_t   = 0.07 * D_PIPE (turbulent pipe integral length scale)
+        //   omega_jet = sqrt(k_jet) / (C_mu^0.25 * l_t)
+        let i_jet = 0.05;
+        let k_jet = 1.5 * (i_jet * cfg.u_jet).powi(2);
+        let l_t = 0.07 * D_PIPE;
+        let c_mu_025 = 0.09_f64.powf(0.25);
+        let omega_jet = k_jet.sqrt() / (c_mu_025 * l_t);
+        let k_amb = 1.0e-4;
+        let omega_amb = 10.0;
+        let r_nozzle_turb = R_PIPE + 0.5 * dx.max(dy);
+
+        let sst_bcs = SstBoundaryRegistry::default()
+            .with(BoundarySide::XLo, SstBc::Outflow)
+            .with(BoundarySide::XHi, SstBc::Outflow)
+            .with(
+                BoundarySide::YLo,
+                if cfg.half_window {
+                    SstBc::Symmetry
+                } else {
+                    SstBc::Outflow
+                },
+            )
+            .with(BoundarySide::YHi, SstBc::Outflow)
+            .with(BoundarySide::ZLo, SstBc::Symmetry)
+            .with(
+                BoundarySide::ZHi,
+                SstBc::FreestreamFn(Arc::new(move |pos: Vec3| {
+                    let r = pos[0].hypot(pos[1]);
+                    if r <= r_nozzle_turb {
+                        (k_jet, omega_jet)
+                    } else {
+                        (k_amb, omega_amb)
+                    }
+                })),
+            );
+        let sst_cfg = SstConfig {
+            variant: SstVariant::SstVm,
+            wall_treatment: WallTreatment::IntegrateToWall,
+            // Ambient turbulence floors matching (k_amb, omega_amb) so omega cannot
+            // collapse to 1e-10 inside the zero-velocity porous bed and spike mu_t/mu.
+            k_min: 1.0e-6,
+            omega_min: omega_amb,
+            ..SstConfig::default()
+        };
+        cfd.add_plugins(
+            SstPlugin::<UniformMesh>::new(sst_cfg, k_amb, omega_amb, sst_bcs)
+                // Free turbulent round jet impinging on a porous granular bed (no no-slip CFD walls):
+                // d = inf puts SST in its outer k-epsilon free-shear mode (F1 = F2 = 0).
+                .with_wall_distance(WallDistanceSpec::None),
+        );
+        cfd.add_update_system(turbulent_diffusive_cfl_clamp_system, MeshScheduleSet::PreFlux);
+    }
 
     cfd.add_resource(nozzle_bc);
     cfd.add_update_system(pipe_jet_nozzle_bc_system, MeshScheduleSet::Boundary);
@@ -664,8 +900,8 @@ fn main() {
     let mut parent = couple_sph_cfd_volfrac(sph, cfd, RHO_S, pcfg, 0, 0);
 
     // 1. Settle granular SPH bed under gravity to true hydrostatic equilibrium
-    //    (damped equilibration followed by undamped verification ticks) before turning on the jet.
-    settle_sph_bed_hydrostatic(&mut parent, 600, 150, 0.985);
+    //    (two-phase critically-damped equilibration for H_BED = 7.2 cm followed by undamped verification ticks).
+    settle_deep_bed_hydrostatic(&mut parent, 1200, 1200, 150);
     let z0_bed = measure_initial_bed_top(&parent);
     let m0 = measure_crater(&parent, cfg.spacing, cfg.half_window, z0_bed);
     let m_init = m0.mass_free_kg;
@@ -702,6 +938,11 @@ fn main() {
         for c in 0..mesh.n_cells_total() {
             state.u[c] = state.u[c] * por.eps[c];
         }
+        if let Some(mut sst) = reg.get_mut::<SstState>() {
+            for c in 0..mesh.n_cells_total() {
+                sst.q[c] = sst.q[c] * por.eps[c];
+            }
+        };
     }
 
     // Prepare CSV and optional video directory
@@ -758,9 +999,9 @@ fn main() {
         .or_else(|_| std::env::var("HOSTNAME"))
         .unwrap_or_else(|_| "unknown".to_string());
     println!(
-        "bench_metzger_scour host={} tag={} g={:.2} u_jet={:.1} grid={}x{}x{} sp={:.4} half_win={} severed={} n_free={} z0={:.5} couples={} sph/couple={}",
+        "bench_metzger_scour host={} tag={} g={:.2} u_jet={:.1} grid={}x{}x{} sp={:.4} h_bed={:.3} z_dom_hi={:.2} viscous_sst={} half_win={} severed={} n_free={} z0={:.5} couples={} sph/couple={}",
         host, cfg.tag, cfg.g_acc, cfg.u_jet, cfg.nx, ny, cfg.nz, cfg.spacing,
-        cfg.half_window, cfg.severed_drag, m0.n_free, z0_bed, n_couples, sph_per_couple
+        H_BED, Z_DOM_HI, !cfg.inviscid, cfg.half_window, cfg.severed_drag, m0.n_free, z0_bed, n_couples, sph_per_couple
     );
 
     let mut t_sim = 0.0;
@@ -803,6 +1044,13 @@ fn main() {
                 let en = por.eps[c].clamp(pcfg.eps_min, 1.0);
                 state.u[c] = state.u[c] * (en / eo);
             }
+            if let Some(mut sst) = reg.get_mut::<SstState>() {
+                for c in 0..mesh.n_cells_total() {
+                    let eo = eps_old[c].clamp(pcfg.eps_min, 1.0);
+                    let en = por.eps[c].clamp(pcfg.eps_min, 1.0);
+                    sst.q[c] = sst.q[c] * (en / eo);
+                }
+            };
         }
 
         // Advance CFD to quasi-steady equilibrium for current crater geometry
@@ -856,14 +1104,17 @@ fn main() {
             }
         }
         if k <= 5 || k % 25 == 0 || k == n_couples {
+            let (mut_ratio, w_bed) = turbulence_and_jet_metrics(&parent, cfg.half_window);
             println!(
-                "  k={k:4}/{n_couples} t={t_sim:6.3}s d={:5.2}cm W={:5.2}cm V={:6.2}cm3 eroded={:4}/{} umax={:5.1}m/s vsph={:5.2}m/s qs_steps={} mass_err={:.2e} wall={:.1}s",
+                "  k={k:4}/{n_couples} t={t_sim:6.3}s d={:5.2}cm W={:5.2}cm V={:6.2}cm3 eroded={:4}/{} umax={:5.1}m/s wc_bed={:4.1}m/s mut/mu={:6.1} vsph={:5.2}m/s qs_steps={} mass_err={:.2e} wall={:.1}s",
                 m.depth_m * 100.0,
                 m.width_m * 100.0,
                 m.volume_m3 * 1e6,
                 m.n_eroded,
                 m.n_free,
                 umax,
+                w_bed,
+                mut_ratio,
                 vmax_sph,
                 report.substeps,
                 rel_mass_err,
