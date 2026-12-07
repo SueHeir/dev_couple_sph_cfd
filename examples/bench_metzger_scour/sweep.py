@@ -499,6 +499,9 @@ def main():
             "gate6_mass_conservation": {
                 "pass": g6_pass,
                 "max_rel_mass_err": max_mass_err_all,
+                "per_run_max_rel_mass_err": {
+                    name: float(np.max(s["mass_err"])) for name, s in all_sims.items()
+                },
             },
             "gate7_severed_drag_control": {
                 "pass": g7_pass,

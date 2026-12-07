@@ -518,6 +518,36 @@ fn measure_crater(
     }
 }
 
+fn settle_sph_bed_hydrostatic(
+    parent: &mut App,
+    damped_steps: usize,
+    verify_steps: usize,
+    damp: f64,
+) {
+    let cell = parent.get_mut_resource(TypeId::of::<SubApps>()).unwrap();
+    let mut gd = cell.borrow_mut();
+    let subs = gd.downcast_mut::<SubApps>().unwrap();
+    for _ in 0..damped_steps {
+        subs.tick("sph");
+        let sph_sub = subs.find("sph").expect("sph");
+        let mut atom_c = sph_sub
+            .resource_cell(TypeId::of::<Atom>())
+            .unwrap()
+            .borrow_mut();
+        let atoms = atom_c.downcast_mut::<Atom>().unwrap();
+        let n = atoms.nlocal() as usize;
+        for i in 0..n {
+            atoms.vel[i][0] *= damp;
+            atoms.vel[i][1] *= damp;
+            atoms.vel[i][2] *= damp;
+        }
+    }
+    // Undamped verification phase: no artificial damping is active once the jet starts.
+    for _ in 0..verify_steps {
+        subs.tick("sph");
+    }
+}
+
 fn measure_initial_bed_top(parent: &App) -> f64 {
     let mut zs = Vec::new();
     inspect_subapp_resource(parent, "sph", |atoms: &Atom| {
@@ -776,8 +806,9 @@ fn main() {
     let sph_per_couple = ((cfg.couple_dt / cfg.dt_sph).round() as usize).max(1);
     let mut parent = couple_sph_cfd_volfrac(sph, cfd, RHO_S, pcfg, 0, 0);
 
-    // 1. Settle granular SPH bed under gravity before turning on the jet.
-    settle_sph_subapp(&mut parent, 150);
+    // 1. Settle granular SPH bed under gravity to true hydrostatic equilibrium
+    //    (damped equilibration followed by undamped verification ticks) before turning on the jet.
+    settle_sph_bed_hydrostatic(&mut parent, 600, 150, 0.985);
     let z0_bed = measure_initial_bed_top(&parent);
     let m0 = measure_crater(&parent, cfg.spacing, cfg.half_window, z0_bed);
     let m_init = m0.mass_free_kg;
