@@ -584,25 +584,27 @@ granular SPH bed (`dev_soil_sph`). Executed in `--release` on
 - **Evidence tier:** Experiment (Zenodo 10611667, `n = 22` runs) + scaling laws +
   SPH/CFD resolution convergence + half-domain window bound + severed-drag control.
 - **Measured results vs pre-registered pass bands (never relaxed):**
-  - **Gravity scaling (Gate 4 — PASS):** monotonic depth (`4.40 > 4.39 > 2.17 > 1.76 cm`)
-    and volume rate (`82.0 > 42.3 > 16.0 > 7.5 cm³/s`), fitted **`dV/dt ∝ g⁻¹·⁰⁰⁷`**
+  - **Gravity scaling (Gate 4 — PASS):** monotonic depth (`4.40 > 4.39 > 2.83 > 1.74 cm`)
+    and volume rate (`85.8 > 45.2 > 15.5 > 8.1 cm³/s`), fitted **`dV/dt ∝ g⁻¹·⁰¹⁴`**
     (`∈ [-1.30, -0.50]`, vs Zenodo `-0.763` and Metzger/Stubbs theory `-1.000`).
   - **Logarithmic growth & 1-g depth/volume (Gates 1–3 — FAIL, honest):**
-    logarithmic fit `d = a ln(bt + 1)` achieves **`R² = 0.927`** (`≥ 0.85`, **PASS**)
-    and **`b = 9.84 /s`** vs Zenodo `10.81 ± 1.49 /s` (`0.910×`, **PASS**), but
-    length scale **`a = 1.192 cm`** is `2.79×` Zenodo `0.426 ± 0.020 cm` (**FAIL**),
-    putting `0%` of `d(t)` inside the 1-g scatter envelope and yielding
-    `dV/dt = 16.0` vs `1.15 ± 0.12 cm³/s` (`13.9×`, **FAIL**).
+    logarithmic fit `d = a ln(bt + 1)` achieves **`R² = 0.884`** (`≥ 0.85`, **PASS**)
+    and **`b = 12.69 /s`** vs Zenodo `10.81 ± 1.49 /s` (`1.174×`, **PASS**), but
+    length scale **`a = 1.166 cm`** is `2.73×` Zenodo `0.426 ± 0.020 cm` (**FAIL**),
+    putting `0%` of `d(t)` inside the 1-g scatter envelope (`d(1.00 s) = 2.83` vs
+    `1.06 cm`, rel RMSE `2.39`) and yielding `dV/dt = 15.5` vs `1.15 ± 0.12 cm³/s`
+    (`13.5×`, **FAIL**).
   - **Resolution convergence (Gate 5 — PASS):** SPH (`5.0 / 4.0 / 3.3 mm`)
-    `2.22 / 2.45 / 3.04 cm` (`24.2% ≤ 25%`); CFD (`16×16×20 / 24×24×28 / 32×32×36`)
-    `1.68 / 2.45 / 2.17 cm` (`11.2% ≤ 25%`).
-  - **Mass conservation (Gate 6 — FAIL on reduced-g ceiling escape):** bit-exact
-    **`0.000e0`** on Earth 1-g, Hyper 1.8-g, CFD convergence, SPH coarse, and
-    severed-drag; `6.67e-4` (Mars, 5/7500) and `8.80e-3` (Lunar, 66/7500) from
-    airborne ejecta exiting the open SPH top `z_dom_hi = 9.62 cm`.
-  - **Severed-drag negative control (Gate 7 — PASS):** `d_max = 0.000 cm`, `0/5625` eroded.
-  - **Half-domain viewing-window bound (1 g):** `+8.3%` in `dV/dt` (`16.0 → 17.3 cm³/s`),
-    `+87.9%` in centerline depth (`2.17 → 4.08 cm`), `-17.7%` in width (`4.30 → 3.54 cm`).
+    `2.09 / 2.56 / 3.02 cm` (`18.0% ≤ 25%`); CFD (`16×16×20 / 24×24×28 / 32×32×36`)
+    `1.36 / 2.56 / 2.16 cm` (`15.6% ≤ 25%`).
+  - **Mass conservation (Gate 6 — FAIL on ceiling/boundary escape):** bit-exact
+    **`0.000e0`** on 7/10 runs (`earth_1g`, `hyper_18g`, `conv_sph_coarse`,
+    `conv_sph_fine`, `conv_cfd_coarse`, `conv_cfd_fine`, `ctrl_severed`);
+    non-zero ejecta/boundary escape on `mars_038g` (`9.333e-4`, 7/7500),
+    `earth_1g_half_win` (`4.167e-3`, 15/3600), and `lunar_017g` (`9.067e-3`, 68/7500).
+  - **Severed-drag negative control (Gate 7 — PASS):** `d_max = 0.000 cm`, `0/7500` eroded, `mass_err = 0.000e0`.
+  - **Half-domain viewing-window bound (`t = 1.00 s`, 1 g):** `-18.3%` in `dV/dt` (`15.50 → 12.66 cm³/s`),
+    `+29.2%` in centerline depth (`2.83 → 3.66 cm`), `-21.9%` in width (`4.53 → 3.54 cm`).
 - **Overall verdict:** **FAIL (honest)** — scaling, logarithmic form, timescale `b`,
   convergence, and negative control pass; absolute 1-g depth/volume overpredicts
   due to inviscid Euler jet (no turbulent entrainment at `H/D = 8`) and coarse-grained

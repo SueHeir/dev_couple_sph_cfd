@@ -3,7 +3,7 @@
     "gate1_1g_depth_scatter": {
       "pass": false,
       "frac_in_scatter": 0.0,
-      "rel_rmse_vs_mean": 1.9810800382161584,
+      "rel_rmse_vs_mean": 2.388666841819198,
       "band": ">= 0.80 of samples in [d_min, d_max]"
     },
     "gate2_1g_log_fit": {
@@ -11,82 +11,82 @@
       "r2_pass": true,
       "a_pass": false,
       "b_pass": true,
-      "a_sim_cm": 1.1918041156808157,
+      "a_sim_cm": 1.1658254636152368,
       "a_exp_cm": 0.42646692733033736,
-      "a_rel_err": 1.7945991571760385,
-      "b_sim_inv_s": 9.840371823055765,
+      "a_rel_err": 1.73368317424577,
+      "b_sim_inv_s": 12.694851108528022,
       "b_exp_inv_s": 10.814647930603812,
-      "b_ratio": 0.9099114355085945,
-      "r2_sim": 0.9266184637118766
+      "b_ratio": 1.1738570862398137,
+      "r2_sim": 0.8840630915607851
     },
     "gate3_1g_volume_rate": {
       "pass": false,
-      "dvdt_sim_cm3_s": 15.99903982894933,
+      "dvdt_sim_cm3_s": 15.50166023697988,
       "dvdt_exp_cm3_s": 1.149587012430935,
-      "rel_err": 12.91720648889161
+      "rel_err": 12.484547119404057
     },
     "gate4_gravity_scaling": {
       "pass": true,
-      "p_sim": -1.0069999904657152,
+      "p_sim": -1.0135543360452048,
       "p_exp": -0.7632806874832577,
       "mono_depth": true,
       "mono_vol": true,
-      "t_cmp_s": 0.89,
+      "t_cmp_s": 1.0,
       "gravities": {
         "Lunar": {
           "g_m_s2": 1.67,
           "t_end_s": 1.0,
-          "d_at_cmp_m": 0.04397,
-          "d_final_m": 0.04397,
-          "w_final_m": 0.066708,
-          "v_final_m3": 8.6053e-05,
-          "a_m": 0.014395274321166435,
-          "b_inv_s": 31.248630031118005,
-          "r2_log": 0.7960620321479748,
-          "dvdt_m3_s": 8.198012331220719e-05,
-          "r2_vol": 0.8416374346678495,
-          "max_mass_err": 0.0088
+          "d_at_cmp_m": 0.043952,
+          "d_final_m": 0.043952,
+          "w_final_m": 0.071063,
+          "v_final_m3": 8.9787e-05,
+          "a_m": 0.01403137721481972,
+          "b_inv_s": 34.6200490536129,
+          "r2_log": 0.7786670006962055,
+          "dvdt_m3_s": 8.583005580049597e-05,
+          "r2_vol": 0.8190451342738747,
+          "max_mass_err": 0.009067
         },
         "Mars": {
           "g_m_s2": 3.73,
           "t_end_s": 1.0,
-          "d_at_cmp_m": 0.043934,
-          "d_final_m": 0.043934,
-          "w_final_m": 0.045277,
-          "v_final_m3": 4.1455e-05,
-          "a_m": 0.016618355321448855,
-          "b_inv_s": 18.49115681677054,
-          "r2_log": 0.8664542083338997,
-          "dvdt_m3_s": 4.228324331771836e-05,
-          "r2_vol": 0.8375312774500792,
-          "max_mass_err": 0.0006667
+          "d_at_cmp_m": 0.043894,
+          "d_final_m": 0.043894,
+          "w_final_m": 0.055227,
+          "v_final_m3": 4.6483e-05,
+          "a_m": 0.01738023016653042,
+          "b_inv_s": 16.091642705022092,
+          "r2_log": 0.8597993429885735,
+          "dvdt_m3_s": 4.5178091416368135e-05,
+          "r2_vol": 0.8875747871281195,
+          "max_mass_err": 0.0009333
         },
         "Earth": {
           "g_m_s2": 9.81,
-          "t_end_s": 0.89,
-          "d_at_cmp_m": 0.021701,
-          "d_final_m": 0.021701,
-          "w_final_m": 0.043012,
-          "v_final_m3": 1.2483e-05,
-          "a_m": 0.011918041156808156,
-          "b_inv_s": 9.840371823055765,
-          "r2_log": 0.9266184637118766,
-          "dvdt_m3_s": 1.599903982894933e-05,
-          "r2_vol": 0.9221348118291504,
+          "t_end_s": 1.0,
+          "d_at_cmp_m": 0.028348,
+          "d_final_m": 0.028348,
+          "w_final_m": 0.045277,
+          "v_final_m3": 1.4845e-05,
+          "a_m": 0.011658254636152367,
+          "b_inv_s": 12.694851108528022,
+          "r2_log": 0.8840630915607851,
+          "dvdt_m3_s": 1.550166023697988e-05,
+          "r2_vol": 0.8367463016503613,
           "max_mass_err": 0.0
         },
         "Hyper": {
           "g_m_s2": 17.66,
           "t_end_s": 1.0,
-          "d_at_cmp_m": 0.017562,
-          "d_final_m": 0.017562,
-          "w_final_m": 0.051478,
-          "v_final_m3": 7.843e-06,
-          "a_m": 0.006503827662384004,
-          "b_inv_s": 21.49543659385029,
-          "r2_log": 0.8250460328592927,
-          "dvdt_m3_s": 7.511850716450811e-06,
-          "r2_vol": 0.8583874063785367,
+          "d_at_cmp_m": 0.01738,
+          "d_final_m": 0.01738,
+          "w_final_m": 0.038079,
+          "v_final_m3": 7.411e-06,
+          "a_m": 0.008277908471465324,
+          "b_inv_s": 11.233289552610069,
+          "r2_log": 0.9069024826510631,
+          "dvdt_m3_s": 8.069923532653625e-06,
+          "r2_vol": 0.8677868869128034,
           "max_mass_err": 0.0
         }
       }
@@ -94,18 +94,30 @@
     "gate5_resolution_convergence": {
       "pass": true,
       "t_cmp_s": 0.6,
-      "d_sph_coarse_cm": 2.2172,
-      "d_sph_med_cm": 2.4451,
-      "d_sph_fine_cm": 3.0375,
-      "sph_fine_med_rel_diff": 0.2422804793259989,
-      "d_cfd_coarse_cm": 1.6764000000000001,
-      "d_cfd_med_cm": 2.4451,
-      "d_cfd_fine_cm": 2.1701,
-      "cfd_fine_med_rel_diff": 0.11246983763445254
+      "d_sph_coarse_cm": 2.0915,
+      "d_sph_med_cm": 2.5598,
+      "d_sph_fine_cm": 3.0202,
+      "sph_fine_med_rel_diff": 0.17985780139073368,
+      "d_cfd_coarse_cm": 1.3598000000000001,
+      "d_cfd_med_cm": 2.5598,
+      "d_cfd_fine_cm": 2.1597999999999997,
+      "cfd_fine_med_rel_diff": 0.15626220798499885
     },
     "gate6_mass_conservation": {
       "pass": false,
-      "max_rel_mass_err": 0.0088
+      "max_rel_mass_err": 0.009067,
+      "per_run_max_rel_mass_err": {
+        "earth_1g": 0.0,
+        "mars_038g": 0.0009333,
+        "lunar_017g": 0.009067,
+        "hyper_18g": 0.0,
+        "earth_1g_half_win": 0.004167,
+        "ctrl_severed": 0.0,
+        "conv_sph_coarse": 0.0,
+        "conv_sph_fine": 0.0,
+        "conv_cfd_coarse": 0.0,
+        "conv_cfd_fine": 0.0
+      }
     },
     "gate7_severed_drag_control": {
       "pass": true,
@@ -114,13 +126,13 @@
     }
   },
   "half_window_diagnostic": {
-    "t_cmp_s": 0.89,
-    "d_full_cm": 2.1701,
-    "d_half_cm": 4.0767999999999995,
-    "depth_change_pct": 87.86231049260401,
-    "dvdt_full_cm3_s": 15.99903982894933,
-    "dvdt_half_cm3_s": 17.332634678974927,
-    "dvdt_change_pct": 8.335468029853482
+    "t_cmp_s": 1.0,
+    "d_full_cm": 2.8348,
+    "d_half_cm": 3.6635,
+    "depth_change_pct": 29.233102864399598,
+    "dvdt_full_cm3_s": 15.50166023697988,
+    "dvdt_half_cm3_s": 12.659497795535957,
+    "dvdt_change_pct": -18.334568026873804
   },
   "overall_pass": false
 }
