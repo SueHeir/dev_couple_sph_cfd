@@ -40,7 +40,7 @@ use cfd_boundary::{BoundaryRegistry, SlipWall};
 use cfd_eos::{Eos, EosResource, IdealGas};
 use cfd_ibm::{
     FreshCellPolicy, IbmBudget, MovingBodyIbmPlugin, MovingNozzle, MovingRigidBody,
-    NozzleStateSpec, PrescribedMotion, RigidBodyShape, RigidPose, SolidWallThermal,
+    NozzleStateSpec, RigidBodyShape, SolidWallThermal,
 };
 use cfd_riemann::Hllc;
 use cfd_solver::{
@@ -53,6 +53,7 @@ use field_core::{
 };
 use grass_app::prelude::*;
 use grass_multi::SubApps;
+use sph_cfd::lander::*;
 use sph_cfd::volfrac::*;
 use sph_core::prelude::*;
 
@@ -279,26 +280,6 @@ fn z_nozzle_from_hull(z_hull: f64) -> f64 {
     z_hull - R_HULL
 }
 
-// ─── Shared Lander State for Synchronized CFD IBM + SPH Footpads ─────────────
-
-#[derive(Clone, Debug)]
-struct SharedLanderState {
-    x_center: f64,
-    y_center: f64,
-    z_pad: f64,
-    vz: f64,
-    nozzle_active: bool,
-}
-
-impl SharedLanderState {
-    fn hull_pose(&self) -> RigidPose {
-        RigidPose::translating(
-            [self.x_center, self.y_center, z_hull_from_pad(self.z_pad)],
-            [0.0, 0.0, self.vz],
-        )
-    }
-}
-
 // ─── SPH Bed + 4 Rigid Footpads Builder ──────────────────────────────────────
 
 /// Return a workspace-local or `$TMPDIR`-backed scratch directory for SPH output (never `/tmp`).
@@ -376,36 +357,6 @@ fn build_sph_lander_app(cfg: &RunArgs, x_off: f64, decomp: [i32; 3], z_pad0: f64
     app
 }
 
-/// Set vertical velocity of all driven footpad boundary particles (those above the floor).
-fn set_footpad_velocity(parent: &mut App, vz: f64) {
-    // Keep a tiny non-zero sentinel when resting so `sph_freeze_boundary` continues
-    // reporting `SphPlateForce` even when the vehicle is stationary on the bed.
-    let v_pin = if vz.abs() < 1e-12 { -1e-12 } else { vz };
-    let cell = parent.get_mut_resource(TypeId::of::<SubApps>()).unwrap();
-    let mut gd = cell.borrow_mut();
-    let subs = gd.downcast_mut::<SubApps>().unwrap();
-    let sph_sub = subs.find("sph").expect("sph");
-    let atom_c = sph_sub.resource_cell(TypeId::of::<Atom>()).unwrap().borrow();
-    let reg_c = sph_sub
-        .resource_cell(TypeId::of::<AtomDataRegistry>())
-        .unwrap()
-        .borrow();
-    let atoms = atom_c.downcast_ref::<Atom>().unwrap();
-    let reg = reg_c.downcast_ref::<AtomDataRegistry>().unwrap();
-    let mut sph = reg.expect_mut::<SphAtom>("SphAtom");
-    let n = atoms.nlocal() as usize;
-    for i in 0..n {
-        if sph.is_boundary[i] > 0.5 && atoms.pos[i][2] > -H_BED + 0.02 {
-            sph.boundary_vel[i] = [0.0, 0.0, v_pin];
-        }
-    }
-}
-
-/// Read current `SphPlateForce` (bed upward reaction force on driven footpads).
-fn read_footpad_force(parent: &App) -> SphPlateForce {
-    inspect_subapp_resource(parent, "sph", |plate: &SphPlateForce| *plate)
-}
-
 /// Settle only the free granular bed particles hydrostatically while holding footpads fixed.
 /// Uses strong velocity damping (`damp`) until `v_max_sph < 5e-3 m/s` for 20 consecutive steps
 /// (minimum 250 steps, maximum `damped_steps`), zeroes residual velocities, and then runs
@@ -416,7 +367,7 @@ fn settle_sph_bed_hydrostatic(
     verify_steps: usize,
     damp: f64,
 ) {
-    set_footpad_velocity(parent, 0.0);
+    set_footpad_velocity(parent, 0.0, -H_BED + 0.02);
     let cell = parent.get_mut_resource(TypeId::of::<SubApps>()).unwrap();
     let mut gd = cell.borrow_mut();
     let subs = gd.downcast_mut::<SubApps>().unwrap();
@@ -849,8 +800,8 @@ fn save_video_frame(
 
     // 4. Lander telemetry snapshot
     let l_path = dir.join(format!("lander_{frame_idx:04}.json"));
-    let z_hull = z_hull_from_pad(lander.z_pad);
-    let z_noz = z_nozzle_from_hull(z_hull);
+    let z_hull = lander.z_hull();
+    let z_noz = lander.z_nozzle();
     let json = format!(
         "{{\"t\":{t:.6},\"x\":{:.5},\"y\":{:.5},\"z_hull\":{z_hull:.5},\"z_nozzle\":{z_noz:.5},\
          \"z_pad\":{:.5},\"vz\":{:.5},\"r_hull\":{R_HULL:.5},\"r_nozzle\":{R_NOZZLE:.5},\
@@ -897,13 +848,10 @@ fn build_cfd_app(
     bcs.set(BoundarySide::ZLo, SlipWall);
     bcs.set(BoundarySide::ZHi, outlet);
 
-    let shared_for_motion = Arc::clone(&shared_lander);
     let body = MovingRigidBody::new(
         0,
         RigidBodyShape::Sphere { radius: R_HULL },
-        PrescribedMotion::Custom(Arc::new(move |_t: f64| {
-            shared_for_motion.lock().unwrap().hull_pose()
-        })),
+        SharedLanderState::prescribed_motion(Arc::clone(&shared_lander)),
     );
     let nozzle = MovingNozzle::new(
         0,
@@ -1071,13 +1019,15 @@ fn run_landing_simulation(cfg: &RunArgs, two_way: bool, severed: bool) {
         eps_min: 0.25,
     };
 
-    let shared_lander = Arc::new(Mutex::new(SharedLanderState {
-        x_center: cfg.x_offset,
-        y_center: 0.0,
-        z_pad: Z_PAD_INIT,
-        vz: VZ_INIT,
-        nozzle_active: true,
-    }));
+    let shared_lander = Arc::new(Mutex::new(SharedLanderState::new(
+        cfg.x_offset,
+        0.0,
+        Z_PAD_INIT,
+        VZ_INIT,
+        true,
+        H_LEG_CLEARANCE,
+        R_HULL,
+    )));
 
     let drag_law = if severed {
         GranularDragLaw::Zero
@@ -1096,6 +1046,17 @@ fn run_landing_simulation(cfg: &RunArgs, two_way: bool, severed: bool) {
     );
     let sph = build_sph_lander_app(cfg, cfg.x_offset, [1, 1, 1], Z_PAD_INIT);
     let mut parent = couple_sph_cfd_volfrac(sph, cfd, RHO_S, pcfg, 0, 0);
+    let lander_cfg = VerticalLanderConfig::new(
+        cfg.m_lander,
+        cfg.g_acc,
+        C_STRUT_DAMP,
+        -H_BED + 2.0 * cfg.spacing,
+        -H_BED + 0.02,
+    );
+    parent.add_plugins(LanderFootpadPlugin::new(
+        Arc::clone(&shared_lander),
+        lander_cfg,
+    ));
 
     // 1. Settle granular SPH bed hydrostatically before engine ignition
     settle_sph_bed_hydrostatic(&mut parent, 600, 40, 0.94);
@@ -1281,41 +1242,21 @@ fn run_landing_simulation(cfg: &RunArgs, two_way: bool, severed: bool) {
         // Advance SPH sub-App for `sph_per_couple` steps
         if two_way && two_way_engaged {
             // Two-way vehicle dynamics: footpad SPH bed reaction decelerates & settles the lander!
-            let dt = cfg.dt_sph;
-            for _ in 0..sph_per_couple {
-                set_footpad_velocity(&mut parent, vz_cur);
-                {
-                    let cell = parent.get_mut_resource(TypeId::of::<SubApps>()).unwrap();
-                    let mut gd = cell.borrow_mut();
-                    let subs = gd.downcast_mut::<SubApps>().unwrap();
-                    subs.tick("sph");
-                }
-                let pf = read_footpad_force(&parent);
-                // Vertical equation of motion: m * dv_z/dt = F_pad_z - m * g - F_strut_damp
-                // Generic oleo-strut / crushable-honeycomb damping (`C_STRUT_DAMP`) is active
-                // only while footpads are in contact with the regolith bed (`F_pad_z > 1 N`),
-                // dissipating touchdown rebound energy so the lander settles onto the bed.
-                let f_damp = if pf.force[2] > 1.0 {
-                    C_STRUT_DAMP * vz_cur
-                } else {
-                    0.0
-                };
-                let az = ((pf.force[2] - f_damp) / cfg.m_lander) - cfg.g_acc;
-                vz_cur += az * dt;
-                // Do not let footpads penetrate below the frozen floor
-                if z_pad_cur <= -H_BED + 2.0 * cfg.spacing && vz_cur < 0.0 {
-                    vz_cur = 0.0;
-                }
-                z_pad_cur += vz_cur * dt;
-            }
+            advance_sph_two_way_footpads(
+                &mut parent,
+                &lander_cfg,
+                &mut z_pad_cur,
+                &mut vz_cur,
+                cfg.dt_sph,
+                sph_per_couple,
+            );
         } else {
-            set_footpad_velocity(&mut parent, vz_cur);
-            let cell = parent.get_mut_resource(TypeId::of::<SubApps>()).unwrap();
-            let mut gd = cell.borrow_mut();
-            let subs = gd.downcast_mut::<SubApps>().unwrap();
-            for _ in 0..sph_per_couple {
-                subs.tick("sph");
-            }
+            advance_sph_prescribed_footpads(
+                &mut parent,
+                lander_cfg.z_floor_cutoff,
+                vz_cur,
+                sph_per_couple,
+            );
         }
         t_sim += cfg.couple_dt;
     }
@@ -1506,13 +1447,15 @@ fn run_budget_gate(cfg: &RunArgs) {
     // exercising MovingBodyIbmPlugin cell covering & uncovering (`n_covered > 0, n_fresh > 0`).
     let vz_budget = -180.0;
     let z_pad_init_b = 0.44;
-    let shared_lander = Arc::new(Mutex::new(SharedLanderState {
-        x_center: 0.0,
-        y_center: 0.0,
-        z_pad: z_pad_init_b,
-        vz: vz_budget,
-        nozzle_active: true,
-    }));
+    let shared_lander = Arc::new(Mutex::new(SharedLanderState::new(
+        0.0,
+        0.0,
+        z_pad_init_b,
+        vz_budget,
+        true,
+        H_LEG_CLEARANCE,
+        R_HULL,
+    )));
 
     let dt_phys = 5.0e-6;
     let mut cfd = build_cfd_app(
@@ -1745,6 +1688,7 @@ fn run_budget_gate(cfg: &RunArgs) {
 
 #[cfg(feature = "mpi-routing")]
 fn run_mpi_gate(cfg: &RunArgs) {
+    use cfd_ibm::PrescribedMotion;
     use field_core::{CommPlugin, FieldRegistryPlugin, HaloPeriodicity, UniformMeshPlugin};
 
     let comm = CommHandle::new();

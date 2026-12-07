@@ -8,6 +8,7 @@
 pub mod bed;
 pub mod config;
 pub mod drag;
+pub mod lander;
 pub mod reference;
 #[cfg(feature = "mpi-routing")]
 pub mod routing;
@@ -21,6 +22,13 @@ pub mod prelude {
     };
     pub use crate::config::{GasCfg, GravityCfg, GridCfg};
     pub use crate::drag::{beta_for, ergun_beta, macdonald_beta, SeamMode};
+    pub use crate::lander::{
+        advance_sph_prescribed_footpads, advance_sph_prescribed_footpads_in,
+        advance_sph_two_way_footpads, advance_sph_two_way_footpads_in, read_footpad_force,
+        read_footpad_force_in, set_footpad_velocity, set_footpad_velocity_in,
+        LanderFootpadHandle, LanderFootpadPlugin, SharedLanderState, VerticalLanderConfig,
+        DEFAULT_CONTACT_FORCE_THRESHOLD, DEFAULT_SPH_SUBAPP, FOOTPAD_REST_SENTINEL_VZ,
+    };
     pub use crate::reference::{
         archimedes, shields_critical_soulsby_whitehouse, shields_d_star, shields_threshold,
         u_mf_balance, u_mf_wen_yu,
