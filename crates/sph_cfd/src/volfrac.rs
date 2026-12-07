@@ -55,6 +55,8 @@ use cfd_solver::{RkStage, SolverState};
 use cfd_state::CfdState;
 use field_core::{FieldRegistry, FvMesh, MeshScheduleSet, StructuredMesh, UniformMesh};
 use grass_app::prelude::*;
+#[cfg(feature = "mpi-routing")]
+use grass_mpi::{CommBackend, CommResource, SendRecvOp};
 use grass_multi::{namespace, tick_n_times, MultiAppExt, MultiRes, MultiResMut, SubApps};
 use grass_scheduler::prelude::*;
 use grass_scheduler::{Res, ResMut};
@@ -87,6 +89,7 @@ pub use peri_cfd::interp::{
     interpolate_gas_to_points_global, interpolate_gas_to_points_global_into,
     interpolate_gas_to_points_into, GasStateAtPoint, InterpolatedGasField,
 };
+pub use peri_cfd::mpi_util::CommHandle;
 pub use peri_cfd::quasi_steady::{
     advance_porous_flow_quasi_steady, advance_subapp_quasi_steady, DualTimeOrder, LowMachPrecond,
     PorousFlowAdvanceMode, QuasiSteadyAdvancePlugin, QuasiSteadyConfig, QuasiSteadyDriverState,
@@ -773,6 +776,965 @@ pub fn granular_drag_source_system(
     forces.total_pd_pgrad_force = totals.pd_pgrad_force;
 }
 
+// ─── MPI-distributed granular drag exchange (`feature = "mpi-routing"`) ─────
+
+#[cfg(feature = "mpi-routing")]
+const GRANULAR_POINT_STRIDE: usize = 8;
+#[cfg(feature = "mpi-routing")]
+const GRANULAR_GATHER_STRIDE: usize = 12;
+#[cfg(feature = "mpi-routing")]
+const GRANULAR_SCATTER_STRIDE: usize = 4;
+
+/// Reusable flat-SoA scratch and bounding-box-filtered CSR routing buffers for
+/// MPI-distributed granular drag exchange ([`granular_drag_source_mpi_system`],
+/// [`assemble_granular_exchange_mpi_with_dt`]).
+///
+/// Paired with [`MpiCouplingBuffers`] (which coordinates `global_grid` and
+/// `deposit_points_system` point synchronization across ranks), this struct
+/// holds the allocation-free flat `Vec` buffers used for the four-pass sparse
+/// exchange:
+/// 1. CFD local stencil gather over routed points overlapping this rank's box;
+/// 2. Sparse reverse reduction to owning SPH ranks in deterministic rank order;
+/// 3. Owner-side nonlinear [`GranularDragLaw`] + `-V_p ∇p` evaluation;
+/// 4. Sparse forward scatter of `(F_drag, drag_work)` back to overlapping CFD
+///    ranks.
+///
+/// Zero per-step heap allocations once sized, zero `f64` atomics, and zero
+/// per-particle hash maps for future GPU compatibility.
+#[cfg(feature = "mpi-routing")]
+#[derive(Clone, Debug, Default)]
+pub struct GranularMpiBuffers {
+    boxes_cache_key: Option<(usize, [usize; 3], [usize; 3], [usize; 3])>,
+    rank_boxes: Vec<[usize; 6]>,
+    box_recv_flat: Vec<f64>,
+    num_ranks: usize,
+    local_rank: usize,
+    local_count: usize,
+    send_counts: Vec<usize>,
+    send_displs: Vec<usize>,
+    send_point_indices: Vec<usize>,
+    send_write_cursor: Vec<usize>,
+    recv_counts: Vec<usize>,
+    recv_displs: Vec<usize>,
+    meta_send_flat: Vec<f64>,
+    meta_recv_flat: Vec<f64>,
+    routed_points: Vec<PeriPoint>,
+    partial_soa: Vec<f64>,
+    owned_reduced_soa: Vec<f64>,
+    owned_closure_flat: Vec<f64>,
+    routed_closure_flat: Vec<f64>,
+    send_flat: Vec<f64>,
+    recv_flat: Vec<f64>,
+    drag_rhs_scratch: Vec<[f64; 4]>,
+    stage_forces_scratch: Vec<PointForce>,
+    routing_synced: bool,
+}
+
+#[cfg(feature = "mpi-routing")]
+impl GranularMpiBuffers {
+    fn ensure_rank_boxes(
+        &mut self,
+        mesh: &UniformMesh,
+        global: &GlobalUniformGrid,
+        comm: &dyn CommBackend,
+    ) {
+        let size = comm.size().max(1) as usize;
+        let rank = comm.rank().max(0) as usize;
+        let local_offset = global.local_offset(mesh);
+        let local_dims = mesh.dims();
+        let key = (size, global.dims, local_offset, local_dims);
+        if self.boxes_cache_key == Some(key) && self.rank_boxes.len() == size {
+            return;
+        }
+
+        let my_box = [
+            local_offset[0],
+            local_offset[0] + local_dims[0],
+            local_offset[1],
+            local_offset[1] + local_dims[1],
+            local_offset[2],
+            local_offset[2] + local_dims[2],
+        ];
+        self.rank_boxes.resize(size, [0; 6]);
+        self.rank_boxes[rank] = my_box;
+
+        if size > 1 {
+            let send_box = [
+                my_box[0] as f64,
+                my_box[1] as f64,
+                my_box[2] as f64,
+                my_box[3] as f64,
+                my_box[4] as f64,
+                my_box[5] as f64,
+            ];
+            self.box_recv_flat.resize(size * 6, 0.0);
+            {
+                let mut ops = Vec::with_capacity(size - 1);
+                let mut rest = self.box_recv_flat.as_mut_slice();
+                for r in 0..size {
+                    let (seg, tail) = rest.split_at_mut(6);
+                    rest = tail;
+                    if r != rank {
+                        ops.push(SendRecvOp {
+                            dest: r as i32,
+                            send_buf: &send_box,
+                            source: r as i32,
+                            recv_buf: seg,
+                        });
+                    }
+                }
+                comm.sendrecv_batch_f64_into(&mut ops);
+            }
+            for r in 0..size {
+                if r == rank {
+                    continue;
+                }
+                let b = r * 6;
+                self.rank_boxes[r] = [
+                    self.box_recv_flat[b] as usize,
+                    self.box_recv_flat[b + 1] as usize,
+                    self.box_recv_flat[b + 2] as usize,
+                    self.box_recv_flat[b + 3] as usize,
+                    self.box_recv_flat[b + 4] as usize,
+                    self.box_recv_flat[b + 5] as usize,
+                ];
+            }
+        }
+        self.boxes_cache_key = Some(key);
+    }
+
+    #[inline]
+    fn stencil_overlaps_box(
+        sx: &[usize; 3],
+        nx: usize,
+        sy: &[usize; 3],
+        ny: usize,
+        sz: &[usize; 3],
+        nz: usize,
+        bx: &[usize; 6],
+    ) -> bool {
+        let ox = sx[..nx].iter().any(|&gi| gi >= bx[0] && gi < bx[1]);
+        if !ox {
+            return false;
+        }
+        let oy = sy[..ny].iter().any(|&gj| gj >= bx[2] && gj < bx[3]);
+        if !oy {
+            return false;
+        }
+        sz[..nz].iter().any(|&gk| gk >= bx[4] && gk < bx[5])
+    }
+
+    fn sync_routing(
+        &mut self,
+        mesh: &UniformMesh,
+        global: &GlobalUniformGrid,
+        porosity_cfg: PorosityConfig,
+        local_points: &[PeriPoint],
+        comm: &dyn CommBackend,
+    ) {
+        let size = comm.size().max(1) as usize;
+        let rank = comm.rank().max(0) as usize;
+        self.num_ranks = size;
+        self.local_rank = rank;
+        self.local_count = local_points.len();
+
+        self.ensure_rank_boxes(mesh, global, comm);
+
+        self.send_counts.resize(size, 0);
+        self.send_counts.fill(0);
+        self.send_displs.resize(size, 0);
+
+        // Pass 1: count overlapping target CFD ranks per owned point.
+        for p in local_points {
+            let sx = axis_stencil(
+                p.pos[0],
+                global.bounds_lo[0],
+                global.bounds_hi[0],
+                global.dims[0],
+                porosity_cfg.wrap.periodic[0],
+                porosity_cfg.kernel,
+            );
+            let sy = axis_stencil(
+                p.pos[1],
+                global.bounds_lo[1],
+                global.bounds_hi[1],
+                global.dims[1],
+                porosity_cfg.wrap.periodic[1],
+                porosity_cfg.kernel,
+            );
+            let sz = axis_stencil(
+                p.pos[2],
+                global.bounds_lo[2],
+                global.bounds_hi[2],
+                global.dims[2],
+                porosity_cfg.wrap.periodic[2],
+                porosity_cfg.kernel,
+            );
+            let (mut ix, mut iy, mut iz) = ([0usize; 3], [0usize; 3], [0usize; 3]);
+            let (nx, ny, nz) = (sx.as_slice().len(), sy.as_slice().len(), sz.as_slice().len());
+            for (m, &(g, _)) in sx.as_slice().iter().enumerate() {
+                ix[m] = g;
+            }
+            for (m, &(g, _)) in sy.as_slice().iter().enumerate() {
+                iy[m] = g;
+            }
+            for (m, &(g, _)) in sz.as_slice().iter().enumerate() {
+                iz[m] = g;
+            }
+            for r in 0..size {
+                if Self::stencil_overlaps_box(&ix, nx, &iy, ny, &iz, nz, &self.rank_boxes[r]) {
+                    self.send_counts[r] += 1;
+                }
+            }
+        }
+
+        let mut total_send = 0usize;
+        for r in 0..size {
+            self.send_displs[r] = total_send;
+            total_send += self.send_counts[r];
+        }
+
+        // Pass 2: populate CSR `send_point_indices` preserving local order.
+        self.send_point_indices.resize(total_send, 0);
+        self.send_write_cursor.resize(size, 0);
+        self.send_write_cursor.copy_from_slice(&self.send_displs);
+        for (k, p) in local_points.iter().enumerate() {
+            let sx = axis_stencil(
+                p.pos[0],
+                global.bounds_lo[0],
+                global.bounds_hi[0],
+                global.dims[0],
+                porosity_cfg.wrap.periodic[0],
+                porosity_cfg.kernel,
+            );
+            let sy = axis_stencil(
+                p.pos[1],
+                global.bounds_lo[1],
+                global.bounds_hi[1],
+                global.dims[1],
+                porosity_cfg.wrap.periodic[1],
+                porosity_cfg.kernel,
+            );
+            let sz = axis_stencil(
+                p.pos[2],
+                global.bounds_lo[2],
+                global.bounds_hi[2],
+                global.dims[2],
+                porosity_cfg.wrap.periodic[2],
+                porosity_cfg.kernel,
+            );
+            let (mut ix, mut iy, mut iz) = ([0usize; 3], [0usize; 3], [0usize; 3]);
+            let (nx, ny, nz) = (sx.as_slice().len(), sy.as_slice().len(), sz.as_slice().len());
+            for (m, &(g, _)) in sx.as_slice().iter().enumerate() {
+                ix[m] = g;
+            }
+            for (m, &(g, _)) in sy.as_slice().iter().enumerate() {
+                iy[m] = g;
+            }
+            for (m, &(g, _)) in sz.as_slice().iter().enumerate() {
+                iz[m] = g;
+            }
+            for r in 0..size {
+                if Self::stencil_overlaps_box(&ix, nx, &iy, ny, &iz, nz, &self.rank_boxes[r]) {
+                    let slot = self.send_write_cursor[r];
+                    self.send_point_indices[slot] = k;
+                    self.send_write_cursor[r] = slot + 1;
+                }
+            }
+        }
+
+        // Exchange `send_counts` to obtain `recv_counts` and `recv_displs`.
+        self.meta_send_flat.resize(size, 0.0);
+        self.meta_recv_flat.resize(size, 0.0);
+        for r in 0..size {
+            self.meta_send_flat[r] = self.send_counts[r] as f64;
+        }
+        if size > 1 {
+            let mut ops = Vec::with_capacity(size - 1);
+            let mut recv_rest = self.meta_recv_flat.as_mut_slice();
+            for r in 0..size {
+                let (seg, tail) = recv_rest.split_at_mut(1);
+                recv_rest = tail;
+                if r != rank {
+                    ops.push(SendRecvOp {
+                        dest: r as i32,
+                        send_buf: &self.meta_send_flat[r..r + 1],
+                        source: r as i32,
+                        recv_buf: seg,
+                    });
+                }
+            }
+            comm.sendrecv_batch_f64_into(&mut ops);
+        }
+
+        self.recv_counts.resize(size, 0);
+        self.recv_displs.resize(size, 0);
+        let mut n_routed = 0usize;
+        for r in 0..size {
+            self.recv_counts[r] = if r == rank {
+                self.send_counts[r]
+            } else {
+                self.meta_recv_flat[r] as usize
+            };
+            self.recv_displs[r] = n_routed;
+            n_routed += self.recv_counts[r];
+        }
+
+        // Forward-exchange routed `PeriPoint`s (8 f64s per point).
+        self.owned_closure_flat
+            .resize(local_points.len() * GRANULAR_POINT_STRIDE, 0.0);
+        for (k, p) in local_points.iter().enumerate() {
+            let b = k * GRANULAR_POINT_STRIDE;
+            self.owned_closure_flat[b] = p.id as f64;
+            self.owned_closure_flat[b + 1] = p.pos[0];
+            self.owned_closure_flat[b + 2] = p.pos[1];
+            self.owned_closure_flat[b + 3] = p.pos[2];
+            self.owned_closure_flat[b + 4] = p.vel[0];
+            self.owned_closure_flat[b + 5] = p.vel[1];
+            self.owned_closure_flat[b + 6] = p.vel[2];
+            self.owned_closure_flat[b + 7] = p.volume;
+        }
+        self.routed_points.resize(n_routed, PeriPoint::default());
+        self.forward_exchange_f64(comm, GRANULAR_POINT_STRIDE);
+
+        for (k, dst) in self.routed_points.iter_mut().enumerate() {
+            let b = k * GRANULAR_POINT_STRIDE;
+            *dst = PeriPoint {
+                id: self.routed_closure_flat[b] as u64,
+                pos: [
+                    self.routed_closure_flat[b + 1],
+                    self.routed_closure_flat[b + 2],
+                    self.routed_closure_flat[b + 3],
+                ],
+                vel: [
+                    self.routed_closure_flat[b + 4],
+                    self.routed_closure_flat[b + 5],
+                    self.routed_closure_flat[b + 6],
+                ],
+                volume: self.routed_closure_flat[b + 7],
+            };
+        }
+        self.routing_synced = true;
+    }
+
+    fn forward_exchange_f64(&mut self, comm: &dyn CommBackend, stride: usize) {
+        let size = self.num_ranks.max(1);
+        let rank = self.local_rank;
+        let n_routed = self.routed_points.len();
+        self.routed_closure_flat.resize(n_routed * stride, 0.0);
+
+        if size <= 1 {
+            let n = self.local_count * stride;
+            if n > 0 {
+                self.routed_closure_flat[..n].copy_from_slice(&self.owned_closure_flat[..n]);
+            }
+            return;
+        }
+
+        let mut peer_send_total = 0usize;
+        for r in 0..size {
+            if r != rank {
+                peer_send_total += self.send_counts[r];
+            }
+        }
+        self.send_flat.resize(peer_send_total * stride, 0.0);
+        let mut cursor = 0usize;
+        for r in 0..size {
+            if r == rank {
+                continue;
+            }
+            let d = self.send_displs[r];
+            let c = self.send_counts[r];
+            for j in 0..c {
+                let k = self.send_point_indices[d + j];
+                let src_off = k * stride;
+                self.send_flat[cursor..cursor + stride]
+                    .copy_from_slice(&self.owned_closure_flat[src_off..src_off + stride]);
+                cursor += stride;
+            }
+        }
+
+        let mut ops = Vec::with_capacity(size.saturating_sub(1));
+        let mut routed_rest = self.routed_closure_flat.as_mut_slice();
+        let mut send_cursor = 0usize;
+        for r in 0..size {
+            let rc = self.recv_counts[r];
+            let (seg, tail) = routed_rest.split_at_mut(rc * stride);
+            routed_rest = tail;
+            if r == rank {
+                let d = self.send_displs[rank];
+                let c = self.send_counts[rank];
+                debug_assert_eq!(c, rc);
+                for j in 0..c {
+                    let k = self.send_point_indices[d + j];
+                    let src_off = k * stride;
+                    seg[j * stride..(j + 1) * stride]
+                        .copy_from_slice(&self.owned_closure_flat[src_off..src_off + stride]);
+                }
+                continue;
+            }
+            let sc = self.send_counts[r];
+            let send_slice = if sc > 0 {
+                let s = &self.send_flat[send_cursor..send_cursor + sc * stride];
+                send_cursor += sc * stride;
+                s
+            } else {
+                &[]
+            };
+            if sc > 0 || rc > 0 {
+                ops.push(SendRecvOp {
+                    dest: if sc > 0 { r as i32 } else { -1 },
+                    send_buf: send_slice,
+                    source: if rc > 0 { r as i32 } else { -1 },
+                    recv_buf: seg,
+                });
+            }
+        }
+        if !ops.is_empty() {
+            comm.sendrecv_batch_f64_into(&mut ops);
+        }
+    }
+
+    fn reverse_reduce_f64(&mut self, comm: &dyn CommBackend, stride: usize) {
+        let size = self.num_ranks.max(1);
+        let rank = self.local_rank;
+        self.owned_reduced_soa.resize(self.local_count * stride, 0.0);
+        self.owned_reduced_soa.fill(0.0);
+
+        if size <= 1 {
+            let n = self.local_count * stride;
+            if n > 0 {
+                self.owned_reduced_soa
+                    .copy_from_slice(&self.partial_soa[..n]);
+            }
+            return;
+        }
+
+        let total_send = self.send_point_indices.len();
+        self.recv_flat.resize(total_send * stride, 0.0);
+        {
+            let mut ops = Vec::with_capacity(size.saturating_sub(1));
+            let mut recv_rest = self.recv_flat.as_mut_slice();
+            for r in 0..size {
+                let sc = self.send_counts[r];
+                let rc = self.recv_counts[r];
+                let (seg, tail) = recv_rest.split_at_mut(sc * stride);
+                recv_rest = tail;
+                let partial_off = self.recv_displs[r] * stride;
+                if r == rank {
+                    debug_assert_eq!(sc, rc);
+                    if rc > 0 {
+                        seg.copy_from_slice(
+                            &self.partial_soa[partial_off..partial_off + rc * stride],
+                        );
+                    }
+                    continue;
+                }
+                let send_slice = if rc > 0 {
+                    &self.partial_soa[partial_off..partial_off + rc * stride]
+                } else {
+                    &[]
+                };
+                if rc > 0 || sc > 0 {
+                    ops.push(SendRecvOp {
+                        dest: if rc > 0 { r as i32 } else { -1 },
+                        send_buf: send_slice,
+                        source: if sc > 0 { r as i32 } else { -1 },
+                        recv_buf: seg,
+                    });
+                }
+            }
+            if !ops.is_empty() {
+                comm.sendrecv_batch_f64_into(&mut ops);
+            }
+        }
+
+        // Sum contributions from overlapping CFD ranks in deterministic rank order.
+        for r in 0..size {
+            let d = self.send_displs[r];
+            let c = self.send_counts[r];
+            for j in 0..c {
+                let k = self.send_point_indices[d + j];
+                let src_off = (d + j) * stride;
+                let dst_off = k * stride;
+                for m in 0..stride {
+                    self.owned_reduced_soa[dst_off + m] += self.recv_flat[src_off + m];
+                }
+            }
+        }
+    }
+}
+
+/// MPI-distributed granular drag + `-V_p ∇p` interphase momentum exchange on a
+/// decomposed [`UniformMesh`] (`feature = "mpi-routing"`).
+///
+/// Mirrors [`peri_cfd::seam::assemble_darcy_forchheimer_exchange_mpi_with_dt`]
+/// for all [`GranularDragLaw`] closures (`Ergun`, `MacDonald`, `WenYu`,
+/// `Gidaspow`, `DiFelice`, `Zero`), reusing [`MpiCouplingBuffers`] for the
+/// shared [`GlobalUniformGrid`] metadata and pairing it with
+/// [`GranularMpiBuffers`] for allocation-free sparse four-pass routing:
+/// 1. CFD local stencil gather over routed points overlapping this rank's box;
+/// 2. Sparse reverse reduction to owning SPH ranks in deterministic rank order;
+/// 3. Owner-side nonlinear granular drag closure + `-V_p ∇p` force evaluation;
+/// 4. Sparse forward scatter of `(F_drag, drag_work)` onto owned CFD cells.
+///
+/// Returns globally reduced [`DragExchangeTotals`] where
+/// `cfd_drag_sink + pd_drag_force == 0` to machine round-off on every rank.
+#[cfg(feature = "mpi-routing")]
+#[allow(clippy::too_many_arguments)]
+pub fn assemble_granular_exchange_mpi_with_dt(
+    mesh: &UniformMesh,
+    global: &GlobalUniformGrid,
+    state: &mut CfdState,
+    porosity: &PorosityField,
+    eos: &dyn Eos,
+    local_points: &[PeriPoint],
+    drag_laws: &PointGranularDrag,
+    porosity_cfg: PorosityConfig,
+    drag_cfg: GranularDragConfig,
+    dt: f64,
+    comm: &dyn CommBackend,
+    mpi_bufs: &mut MpiCouplingBuffers,
+    granular_bufs: &mut GranularMpiBuffers,
+    sync_points: bool,
+    out_forces: &mut Vec<PointForce>,
+) -> DragExchangeTotals {
+    if mpi_bufs.global_grid.is_none() {
+        mpi_bufs.set_global_grid(*global);
+    }
+    if comm.size() <= 1 {
+        return assemble_granular_exchange_global_with_dt(
+            mesh,
+            global,
+            state,
+            porosity,
+            eos,
+            local_points,
+            drag_laws,
+            porosity_cfg,
+            drag_cfg,
+            dt,
+            out_forces,
+        );
+    }
+
+    if sync_points || !granular_bufs.routing_synced {
+        granular_bufs.sync_routing(mesh, global, porosity_cfg, local_points, comm);
+    }
+
+    let local_dims = mesh.dims();
+    let ng = mesh.n_ghost();
+    let offset = global.local_offset(mesh);
+    let use_point_implicit = drag_cfg.integration == DragIntegration::PointImplicit && dt > 0.0;
+    let n_routed = granular_bufs.routed_points.len();
+
+    // Pass 1: CFD local weighted stencil gather over routed points only.
+    granular_bufs
+        .partial_soa
+        .resize(n_routed * GRANULAR_GATHER_STRIDE, 0.0);
+    granular_bufs.partial_soa.fill(0.0);
+
+    for (idx, p) in granular_bufs.routed_points.iter().enumerate() {
+        let sx = axis_stencil(
+            p.pos[0],
+            global.bounds_lo[0],
+            global.bounds_hi[0],
+            global.dims[0],
+            porosity_cfg.wrap.periodic[0],
+            porosity_cfg.kernel,
+        );
+        let sy = axis_stencil(
+            p.pos[1],
+            global.bounds_lo[1],
+            global.bounds_hi[1],
+            global.dims[1],
+            porosity_cfg.wrap.periodic[1],
+            porosity_cfg.kernel,
+        );
+        let sz = axis_stencil(
+            p.pos[2],
+            global.bounds_lo[2],
+            global.bounds_hi[2],
+            global.dims[2],
+            porosity_cfg.wrap.periodic[2],
+            porosity_cfg.kernel,
+        );
+
+        let mut acc = [0.0f64; GRANULAR_GATHER_STRIDE];
+        for &(gi, wx) in sx.as_slice() {
+            if gi < offset[0] || gi >= offset[0] + local_dims[0] {
+                continue;
+            }
+            let li = gi - offset[0];
+            for &(gj, wy) in sy.as_slice() {
+                if gj < offset[1] || gj >= offset[1] + local_dims[1] {
+                    continue;
+                }
+                let lj = gj - offset[1];
+                let wxy = wx * wy;
+                for &(gk, wz) in sz.as_slice() {
+                    if gk < offset[2] || gk >= offset[2] + local_dims[2] {
+                        continue;
+                    }
+                    let lk = gk - offset[2];
+                    let w = wxy * wz;
+                    let c = mesh.idx_raw(li + ng, lj + ng, lk + ng);
+                    let ec = porosity.eps[c];
+                    let u_intr = state.u[c] * (1.0 / ec);
+                    let prim = eos.cons_to_prim(&u_intr);
+                    let gp = cell_pressure_gradient(mesh, state, porosity, eos, li, lj, lk);
+
+                    acc[0] += w * prim.rho;
+                    acc[1] += w * prim.u;
+                    acc[2] += w * prim.v;
+                    acc[3] += w * prim.w;
+                    acc[4] += w * ec;
+                    acc[5] += w * gp[0];
+                    acc[6] += w * gp[1];
+                    acc[7] += w * gp[2];
+
+                    if use_point_implicit {
+                        let m_pred_c = (state.u[c].rho + dt * state.rhs[c].rho).max(1e-30);
+                        let inv_m = 1.0 / m_pred_c;
+                        acc[8] += w * m_pred_c;
+                        acc[9] += w * (state.u[c].rho_u + dt * state.rhs[c].rho_u) * inv_m;
+                        acc[10] += w * (state.u[c].rho_v + dt * state.rhs[c].rho_v) * inv_m;
+                        acc[11] += w * (state.u[c].rho_w + dt * state.rhs[c].rho_w) * inv_m;
+                    }
+                }
+            }
+        }
+        let b = idx * GRANULAR_GATHER_STRIDE;
+        granular_bufs.partial_soa[b..b + GRANULAR_GATHER_STRIDE].copy_from_slice(&acc);
+    }
+
+    // Pass 2: sparse reverse reduction to owning SPH ranks.
+    granular_bufs.reverse_reduce_f64(comm, GRANULAR_GATHER_STRIDE);
+
+    // Pass 3: owner-side nonlinear granular drag + `-V_p ∇p` evaluation.
+    out_forces.clear();
+    out_forces.reserve(local_points.len());
+    granular_bufs
+        .owned_closure_flat
+        .resize(local_points.len() * GRANULAR_SCATTER_STRIDE, 0.0);
+
+    let mut local_pd_drag_force = [0.0f64; 3];
+    let mut local_pd_pgrad_force = [0.0f64; 3];
+
+    for (k, p) in local_points.iter().enumerate() {
+        let b = k * GRANULAR_GATHER_STRIDE;
+        let s = &granular_bufs.owned_reduced_soa[b..b + GRANULAR_GATHER_STRIDE];
+        let rho = s[0];
+        let u_g = [s[1], s[2], s[3]];
+        let eps = s[4];
+        let grad_p = [s[5], s[6], s[7]];
+
+        if eps <= 0.0 {
+            out_forces.push(PointForce::default());
+            let ob = k * GRANULAR_SCATTER_STRIDE;
+            granular_bufs.owned_closure_flat[ob..ob + GRANULAR_SCATTER_STRIDE].fill(0.0);
+            continue;
+        }
+
+        let law = drag_laws.law_for(k);
+        let eps_c = eps.clamp(1e-6, 1.0);
+        let fault_scale = if drag_cfg.corrupt_eps_power {
+            1.0 / eps_c
+        } else {
+            1.0
+        };
+
+        let f_drag = if use_point_implicit {
+            let m_g_pred = s[8];
+            let u_rel_pred = [s[9] - p.vel[0], s[10] - p.vel[1], s[11] - p.vel[2]];
+            let w_pred = (u_rel_pred[0] * u_rel_pred[0]
+                + u_rel_pred[1] * u_rel_pred[1]
+                + u_rel_pred[2] * u_rel_pred[2])
+                .sqrt();
+            if w_pred == 0.0 || matches!(law, GranularDragLaw::Zero) {
+                [0.0; 3]
+            } else {
+                let w_new = solve_point_implicit_granular_speed(
+                    law,
+                    eps_c,
+                    rho,
+                    drag_cfg.viscosity,
+                    m_g_pred,
+                    w_pred,
+                    dt,
+                    drag_cfg.corrupt_eps_power,
+                );
+                let bop = law.beta_over_phi(eps_c, rho, drag_cfg.viscosity, w_new) * fault_scale;
+                let coeff = p.volume * bop * (w_new / w_pred);
+                [
+                    coeff * u_rel_pred[0],
+                    coeff * u_rel_pred[1],
+                    coeff * u_rel_pred[2],
+                ]
+            }
+        } else {
+            let u_rel = [u_g[0] - p.vel[0], u_g[1] - p.vel[1], u_g[2] - p.vel[2]];
+            let rel_speed =
+                (u_rel[0] * u_rel[0] + u_rel[1] * u_rel[1] + u_rel[2] * u_rel[2]).sqrt();
+            let bop = law.beta_over_phi(eps_c, rho, drag_cfg.viscosity, rel_speed) * fault_scale;
+            let coeff = p.volume * bop;
+            [coeff * u_rel[0], coeff * u_rel[1], coeff * u_rel[2]]
+        };
+
+        let f_pgrad = if drag_cfg.include_pressure_grad {
+            [
+                -p.volume * grad_p[0],
+                -p.volume * grad_p[1],
+                -p.volume * grad_p[2],
+            ]
+        } else {
+            [0.0; 3]
+        };
+
+        let drag_work = if drag_cfg.include_drag_work {
+            f_drag[0] * p.vel[0] + f_drag[1] * p.vel[1] + f_drag[2] * p.vel[2]
+        } else {
+            0.0
+        };
+
+        out_forces.push(PointForce {
+            drag: f_drag,
+            pressure_grad: f_pgrad,
+        });
+        local_pd_drag_force[0] += f_drag[0];
+        local_pd_drag_force[1] += f_drag[1];
+        local_pd_drag_force[2] += f_drag[2];
+        local_pd_pgrad_force[0] += f_pgrad[0];
+        local_pd_pgrad_force[1] += f_pgrad[1];
+        local_pd_pgrad_force[2] += f_pgrad[2];
+
+        let ob = k * GRANULAR_SCATTER_STRIDE;
+        granular_bufs.owned_closure_flat[ob] = f_drag[0];
+        granular_bufs.owned_closure_flat[ob + 1] = f_drag[1];
+        granular_bufs.owned_closure_flat[ob + 2] = f_drag[2];
+        granular_bufs.owned_closure_flat[ob + 3] = drag_work;
+    }
+
+    // Pass 4: sparse forward exchange of `(f_drag, drag_work)` to overlapping CFD ranks.
+    granular_bufs.forward_exchange_f64(comm, GRANULAR_SCATTER_STRIDE);
+
+    // Pass 5: scatter equal-and-opposite drag sink onto owned CFD cells.
+    if use_point_implicit {
+        granular_bufs.drag_rhs_scratch.resize(state.rhs.len(), [0.0; 4]);
+        granular_bufs.drag_rhs_scratch.fill([0.0; 4]);
+    }
+
+    let mut local_cfd_sink = [0.0f64; 3];
+    for idx in 0..n_routed {
+        let p = granular_bufs.routed_points[idx];
+        let rb = idx * GRANULAR_SCATTER_STRIDE;
+        let f_drag = [
+            granular_bufs.routed_closure_flat[rb],
+            granular_bufs.routed_closure_flat[rb + 1],
+            granular_bufs.routed_closure_flat[rb + 2],
+        ];
+        let drag_work = granular_bufs.routed_closure_flat[rb + 3];
+
+        let sx = axis_stencil(
+            p.pos[0],
+            global.bounds_lo[0],
+            global.bounds_hi[0],
+            global.dims[0],
+            porosity_cfg.wrap.periodic[0],
+            porosity_cfg.kernel,
+        );
+        let sy = axis_stencil(
+            p.pos[1],
+            global.bounds_lo[1],
+            global.bounds_hi[1],
+            global.dims[1],
+            porosity_cfg.wrap.periodic[1],
+            porosity_cfg.kernel,
+        );
+        let sz = axis_stencil(
+            p.pos[2],
+            global.bounds_lo[2],
+            global.bounds_hi[2],
+            global.dims[2],
+            porosity_cfg.wrap.periodic[2],
+            porosity_cfg.kernel,
+        );
+
+        for &(gi, wx) in sx.as_slice() {
+            if gi < offset[0] || gi >= offset[0] + local_dims[0] {
+                continue;
+            }
+            let li = gi - offset[0];
+            for &(gj, wy) in sy.as_slice() {
+                if gj < offset[1] || gj >= offset[1] + local_dims[1] {
+                    continue;
+                }
+                let lj = gj - offset[1];
+                let wxy = wx * wy;
+                for &(gk, wz) in sz.as_slice() {
+                    if gk < offset[2] || gk >= offset[2] + local_dims[2] {
+                        continue;
+                    }
+                    let lk = gk - offset[2];
+                    let w = wxy * wz;
+                    let c = mesh.idx_raw(li + ng, lj + ng, lk + ng);
+                    let w_inv_v = w / mesh.cell_volume(c);
+                    if use_point_implicit {
+                        granular_bufs.drag_rhs_scratch[c][0] += f_drag[0] * w_inv_v;
+                        granular_bufs.drag_rhs_scratch[c][1] += f_drag[1] * w_inv_v;
+                        granular_bufs.drag_rhs_scratch[c][2] += f_drag[2] * w_inv_v;
+                        if drag_cfg.include_drag_work {
+                            granular_bufs.drag_rhs_scratch[c][3] += drag_work * w_inv_v;
+                        }
+                    } else {
+                        state.rhs[c].rho_u -= f_drag[0] * w_inv_v;
+                        state.rhs[c].rho_v -= f_drag[1] * w_inv_v;
+                        state.rhs[c].rho_w -= f_drag[2] * w_inv_v;
+                        if drag_cfg.include_drag_work {
+                            state.rhs[c].rho_e -= drag_work * w_inv_v;
+                        }
+                    }
+                    local_cfd_sink[0] -= w * f_drag[0];
+                    local_cfd_sink[1] -= w * f_drag[1];
+                    local_cfd_sink[2] -= w * f_drag[2];
+                }
+            }
+        }
+    }
+
+    if use_point_implicit {
+        for (rhs, d) in state.rhs.iter_mut().zip(granular_bufs.drag_rhs_scratch.iter()) {
+            rhs.rho_u -= d[0];
+            rhs.rho_v -= d[1];
+            rhs.rho_w -= d[2];
+            rhs.rho_e -= d[3];
+        }
+    }
+
+    let cfd_drag_sink = [
+        comm.all_reduce_sum_f64(local_cfd_sink[0]),
+        comm.all_reduce_sum_f64(local_cfd_sink[1]),
+        comm.all_reduce_sum_f64(local_cfd_sink[2]),
+    ];
+    let pd_drag_force = [
+        comm.all_reduce_sum_f64(local_pd_drag_force[0]),
+        comm.all_reduce_sum_f64(local_pd_drag_force[1]),
+        comm.all_reduce_sum_f64(local_pd_drag_force[2]),
+    ];
+    let pd_pgrad_force = [
+        comm.all_reduce_sum_f64(local_pd_pgrad_force[0]),
+        comm.all_reduce_sum_f64(local_pd_pgrad_force[1]),
+        comm.all_reduce_sum_f64(local_pd_pgrad_force[2]),
+    ];
+
+    DragExchangeTotals {
+        cfd_drag_sink,
+        pd_drag_force,
+        pd_pgrad_force,
+    }
+}
+
+/// Bundled runtime resource for [`granular_drag_source_mpi_system`], holding
+/// [`GranularDragConfig`], [`PointGranularDrag`], and reusable
+/// [`GranularMpiBuffers`] so the system fits within GRASS's 10-parameter
+/// `IntoSystem` arity while preserving [`GranularDragConfig`] and
+/// [`PointGranularDrag`] as standalone resources.
+#[cfg(feature = "mpi-routing")]
+#[derive(Clone, Debug, Default)]
+pub struct GranularDragMpiRuntime {
+    pub config: GranularDragConfig,
+    pub laws: PointGranularDrag,
+    pub bufs: GranularMpiBuffers,
+}
+
+/// `PostFlux` system (`feature = "mpi-routing"`): MPI-distributed granular
+/// interphase drag sink (and optional drag work) on `CfdState.rhs`, reusing
+/// [`MpiCouplingBuffers`] and accumulating stage-weighted interphase forces
+/// (`drag` + `-V_p ∇p`) for each rank's owned SPH particles into
+/// [`InterphaseForceField`].
+#[cfg(feature = "mpi-routing")]
+#[allow(clippy::too_many_arguments)]
+pub fn granular_drag_source_mpi_system(
+    mesh: Res<UniformMesh>,
+    reg: Res<FieldRegistry>,
+    eos: Res<EosResource>,
+    solver: Res<SolverState>,
+    points: Res<PeriPointSet>,
+    porosity_cfg: Res<PorosityConfig>,
+    comm: Option<Res<CommResource>>,
+    mut mpi_bufs: ResMut<MpiCouplingBuffers>,
+    mut runtime: ResMut<GranularDragMpiRuntime>,
+    mut forces: ResMut<InterphaseForceField>,
+) {
+    let mut state = reg.expect_mut::<CfdState>("CfdState not registered");
+    let por = reg.expect::<PorosityField>("PorosityField not registered");
+    let global = mpi_bufs
+        .global_grid
+        .unwrap_or_else(|| GlobalUniformGrid::from_serial_mesh(&mesh));
+
+    let drag_cfg = runtime.config;
+    let GranularDragMpiRuntime {
+        ref laws,
+        ref mut bufs,
+        ..
+    } = *runtime;
+    let mut stage_forces = std::mem::take(&mut bufs.stage_forces_scratch);
+    let totals = if let Some(comm_res) = comm.as_deref() {
+        assemble_granular_exchange_mpi_with_dt(
+            &mesh,
+            &global,
+            &mut state,
+            &por,
+            &*eos.0,
+            &points.points,
+            laws,
+            *porosity_cfg,
+            drag_cfg,
+            solver.dt,
+            comm_res.0.as_ref(),
+            &mut mpi_bufs,
+            bufs,
+            solver.rk_stage == RkStage::First,
+            &mut stage_forces,
+        )
+    } else {
+        assemble_granular_exchange_global_with_dt(
+            &mesh,
+            &global,
+            &mut state,
+            &por,
+            &*eos.0,
+            &points.points,
+            laws,
+            *porosity_cfg,
+            drag_cfg,
+            solver.dt,
+            &mut stage_forces,
+        )
+    };
+
+    let (w_stage, reset) = stage_weight_and_reset(drag_cfg.stage_weights, solver.rk_stage);
+    if reset || forces.step_forces.len() != stage_forces.len() {
+        forces.step_forces.clear();
+        forces
+            .step_forces
+            .resize(stage_forces.len(), PointForce::default());
+    }
+    for (acc, f) in forces.step_forces.iter_mut().zip(stage_forces.iter()) {
+        for d in 0..3 {
+            acc.drag[d] += w_stage * f.drag[d];
+            acc.pressure_grad[d] += w_stage * f.pressure_grad[d];
+        }
+    }
+
+    forces.forces.clear();
+    forces.forces.extend_from_slice(&stage_forces);
+    forces.total_cfd_drag_sink = totals.cfd_drag_sink;
+    forces.total_pd_drag_force = totals.pd_drag_force;
+    forces.total_pd_pgrad_force = totals.pd_pgrad_force;
+    bufs.stage_forces_scratch = stage_forces;
+}
+
 /// Plugin registering granular interphase drag + `-V_p ∇p` exchange in
 /// `MeshScheduleSet::PostFlux` on the CFD sub-App.
 pub struct GranularDragPlugin {
@@ -797,7 +1759,22 @@ impl Plugin for GranularDragPlugin {
         app.add_resource(self.config);
         app.add_resource(self.laws.clone());
         app.add_resource(InterphaseForceField::default());
-        app.add_update_system(granular_drag_source_system, MeshScheduleSet::PostFlux);
+        #[cfg(feature = "mpi-routing")]
+        {
+            if app.get_resource_ref::<MpiCouplingBuffers>().is_none() {
+                app.add_resource(MpiCouplingBuffers::default());
+            }
+            app.add_resource(GranularDragMpiRuntime {
+                config: self.config,
+                laws: self.laws.clone(),
+                bufs: GranularMpiBuffers::default(),
+            });
+            app.add_update_system(granular_drag_source_mpi_system, MeshScheduleSet::PostFlux);
+        }
+        #[cfg(not(feature = "mpi-routing"))]
+        {
+            app.add_update_system(granular_drag_source_system, MeshScheduleSet::PostFlux);
+        }
     }
 }
 
@@ -939,6 +1916,12 @@ pub fn couple_sph_cfd_volfrac(
         .is_none()
     {
         cfd_app.add_resource(InterphaseForceField::default());
+    }
+    #[cfg(feature = "mpi-routing")]
+    {
+        if cfd_app.get_resource_ref::<MpiCouplingBuffers>().is_none() {
+            cfd_app.add_resource(MpiCouplingBuffers::default());
+        }
     }
     cfd_app.add_update_system(deposit_points_system, MeshScheduleSet::PreHalo);
     cfd_app.add_update_system(interpolate_gas_system, MeshScheduleSet::Output);

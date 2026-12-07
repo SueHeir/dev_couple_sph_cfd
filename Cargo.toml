@@ -70,6 +70,10 @@ path = "examples/bench_vf_umf_fluidization/main.rs"
 name = "bench_vf_wall_jet_shields"
 path = "examples/bench_vf_wall_jet_shields/main.rs"
 
+[[example]]
+name = "bench_vf_mpi_coupled_drag"
+path = "examples/bench_vf_mpi_coupled_drag/main.rs"
+
 # ---------------------------------------------------------------------------
 # This repo is a COUPLING: it depends on BOTH partner tiers and joins their
 # sub-Apps through grass_multi. The hard constraint is that every crate must
