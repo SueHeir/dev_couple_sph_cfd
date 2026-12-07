@@ -1,0 +1,129 @@
+{
+  "gates": {
+    "gate1_budgets": {
+      "sph_mass_err_budget": 0.0,
+      "sph_mass_err_stage_a": 0.001565,
+      "drag_sym_err": 1.452226e-14,
+      "gas_mass_closure": 1.74164e-05,
+      "mdot_sim": 0.091499,
+      "mdot_ref": 0.226994,
+      "thrust_sim": 140.6583,
+      "thrust_ref": 339.1954,
+      "energy_sim": 168141.0803,
+      "energy_ref": 410511.6294,
+      "pass": false
+    },
+    "gate2_crater_scaling": {
+      "d_at_td_m": 0.190375,
+      "r_at_td_m": 0.439344,
+      "v_at_td_m3": 0.092315173,
+      "d_final_m": 0.190375,
+      "r_final_m": 0.439923,
+      "v_final_m3": 0.086482173,
+      "dvdt_mars_m3s": 0.15385862166666667,
+      "metzger_fit": {
+        "a_m": 0.0613716185165836,
+        "b_inv_s": 58.824186849317535,
+        "t_onset_s": 0.055,
+        "r2": 0.8640891826929553
+      },
+      "f_pad_max_n": 213.6551,
+      "dvdt_earth_m3s": 0.05013002666666667,
+      "d_at_td_earth_m": 0.187824,
+      "gravity_exponent_p": -1.159690680715773,
+      "pass": true
+    },
+    "gate3_convergence": {
+      "t_cmp_cfd_s": 0.71,
+      "t_cmp_sph_s": 0.43,
+      "cfd_d_cm": [
+        19.037499999999998,
+        19.037499999999998,
+        19.037499999999998
+      ],
+      "cfd_r_cm": [
+        32.858900000000006,
+        44.1079,
+        39.7984
+      ],
+      "sph_d_cm": [
+        19.808999999999997,
+        19.037499999999998,
+        20.2644
+      ],
+      "sph_r_cm": [
+        39.894200000000005,
+        44.5674,
+        46.351
+      ],
+      "cfd_rel_diff_d": 0.0,
+      "cfd_rel_diff_r": 0.09770358597892893,
+      "sph_rel_diff_d": 0.06444648719632307,
+      "sph_rel_diff_r": 0.04002028388463308,
+      "pass": true
+    },
+    "gate4_positivity": {
+      "n_runs_checked": 9,
+      "min_rho": 0.000652589,
+      "min_p": 228.051,
+      "min_t": 223.33,
+      "pass": true
+    },
+    "gate5_mpi_invariance": {
+      "max_rel_diff": 3.054381926093194e-14,
+      "per_metric": {
+        "m_gas": {
+          "np2_rel": 6.4586154244916005e-15,
+          "np4_rel": 6.831227852827654e-15
+        },
+        "pz_gas": {
+          "np2_rel": 5.872513292496106e-15,
+          "np4_rel": 6.361889400204115e-15
+        },
+        "e_gas": {
+          "np2_rel": 2.8494959914219827e-15,
+          "np4_rel": 4.274243987132974e-15
+        },
+        "noz_m": {
+          "np2_rel": 0.0,
+          "np4_rel": 5.861828457237255e-16
+        },
+        "noz_pz": {
+          "np2_rel": 0.0,
+          "np4_rel": 5.867964981348998e-15
+        },
+        "f_drag_z": {
+          "np2_rel": 1.3658511613990513e-16,
+          "np4_rel": 2.0897522769405484e-14
+        },
+        "f_pgrad_z": {
+          "np2_rel": 1.5145695501288566e-15,
+          "np4_rel": 3.054381926093194e-14
+        }
+      },
+      "pass": true
+    },
+    "negative_control_severed": {
+      "d_pre_td_m": 0.0,
+      "pass": true
+    },
+    "stage_b_twoway_offset": {
+      "v_at_td_ms": -0.46667,
+      "v_peak_down_ms": -0.61679,
+      "v_final_ms": -0.57351,
+      "f_pad_max_n": 396.41,
+      "lander_weight_n": 279.75,
+      "z_pad_min_m": -0.12168,
+      "d_final_m": 0.190375,
+      "pass": true
+    }
+  },
+  "context": {
+    "msl_goulburn_m3": 0.0109,
+    "msl_burnside_m3": 0.0538,
+    "insight_diam_m": 0.533,
+    "insight_depth_m": 0.178,
+    "msl_erosion_onset_alt_m": 70.0,
+    "m2020_erosion_onset_alt_m": 64.0
+  }
+}
