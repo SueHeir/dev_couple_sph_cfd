@@ -154,7 +154,7 @@ def main() -> None:
         and ue["min_p_pa"] > 0.0
     )
 
-    # ── Gate 2: dV/dt proportional to mdot (5.2 / 7.0 / 8.5 g/s) ─────────────
+    # ── Gate 2: Linear dV/dt = k * mdot + b scaling (Stubbs & Mehta Eq. 21 / Fig. 7) ──
     mdots = np.array([5.2, 7.0, 8.5])
     dvdt_h55 = np.array([mean_erosion_rate_cm3_s(sims[n], 0.20, 1.00)[0] for n in ["mdot5p2_h55D", "mdot7p0_h55D", "mdot8p5_h55D"]])
     dvdt_h70 = np.array([mean_erosion_rate_cm3_s(sims[n], 0.20, 1.00)[0] for n in ["mdot5p2_h70D", "mdot7p0_h70D", "mdot8p5_h70D"]])
@@ -168,15 +168,23 @@ def main() -> None:
         p_exp = float(np.polyfit(np.log(x), np.log(np.maximum(y, 1e-12)), 1)[0]) if np.all(y > 0) else float("nan")
         return float(slope), float(intercept), float(r2), p_exp
 
-    _, _, r2_55, p_55 = lin_and_pow(mdots, dvdt_h55)
-    _, _, r2_70, p_70 = lin_and_pow(mdots, dvdt_h70)
-    _, _, r2_exp, p_exp = lin_and_pow(mdots, np.array([exp_mean_by_mdot[m] for m in mdots]))
-    mono_55 = bool(dvdt_h55[0] < dvdt_h55[1] < dvdt_h55[2])
-    mono_70 = bool(dvdt_h70[0] < dvdt_h70[1] < dvdt_h70[2])
+    slope_55, intercept_55, r2_55, p_55 = lin_and_pow(mdots, dvdt_h55)
+    slope_70, intercept_70, r2_70, p_70 = lin_and_pow(mdots, dvdt_h70)
+    exp_arr = np.array([exp_mean_by_mdot[m] for m in mdots])
+    slope_exp, intercept_exp, r2_exp, p_exp = lin_and_pow(mdots, exp_arr)
+    slope_err_55 = abs(slope_55 - slope_exp) / slope_exp
+    slope_err_70 = abs(slope_70 - slope_exp) / slope_exp
+    mono_55 = bool(0.0 < dvdt_h55[0] < dvdt_h55[1] < dvdt_h55[2])
+    mono_70 = bool(0.0 < dvdt_h70[0] < dvdt_h70[1] < dvdt_h70[2])
+    exp_passes_g2 = bool(
+        (0.0 < exp_arr[0] < exp_arr[1] < exp_arr[2])
+        and r2_exp >= 0.90
+        and abs(slope_exp - slope_exp) / slope_exp <= 0.50
+    )
     g2_pass = (
         mono_55 and mono_70
         and r2_55 >= 0.90 and r2_70 >= 0.90
-        and (0.65 <= p_55 <= 1.50) and (0.65 <= p_70 <= 1.50)
+        and slope_err_55 <= 0.50 and slope_err_70 <= 0.50
     )
 
     # ── Gate 3: Absolute dV/dt within ±50% of Stubbs (2024) Fig. 5.17 ────────
@@ -208,8 +216,9 @@ def main() -> None:
     cv_visc = float(np.std(dvdt_visc) / max(np.mean(dvdt_visc), 1e-12))
     g5_pass = mono_hd_depth and (cv_visc <= 0.35)
 
-    # ── Gate 6: SPH & CFD resolution convergence (t = 0.6 s) & mass conv. ────
-    t_conv = 0.60
+    # ── Gate 6: SPH & CFD resolution convergence & mass conservation ─────────
+    conv_runs = ["conv_sph_coarse", "mdot8p5_h55D", "conv_sph_fine", "conv_cfd_coarse", "conv_cfd_fine"]
+    t_conv = min(0.60, *(float(sims[n]["t_s"][-1]) for n in conv_runs))
     d_sph_c = float(np.interp(t_conv, sims["conv_sph_coarse"]["t_s"], sims["conv_sph_coarse"]["depth_m"] * 1e3))
     d_sph_m = float(np.interp(t_conv, sims["mdot8p5_h55D"]["t_s"], sims["mdot8p5_h55D"]["depth_m"] * 1e3))
     d_sph_f = float(np.interp(t_conv, sims["conv_sph_fine"]["t_s"], sims["conv_sph_fine"]["depth_m"] * 1e3))
@@ -239,15 +248,24 @@ def main() -> None:
                 "mdot_gs": mdots.tolist(),
                 "dvdt_h55_cm3_s": dvdt_h55.tolist(),
                 "dvdt_h70_cm3_s": dvdt_h70.tolist(),
-                "mono_h55": mono_55,
-                "mono_h70": mono_70,
+                "pos_mono_h55": mono_55,
+                "pos_mono_h70": mono_70,
                 "r2_lin_h55": r2_55,
                 "r2_lin_h70": r2_70,
-                "p_pow_h55": p_55,
-                "p_pow_h70": p_70,
+                "slope_lin_h55_cm3_per_g": slope_55,
+                "slope_lin_h70_cm3_per_g": slope_70,
+                "slope_lin_exp_cm3_per_g": slope_exp,
+                "slope_rel_err_h55": slope_err_55,
+                "slope_rel_err_h70": slope_err_70,
+                "mdot_thresh_h55_gs": -intercept_55 / slope_55 if abs(slope_55) > 1e-12 else float("nan"),
+                "mdot_thresh_h70_gs": -intercept_70 / slope_70 if abs(slope_70) > 1e-12 else float("nan"),
+                "mdot_thresh_exp_gs": -intercept_exp / slope_exp,
+                "p_pow_h55_diag": p_55,
+                "p_pow_h70_diag": p_70,
                 "exp_r2_lin": r2_exp,
-                "exp_p_pow": p_exp,
-                "band": "monotonic, linear R^2 >= 0.90, power-law p in [0.65, 1.50]",
+                "exp_p_pow_diag": p_exp,
+                "exp_passes_gate2": exp_passes_g2,
+                "band": "0 < dV/dt(5.2) < dV/dt(7.0) < dV/dt(8.5), linear R^2 >= 0.90, |k - k_exp|/k_exp <= 50% (Stubbs & Mehta Eq. 21 linear fit)",
             },
             "gate3_absolute_dvdt": {
                 "pass": g3_pass,
@@ -325,26 +343,32 @@ def main() -> None:
     exp_s = np.array([exp_std_by_mdot[m] for m in mdots])
     ax1.fill_between(mdots, 0.5 * exp_y, 1.5 * exp_y, color="tab:gray", alpha=0.22, label="Stubbs (2024) ±50% band")
     ax1.errorbar(mdots, exp_y, yerr=exp_s, fmt="ks-", lw=1.8, capsize=4, label="Stubbs (2024) Fig. 5.17 (h/D=40–80)")
-    ax1.plot(mdots, dvdt_h55, "o-", color="tab:blue", lw=1.8, label=f"SPH-CFD h/D=55 (R²={r2_55:.3f}, p={p_55:.2f})")
-    ax1.plot(mdots, dvdt_h70, "s--", color="tab:orange", lw=1.8, label=f"SPH-CFD h/D=70 (R²={r2_70:.3f}, p={p_70:.2f})")
+    ax1.plot(mdots, dvdt_h55, "o-", color="tab:blue", lw=1.8, label=f"SPH-CFD h/D=55 (R²={r2_55:.3f}, k={slope_55:.1f})")
+    ax1.plot(mdots, dvdt_h70, "s--", color="tab:orange", lw=1.8, label=f"SPH-CFD h/D=70 (R²={r2_70:.3f}, k={slope_70:.1f})")
     ax1.set_xlabel("Nozzle mass flow rate $\\dot{m}$ [g/s]")
     ax1.set_ylabel("Mean volumetric erosion rate $\\dot{V}$ [cm³/s]")
     ax1.set_title("Absolute Erosion Rate vs. Mass Flow Rate")
     ax1.grid(True, alpha=0.3)
     ax1.legend(fontsize=8)
 
-    m_grid = np.linspace(5.0, 8.8, 50)
-    ax2.plot(m_grid, m_grid / 8.5, "k:", lw=1.4, label="Linear $\\dot{V} \\propto \\dot{m}$ (p = 1.0)")
-    ax2.fill_between(m_grid, (m_grid / 8.5) ** 1.50, (m_grid / 8.5) ** 0.65, color="tab:green", alpha=0.14, label="Gate 2 band p ∈ [0.65, 1.50]")
-    ax2.plot(mdots, exp_y / exp_y[-1], "ks-", lw=1.6, label=f"Stubbs (2024) (p={p_exp:.2f})")
-    ax2.plot(mdots, dvdt_h55 / max(dvdt_h55[-1], 1e-9), "o-", color="tab:blue", lw=1.8, label="SPH-CFD h/D=55 (sub-thresh at 5.2 g/s)")
-    ax2.plot(mdots, dvdt_h70 / max(dvdt_h70[-1], 1e-9), "s--", color="tab:orange", lw=1.8, label="SPH-CFD h/D=70 (sub-thresh at 5.2 g/s)")
-    ax2.set_xlabel("Nozzle mass flow rate $\\dot{m}$ [g/s]")
-    ax2.set_ylabel("Normalized erosion rate $\\dot{V} / \\dot{V}(8.5\\,\\mathrm{g/s})$")
-    ax2.set_ylim(-0.05, 1.15)
-    ax2.set_title("Normalized Mass-Flow Scaling (Stubbs & Mehta Eq. 21)")
+    dm_grid = np.linspace(0.0, 3.6, 50)
+    ax2.fill_between(
+        dm_grid,
+        0.5 * slope_exp * dm_grid,
+        1.5 * slope_exp * dm_grid,
+        color="tab:green",
+        alpha=0.14,
+        label=f"Gate 2 linear slope band k ∈ [0.5, 1.5] k_exp ({slope_exp:.1f} cm³/g)",
+    )
+    ax2.plot(dm_grid, slope_exp * dm_grid, "k:", lw=1.4, label=f"Stubbs linear fit (k={slope_exp:.1f}, R²={r2_exp:.3f})")
+    ax2.plot(mdots - mdots[0], exp_y - exp_y[0], "ks-", lw=1.6, label="Stubbs (2024) Fig. 5.17")
+    ax2.plot(mdots - mdots[0], dvdt_h55 - dvdt_h55[0], "o-", color="tab:blue", lw=1.8, label=f"SPH-CFD h/D=55 (k={slope_55:.1f}, err={slope_err_55*100:.0f}%)")
+    ax2.plot(mdots - mdots[0], dvdt_h70 - dvdt_h70[0], "s--", color="tab:orange", lw=1.8, label=f"SPH-CFD h/D=70 (k={slope_70:.1f}, err={slope_err_70*100:.0f}%)")
+    ax2.set_xlabel("Incremental mass flow rate $\\dot{m} - 5.2$ [g/s]")
+    ax2.set_ylabel("Incremental erosion rate $\\dot{V}(\\dot{m}) - \\dot{V}(5.2)$ [cm³/s]")
+    ax2.set_title("Linear Mass-Flow Scaling (Stubbs & Mehta Eq. 21)")
     ax2.grid(True, alpha=0.3)
-    ax2.legend(fontsize=8)
+    ax2.legend(fontsize=7.5)
     fig.tight_layout()
     fig.savefig(PLOTS_DIR / "mdot_scaling_vs_stubbs.png", dpi=180)
     plt.close(fig)

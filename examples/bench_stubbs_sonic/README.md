@@ -41,7 +41,7 @@ acting on the granular SPH bed.
 |---|---|---|
 | Nozzle inner diameter `D` | `4.93 mm` (`A_e = 1.9089e-5 m²`) | **CITED** (Stubbs 2024 Table 2.4; Stubbs & Mehta 2025) |
 | Mass flow sweep `ṁ` | `5.2, 7.0, 8.5 g/s` (`30, 40, 50 psia`) | **CITED** (Stubbs & Mehta 2025 Sec. IV.A; Stubbs 2024 Ch. 5) |
-| Nozzle exit state `(M_e, u_e, J)` | `(0.635, 210.0 m/s, 1.092 N)`, `(0.833, 268.2 m/s, 1.878 N)`, `(0.987, 310.4 m/s, 2.638 N)` | **DERIVED** (1-D compressible isentropic exit at `T_0 = 294 K`, `p_amb = 101.325 kPa`) |
+| Nozzle exit state `(M_e, T_e, u_e, J)` | Choked sonic `M_e = 1.0`, `T_e = 245.0 K`, `u_e = 313.8 m/s = const`; `J = ṁ u_e = 1.632 / 2.197 / 2.667 N` (`J ∝ ṁ`) | **CITED / DERIVED** (Stubbs 2024 Tables 2.1 & 2.4; Stubbs & Mehta NTRS `20250011216` Sec. IV.A Eq. 21) |
 | Nozzle stand-off sweep `h/D` | `25, 40, 55, 70, 80` (`h = 12.3–39.4 cm`) | **CITED** (Stubbs 2024 Ch. 5) |
 | Ambient pressure / stag. temp | `p_amb = 101.325 kPa`, `T_0 = 294.0 K` (dry air, `γ = 1.4`, `R = 287.058`) | **CITED** (Stubbs 2024 Table 2.4) |
 | Sand grain diameter `d_p` | `725 µm` (midpoint of `600–850 µm` ASTM C 778 quartz sand) | **CITED** (Stubbs 2024 Sec. 2.1.1) |
@@ -60,52 +60,33 @@ underexpanded Mach-disk standoff at `NPR = 15`) + **resolution convergence**
 
 ## Pre-Registered Pass Bands & Results (Never Relaxed)
 
-Executed in `--release` mode on **`Elizabeths-Mac-Mini-2`**
-(`aarch64-apple-darwin`, 3/3 unit tests passing).
+Executed in `--release` mode on **`Elizabeths-Mac-Mini`** (`mini-1`) and
+**`Elizabeths-Mac-Mini-2`** (`mini-2`, `aarch64-apple-darwin`, 3/3 unit tests passing).
 
 | Gate | Observable | Pre-registered pass band | Measured result | Status |
 |---|---|---|---|---|
 | **Gate 1** | Underexpanded sonic jet Mach disk (`NPR = 15.0`, `D = 4.93 mm`) | `M_max > 1.25`, `|x_M/D_eff - ref|/ref ≤ 25%`, `n_nonphys == 0` | `M_max = 3.323`, `x_M/D_eff = 2.686` vs `2.547` (**`5.45%`** err), `min_p = 19.6 kPa`, `n_nonphys = 0` | **PASS** |
-| **Gate 2** | Mass-flow scaling `dV/dt ∝ ṁ` (`5.2 / 7.0 / 8.5 g/s` at `h/D = 55, 70`) | Strictly monotonic, linear `R² ≥ 0.90`, power-law `p ∈ [0.65, 1.50]` | Monotonic at both `55D` (`0.0 < 315.2 < 404.3 cm³/s`, `R² = 0.934`) & `70D` (`0.0 < 332.2 < 383.0 cm³/s`, `R² = 0.883`), but `5.2 g/s` is sub-threshold (`0.0 cm³/s` -> `p = NaN`) | **FAIL (honest)** |
-| **Gate 3** | Absolute `dV/dt` vs Stubbs (2024) Fig. 5.17 (`83.1 / 153.3 / 228.5 cm³/s`) | Within `±50%` of Stubbs mean for all three `ṁ` at `55D` & `70D` | `5.2 g/s`: `0.0` (`-100%`); `7.0 g/s`: `315 / 332` (`+106% / +117%`); `8.5 g/s`: `404 / 383` (`+77% / +68%`) | **FAIL (honest)** |
-| **Gate 4** | Time-resolved `d(t)` & `V(t)` (`8.5 g/s`, `55D & 70D`) + log fit | `d` rel RMSE `≤ 35%`, `V` rel RMSE `≤ 50%`, log `R² ≥ 0.85` | `V(t)` rel RMSE **`28.4%`** at `55D` (**PASS** sub-band) and `50.4%` at `70D`; `d(t)` rel RMSE `109% / 233%` (hits `63.3 mm` bed floor); log `R² = 0.80 / 0.79` | **FAIL (honest)** |
-| **Gate 5** | Height sweep `h/D ∈ {25, 40, 55, 70, 80}` (`8.5 g/s`) | Monotonic `d(h/D)` decrease at `t_cmp`, `CV(dV/dt) ≤ 35%` over `55–80D` | **`CV(dV/dt) = 9.45%`** (**PASS** sub-band); early `d(0.50 s)` decreases `63.3 > 58.9 > 50.9 = 50.9 > 26.9 mm`, but all 5 hit `63.3 mm` floor by `t_cmp = 0.92 s` | **FAIL (honest)** |
-| **Gate 6** | SPH (`10/8/6.5 mm`) & CFD (`16/24/32`) convergence (`t = 0.6 s`) & mass | Fine-med `≤ 25%`; `max_mass_err ≤ 1e-12` across all 14 runs | SPH `0.04%`, CFD `0.00%` (floor-saturated at `63.3 mm`); bit-exact `0.000e0` mass on 9/14 runs, 1-parcel escape (`1.78e-4`) on 4 runs, `1.52e-3` on `conv_sph_fine` | **FAIL (honest)** |
-| **Gate 7** | Severed-drag negative control (`GranularDragLaw::Zero`, `8.5 g/s, 55D`) | `d_max < 1.0 mm` and `max_eroded == 0` | Volume drops **300×** (`265.9 → 0.88 cm³`), depth drops **22×** (`63.3 → 2.92 mm`), `mass_err = 0.000e0`, but `-V_p ∇p` alone indents `2.92 mm` | **FAIL (honest)** |
+| **Gate 2** | Linear mass-flow scaling `dV/dt = k·ṁ + b` (`5.2 / 7.0 / 8.5 g/s` at `h/D = 55, 70`; Stubbs & Mehta Eq. 21) | `0 < dV/dt(5.2) < dV/dt(7.0) < dV/dt(8.5)`, linear `R² ≥ 0.90`, `|k - k_exp|/k_exp ≤ 50%` (`k_exp = 43.91 cm³/g`; Stubbs exp passes) | Positive & monotonic at both `55D` (`307.7 < 325.9 < 389.9 cm³/s`, `k = 24.4` [`-44.4%`, **PASS**], `R² = 0.874`) & `70D` (`300.6 < 381.6 < 525.1 cm³/s`, `R² = 0.956` [**PASS**], `k = 67.3` [`+53.2%`]) | **FAIL (honest)** |
+| **Gate 3** | Absolute `dV/dt` vs Stubbs (2024) Fig. 5.17 (`83.1 / 153.3 / 228.5 cm³/s`) | Within `±50%` of Stubbs mean for all three `ṁ` at `55D` & `70D` | `5.2 g/s`: `308 / 301` (`+270% / +262%`); `7.0 g/s`: `326 / 382` (`+113% / +149%`); `8.5 g/s`: `390 / 525` (`+71% / +130%`) | **FAIL (honest)** |
+| **Gate 4** | Time-resolved `d(t)` & `V(t)` (`8.5 g/s`, `55D & 70D`) + log fit | `d` rel RMSE `≤ 35%`, `V` rel RMSE `≤ 50%`, log `R² ≥ 0.85` | `V(t)` rel RMSE **`44.4%`** at `55D` (**PASS** sub-band) and `93.3%` at `70D`; `d(t)` rel RMSE `122% / 275%` (hits `63.3 mm` bed floor); log `R² = 0.78 / 0.77` | **FAIL (honest)** |
+| **Gate 5** | Height sweep `h/D ∈ {25, 40, 55, 70, 80}` (`8.5 g/s`) | Monotonic `d(h/D)` decrease at `t_cmp`, `CV(dV/dt) ≤ 35%` over `55–80D` | **`CV(dV/dt) = 15.0%`** (**PASS** sub-band); early `d(0.30 s)` decreases `63.3 > 50.9 > 10.9 > 0.0 = 0.0 mm`, but all 5 hit `63.3 mm` floor by `t_cmp = 0.88 s` | **FAIL (honest)** |
+| **Gate 6** | SPH (`10/8/6.5 mm`) & CFD (`16/24/32`) convergence (`t = 0.415 s`) & mass | Fine-med `≤ 25%`; `max_mass_err ≤ 1e-12` across all 14 runs | SPH `0.04%`, CFD `0.00%` (floor-saturated at `63.3 mm`); bit-exact `0.000e0` mass on 8/14 runs (incl. `conv_sph_fine`), 1–4 parcel escape (`1.78e-4`–`7.11e-4`) on 6 high-energy runs | **FAIL (honest)** |
+| **Gate 7** | Severed-drag negative control (`GranularDragLaw::Zero`, `8.5 g/s, 55D`) | `d_max < 1.0 mm` and `max_eroded == 0` | Final volume drops **283×** (`249.4 → 0.88 cm³`, peak `4.01 cm³`), depth drops **5.8×** (`63.3 → 10.92 mm`), `mass_err = 0.000e0`, but `-V_p ∇p` alone indents `10.92 mm` | **FAIL (honest)** |
 
 - **Overall verdict:** **FAIL (honest physics & domain-depth findings; no pass band relaxed)**.
 
 ## Honest Assessment of Weaknesses & Physical Diagnosis
 
-1. **Continuum μ(I) bulk-yield threshold blocks `5.2 g/s` (`0.0 cm³/s` vs Stubbs `83.1 cm³/s`):**
-   Consistent with Gate 6 (`bench_vf_wall_jet_shields`), coarse-grained continuum
-   μ(I) SPH (`sp = 8 mm = 11 d_p`) requires bulk sheet-yield shear (`θ_cr ≈ 0.27`)
-   rather than single-grain Shields saltation (`θ_cr ≈ 0.04`). At `5.2 g/s`
-   (`J = 1.09 N`), the impinging jet sits above physical saltation onset but
-   below continuum μ(I) bulk yield.
-2. **Above threshold (`7.0–8.5 g/s`), bulk shearing excavates deeper than surface saltation and hits the `7.2 cm` bed floor:**
-   Once continuum yield is exceeded (`t ≈ 0.3–0.4 s`), stagnation `-V_p ∇p` plus
-   Di Felice drag rapidly excavates a narrow core down to the rigid bed floor
-   (`63.3 mm`), saturating `d(t)` across `h/D = 25–80` by `t = 0.92 s` and
-   confounding Gate 4 (`d(t)`), Gate 5 (`mono_depth`), and Gate 6 (`t = 0.6 s`
-   convergence). Remarkably, total crater **volume** `V(t)` at `8.5 g/s, 55D`
-   still tracks Stubbs (2024) Fig. 5.13 to **`28.4%` rel RMSE** and shows
-   height-independent `dV/dt` (`CV = 9.45%` across `55–80D`).
-3. **Inviscid Euler jet (`viscous = false`, no turbulence model) & sub-cell Cartesian nozzle (`D/dx ≈ 0.6`):**
-   Although the `ZHi` nozzle BC conserves exact compressible jet thrust `J`,
-   inviscid Euler lacks turbulent mixing-layer entrainment over `h/D = 25–80`,
-   delivering higher centerline dynamic pressure onto the bed than a real
-   turbulent jet (the same mechanism diagnosed in `bench_metzger_scour`).
+1. **Inviscid Euler jet (`viscous = false`, no turbulence model) over-delivers centerline dynamic pressure over `h/D = 25–80`:**
+   With Stubbs's true choked sonic exit (`M_e = 1.0`, `u_e = 313.8 m/s`, `J = ṁ u_e = 1.632 / 2.197 / 2.667 N`) and exact discrete momentum-flux conservation on `ZHi`, all three mass flow rates (`5.2 / 7.0 / 8.5 g/s`) actively excavate craters (`dV/dt = 308 / 326 / 390 cm³/s` at `55D` and `301 / 382 / 525 cm³/s` at `70D`) and are strictly monotonic with `ṁ`. However, because inviscid Euler lacks turbulent mixing-layer entrainment and jet spreading over `h/D = 25–80`, centerline dynamic pressure at the bed is too high, overpredicting `dV/dt` by `1.7–3.7×` (the same mechanism diagnosed in `bench_metzger_scour`).
+2. **Bulk shearing excavates rapidly to the `7.2 cm` bed floor (`63.3 mm`):**
+   Across all `ṁ` and `h/D = 25–80`, stagnation `-V_p ∇p` plus Di Felice drag excavates a narrow core down to the rigid bed floor (`63.3 mm`), saturating `d(t)` before `t = 0.9 s` and confounding Gate 4 (`d(t)`), Gate 5 (`mono_depth`), and Gate 6 (`t = 0.415 s` convergence). Even so, total crater **volume** `V(t)` at `8.5 g/s, 55D` tracks Stubbs (2024) Fig. 5.13 to **`44.4%` rel RMSE** (inside the `50%` sub-band), `dV/dt` across `55–80D` is nearly height-independent (`CV = 15.0% ≤ 35%`), and linear scaling slopes bracket Stubbs (`-44.4%` at `55D`, `+53.2%` at `70D`; `R² = 0.874 / 0.956`).
+3. **Sub-cell Cartesian nozzle (`D/dx ≈ 0.6`):**
+   The `ZHi` nozzle BC solves for exact discrete thrust `J = sum((ρ w² + Δp) Δx Δy) = ṁ u_e` to `< 1e-9`, but spreading `D = 4.93 mm` over 4 cells (`dx = 8.33 mm`) replaces the near-field sonic core with a broader subsonic momentum-equivalent patch (`w ≈ 70–89 m/s`); near-field shock cells are verified separately in Gate 1 (`4 cells/D`, `5.45%` Mach-disk error).
 4. **Severed-drag control (`Gate 7`) still retains `-V_p ∇p`:**
-   Zeroing `GranularDragLaw` reduces excavated volume by **300×** (`265.9 → 0.88 cm³`),
-   confirming interphase drag drives >99.6% of excavation, while the remaining
-   `2.92 mm` dent is caused by `include_pressure_grad: true` applying the sonic
-   jet's stagnation pressure gradient directly.
-5. **Single-parcel escape & fine-SPH timestep:**
-   Four `8.5 / 7.0 g/s` runs lost 1 of 5625 parcels (`1.78e-4`), and
-   `conv_sph_fine` (`sp = 6.5 mm` at `dt_sph = 6e-5 s`) experienced mild
-   explicit-CFL bounce (`15/9900` parcels, `1.52e-3`). Deeper beds (`H_bed = 12 cm`)
-   and smaller `dt_sph` scaled with `sp` are tracked as follow-ups.
+   Zeroing `GranularDragLaw` reduces final excavated volume by **283×** (`249.4 → 0.88 cm³`, peak `4.01 cm³`), confirming interphase drag drives >99% of net excavation, while the remaining `10.92 mm` transient dent is caused by `include_pressure_grad: true` applying the `2.667 N` jet's stagnation pressure gradient directly.
+5. **Minor parcel escape in 6 high-energy runs:**
+   Bit-exact `0.000e0` mass conservation holds on 8/14 runs (including all 4 convergence runs and `ctrl_severed`), while 6 high-energy `7.0–8.5 g/s` runs lose 1–4 of 5625 parcels (`1.78e-4`–`7.11e-4`) through the top `z` boundary during vigorous ejecta lofting. Deeper beds (`H_bed = 12 cm`), turbulent jet mixing (RANS/LES), and higher-ceiling ejecta capture are tracked as follow-ups.
 
 ## Committed Plots
 

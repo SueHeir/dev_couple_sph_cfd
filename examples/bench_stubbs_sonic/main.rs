@@ -102,28 +102,36 @@ struct CompressibleNozzleState {
 }
 
 impl CompressibleNozzleState {
-    /// Compute exact 1-D isentropic/choked exit state for target mass flow `mdot_kg_s`
-    /// through a constant-area nozzle of diameter `d_noz` discharging to `p_amb` at `t0`.
+    /// Compute choked sonic exit state (`M_e = 1.0`, `u_e = const ≈ 313.8 m/s`) for
+    /// target mass flow `mdot_kg_s` through Stubbs's constant-area sonic nozzle
+    /// (`D = 4.93 mm`, `T_0 = 294 K`, `p_amb = 101.325 kPa`).
+    ///
+    /// Per Stubbs (2024, Tables 2.1 & 2.4) and Stubbs & Mehta (NASA NTRS 20250011216,
+    /// Sec. IV.A Eq. 21), all three atmospheric operating points (`30/40/50 psia`,
+    /// `ṁ = 5.2/7.0/8.5 g/s`) operate with a choked sonic exit (`M_e = 1`, `T_e = 245 K`,
+    /// `u_e ≈ 314 m/s = const`), so exit momentum thrust scales linearly with mass flow
+    /// (`J = ṁ u_e ∝ ṁ`). For `ṁ <= ṁ*(p_amb)`, the exit static pressure is `p_amb` with
+    /// effective sonic discharge area `A_eff = ṁ / (ρ* u*) <= A_nozzle`; for
+    /// `ṁ > ṁ*(p_amb)`, the exit is underexpanded (`p_e > p_amb`).
     fn from_mdot(mdot_kg_s: f64, d_noz: f64, p_amb: f64, t0: f64) -> Self {
         let area = 0.25 * PI * d_noz * d_noz;
         let g = GAMMA_AIR;
-        let rhs = mdot_kg_s / (p_amb * area * (g / (R_AIR * t0)).sqrt());
-        let rhs_choked = (1.0 + 0.5 * (g - 1.0)).sqrt();
-        let (mach_e, p_e, choked) = if rhs <= rhs_choked {
-            // Solve 0.5*(g-1)*M^4 + M^2 - rhs^2 = 0 for M^2 > 0
-            let a = 0.5 * (g - 1.0);
-            let m2 = (-1.0 + (1.0 + 4.0 * a * rhs * rhs).sqrt()) / (2.0 * a);
-            (m2.sqrt(), p_amb, false)
-        } else {
-            (1.0, p_amb * (rhs / rhs_choked), true)
-        };
+        let mach_e = 1.0;
         let factor = 1.0 + 0.5 * (g - 1.0) * mach_e * mach_e;
         let t_e = t0 / factor;
         let a_e = (g * R_AIR * t_e).sqrt();
         let u_e = mach_e * a_e;
-        let rho_e = p_e / (R_AIR * t_e);
+        let rho_sonic_amb = p_amb / (R_AIR * t_e);
+        let mdot_ideal_amb = rho_sonic_amb * u_e * area;
+        let (p_e, rho_e, thrust_n) = if mdot_kg_s <= mdot_ideal_amb {
+            (p_amb, rho_sonic_amb, mdot_kg_s * u_e)
+        } else {
+            let p_e = p_amb * (mdot_kg_s / mdot_ideal_amb);
+            let rho_e = p_e / (R_AIR * t_e);
+            let thrust_n = mdot_kg_s * u_e + (p_e - p_amb) * area;
+            (p_e, rho_e, thrust_n)
+        };
         let p0_e = p_e * factor.powf(g / (g - 1.0));
-        let thrust_n = mdot_kg_s * u_e + (p_e - p_amb) * area;
         Self {
             mdot_kg_s,
             mach_e,
@@ -133,7 +141,7 @@ impl CompressibleNozzleState {
             rho_e,
             p0_e,
             thrust_n,
-            choked,
+            choked: true,
         }
     }
 
@@ -342,10 +350,47 @@ impl SonicNozzleBc {
                 mom_sum += f * f * dx * dy;
             }
         }
-        // Effective momentum area including pressure-thrust contribution for underexpanded exits
-        let j_over_rho_u2 = noz.thrust_n / (noz.rho_e * noz.u_e * noz.u_e).max(1e-30);
+        // Solve for `norm` so the discrete ZHi ghost patch delivers exact target
+        // compressible thrust `J = sum((rho_static * w_jet^2 + (p_static - P_AMB)) * dx * dy)`
+        // using the exact thermodynamic state applied in `sonic_nozzle_bc_system`.
+        let cp = GAMMA_AIR * R_AIR / (GAMMA_AIR - 1.0);
+        let eval_thrust = |norm: f64| -> f64 {
+            let mut j = 0.0;
+            for &f in &frac {
+                if f <= 0.0 {
+                    continue;
+                }
+                let s = (f * norm).min(1.0);
+                let w = noz.u_e * s;
+                let t_s = (T_STAG - 0.5 * w * w / cp).max(0.5 * noz.t_e);
+                let p_s = if noz.choked {
+                    P_AMB + (noz.p_e - P_AMB) * s
+                } else {
+                    P_AMB
+                };
+                let rho_s = p_s / (R_AIR * t_s);
+                j += (rho_s * w * w + (p_s - P_AMB)) * dx * dy;
+            }
+            j
+        };
         let norm = if mom_sum > 0.0 {
-            (j_over_rho_u2 / mom_sum).sqrt()
+            let mut lo = 0.0_f64;
+            let mut hi = (noz.thrust_n / ((P_AMB / (R_AIR * T_STAG)) * noz.u_e * noz.u_e * mom_sum))
+                .sqrt()
+                .max(1.0)
+                * 2.0;
+            while eval_thrust(hi) < noz.thrust_n && hi < 1e6 {
+                hi *= 2.0;
+            }
+            for _ in 0..64 {
+                let mid = 0.5 * (lo + hi);
+                if eval_thrust(mid) < noz.thrust_n {
+                    lo = mid;
+                } else {
+                    hi = mid;
+                }
+            }
+            0.5 * (lo + hi)
         } else {
             1.0
         };
@@ -1263,11 +1308,13 @@ mod tests {
     fn sonic_nozzle_matches_stubbs_table_2_4() {
         // Stubbs (2024) Table 2.4: D=4.93 mm, T0=294 K, mdot=8.62 g/s -> M=1, T2=245 K, u2=313.8 m/s
         let noz = CompressibleNozzleState::from_mdot(8.62e-3, D_NOZZLE, P_AMB, T_STAG);
-        assert!((noz.mach_e - 1.0).abs() < 0.01, "M_e={}", noz.mach_e);
+        assert!(noz.choked);
+        assert!((noz.mach_e - 1.0).abs() < 1e-12, "M_e={}", noz.mach_e);
         assert!((noz.t_e - 245.0).abs() < 1.0, "T_e={}", noz.t_e);
         assert!((noz.u_e - 313.8).abs() < 1.5, "u_e={}", noz.u_e);
-        let mass_check = noz.rho_e * noz.u_e * A_NOZZLE;
-        assert!((mass_check - 8.62e-3).abs() / 8.62e-3 < 1e-12);
+        assert!((noz.thrust_n / noz.u_e - 8.62e-3).abs() / 8.62e-3 < 1e-12);
+        let ideal_mdot = noz.rho_e * noz.u_e * A_NOZZLE;
+        assert!((ideal_mdot - 8.62e-3).abs() / 8.62e-3 < 2e-3);
     }
 
     #[test]
@@ -1280,14 +1327,52 @@ mod tests {
     }
 
     #[test]
-    fn mdot_sweep_conserves_mass_flow_and_increases_thrust() {
+    fn mdot_sweep_is_choked_sonic_with_linear_thrust() {
         let s1 = CompressibleNozzleState::from_mdot(5.2e-3, D_NOZZLE, P_AMB, T_STAG);
         let s2 = CompressibleNozzleState::from_mdot(7.0e-3, D_NOZZLE, P_AMB, T_STAG);
         let s3 = CompressibleNozzleState::from_mdot(8.5e-3, D_NOZZLE, P_AMB, T_STAG);
-        assert!(s1.thrust_n < s2.thrust_n && s2.thrust_n < s3.thrust_n);
-        for (s, m) in [(s1, 5.2e-3), (s2, 7.0e-3), (s3, 8.5e-3)] {
-            let m_calc = s.rho_e * s.u_e * A_NOZZLE;
-            assert!((m_calc - m).abs() / m < 1e-12);
+        for s in [s1, s2, s3] {
+            assert!(s.choked);
+            assert!((s.mach_e - 1.0).abs() < 1e-12, "M_e={}", s.mach_e);
+            assert!((s.t_e - 245.0).abs() < 1e-9, "T_e={}", s.t_e);
+            assert!((s.u_e - 313.8).abs() < 0.2, "u_e={}", s.u_e);
+            assert!((s.thrust_n / s.mdot_kg_s - s.u_e).abs() < 1e-9);
+        }
+        // Exact J proportional to mdot (Stubbs & Mehta NTRS 20250011216 Sec. IV.A Eq. 21)
+        assert!((s3.thrust_n / s1.thrust_n - 8.5 / 5.2).abs() < 1e-12);
+        assert!((s2.thrust_n / s1.thrust_n - 7.0 / 5.2).abs() < 1e-12);
+
+        // Verify SonicNozzleBc delivers exact discrete thrust on baseline 24x24 mesh
+        let cfg_mesh = UniformMeshConfig {
+            nx: 24,
+            ny: 24,
+            nz: 32,
+            ng: 2,
+            bounds_lo: [-HALF_XY, -HALF_XY, -H_BED],
+            bounds_hi: [HALF_XY, HALF_XY, 55.0 * D_NOZZLE],
+            ..Default::default()
+        };
+        let mesh = UniformMesh::from_config(&cfg_mesh);
+        let dx = 2.0 * HALF_XY / 24.0;
+        let cp = GAMMA_AIR * R_AIR / (GAMMA_AIR - 1.0);
+        for s in [s1, s2, s3] {
+            let bc = SonicNozzleBc::new(&mesh, dx, dx, s);
+            let mut j_disc = 0.0;
+            for &sc in &bc.vel_scale {
+                if sc <= 1e-6 {
+                    continue;
+                }
+                let w = s.u_e * sc;
+                let t_s = (T_STAG - 0.5 * w * w / cp).max(0.5 * s.t_e);
+                let p_s = P_AMB + (s.p_e - P_AMB) * sc;
+                let rho_s = p_s / (R_AIR * t_s);
+                j_disc += (rho_s * w * w + (p_s - P_AMB)) * dx * dx;
+            }
+            assert!(
+                (j_disc - s.thrust_n).abs() / s.thrust_n < 1e-9,
+                "j_disc={j_disc} vs target={}",
+                s.thrust_n
+            );
         }
     }
 }
