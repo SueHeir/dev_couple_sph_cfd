@@ -69,8 +69,8 @@ const BULK_MODULUS: f64 = 5.0e4;
 
 /// Horizontal domain half-width [m] (11 cm × 11 cm box).
 const HALF_XY: f64 = 0.055;
-/// Initial granular bed depth [m] (5.4 cm; deep enough to avoid floor contact across sweeps).
-const H_BED: f64 = 0.054;
+/// Initial granular bed depth [m] (9.0 cm = 20 SPH layers at 4.5 mm; verified floor clearance > 2 layers across all sweeps).
+const H_BED: f64 = 0.090;
 
 // ─── Gas species properties at T = 293.15 K, p = 101.325 kPa (NIST WebBook) ───
 
@@ -169,7 +169,7 @@ impl Default for RunArgs {
             severed_drag: false,
             out_csv: None,
             out_profile: None,
-            max_secs: 900.0,
+            max_secs: 2400.0,
             tag: "gas_n2".to_string(),
         }
     }
@@ -414,6 +414,7 @@ struct CraterMetrics {
     depth_m: f64,
     width_m: f64,
     volume_m3: f64,
+    floor_clearance_m: f64,
     mass_free_kg: f64,
     n_free: usize,
     n_eroded: usize,
@@ -479,16 +480,19 @@ fn measure_crater(parent: &App, spacing: f64, r_pipe: f64, z0_bed: f64) -> Crate
         for ix in 0..nx_b {
             let base = (iy * nx_b + ix) * nz_b;
             let mut top_z = -H_BED;
-            let mut prev_phi = 0.0;
-            for iz in 0..nz_b {
+            for iz in (0..nz_b).rev() {
                 let phi = (counts[base + iz] as f64) * mean_vp / cell_vol;
-                if phi >= phi_thresh {
-                    top_z = -H_BED + (iz as f64 + 0.5) * dz_b;
-                    prev_phi = phi;
-                } else if iz > 0 {
-                    let denom = (prev_phi - phi).max(1e-12);
-                    let frac = ((prev_phi - phi_thresh) / denom).clamp(0.0, 1.0);
-                    top_z = -H_BED + ((iz as f64 - 0.5) + frac) * dz_b;
+                let below_ok = iz == 0
+                    || ((counts[base + iz - 1] as f64) * mean_vp / cell_vol) >= 0.5 * phi_thresh;
+                if phi >= phi_thresh && below_ok {
+                    if iz + 1 < nz_b {
+                        let phi_above = (counts[base + iz + 1] as f64) * mean_vp / cell_vol;
+                        let denom = (phi - phi_above).max(1e-12);
+                        let frac = ((phi - phi_thresh) / denom).clamp(0.0, 1.0);
+                        top_z = -H_BED + ((iz as f64 + 0.5) + frac) * dz_b;
+                    } else {
+                        top_z = -H_BED + (iz as f64 + 0.5) * dz_b;
+                    }
                     break;
                 }
             }
@@ -554,10 +558,14 @@ fn measure_crater(parent: &App, spacing: f64, r_pipe: f64, z0_bed: f64) -> Crate
         }
     }
 
+    let min_z_all = z_bed.iter().copied().fold(f64::INFINITY, f64::min);
+    let floor_clearance_m = (min_z_all - (-H_BED)).max(0.0);
+
     CraterMetrics {
         depth_m,
         width_m: 2.0 * r_outer,
         volume_m3: vol_raw,
+        floor_clearance_m,
         mass_free_kg,
         n_free,
         n_eroded,
@@ -773,7 +781,10 @@ fn main() {
     let mut parent = couple_sph_cfd_volfrac(sph, cfd, RHO_S, pcfg, 0, 0);
 
     // 1. Hydrostatic equilibration of the SPH bed before turning on the jet.
-    settle_sph_bed_hydrostatic(&mut parent, 600, 150, 0.985);
+    //    For H_BED = 9.0 cm (acoustic period T_1 = 4 H_BED / c_sph ≈ 64 ms, omega_1 ≈ 98 rad/s),
+    //    near-critical damping (damp = 0.992, gamma ≈ 160 /s ≈ 0.82 * gamma_crit) over 2000 steps
+    //    (100 ms) decays acoustic modes by exp(-8) ≈ 3e-4 before 200 undamped verify steps.
+    settle_sph_bed_hydrostatic(&mut parent, 2000, 200, 0.992);
     let z0_bed = measure_initial_bed_top(&parent);
     let m0 = measure_crater(&parent, cfg.spacing, r_pipe, z0_bed);
     let m_init = m0.mass_free_kg;
@@ -825,7 +836,7 @@ fn main() {
         let mut w = BufWriter::new(File::create(p).expect("create csv"));
         writeln!(
             w,
-            "t_s,depth_m,width_m,volume_m3,mass_free_kg,rel_mass_err,n_eroded,u_max_gas,wall_s"
+            "t_s,depth_m,width_m,volume_m3,mass_free_kg,rel_mass_err,n_eroded,u_max_gas,floor_clearance_m,wall_s"
         )
         .unwrap();
         w
@@ -868,7 +879,7 @@ fn main() {
         .or_else(|_| std::env::var("HOSTNAME"))
         .unwrap_or_else(|_| "unknown".to_string());
     println!(
-        "bench_metzger_sweep host={} tag={} gas={} rho={:.4} c={:.1} M={:.3} H={:.2}cm D={:.4}cm U={:.1}m/s rhoU2={:.1}Pa grid={}x{}x{} sp={:.4} n_free={} z0={:.5}",
+        "bench_metzger_sweep host={} tag={} gas={} rho={:.4} c={:.1} M={:.3} H={:.2}cm D={:.4}cm U={:.1}m/s rhoU2={:.1}Pa h_bed={:.2}cm grid={}x{}x{} sp={:.4} n_free={} z0={:.5}",
         host,
         cfg.tag,
         gas.name,
@@ -879,6 +890,7 @@ fn main() {
         cfg.d_jet * 100.0,
         cfg.u_jet,
         rho_amb * cfg.u_jet * cfg.u_jet,
+        H_BED * 100.0,
         cfg.nx,
         cfg.nx,
         cfg.nz,
@@ -888,6 +900,7 @@ fn main() {
     );
 
     let mut t_sim = 0.0;
+    let mut min_floor_clearance_m = m0.floor_clearance_m;
     for k in 0..=n_couples {
         if t_wall0.elapsed().as_secs_f64() > cfg.max_secs {
             println!("WALL_CAP reached at t={t_sim:.4}s (cap={:.1}s)", cfg.max_secs);
@@ -940,6 +953,7 @@ fn main() {
         parent.run();
 
         let m = measure_crater(&parent, cfg.spacing, r_pipe, z0_bed);
+        min_floor_clearance_m = min_floor_clearance_m.min(m.floor_clearance_m);
         let rel_mass_err = (m.mass_free_kg - m_init).abs() / m_init.max(1e-30);
         let (umax, cfd_nan) = max_cfd_speed_and_nan(&parent);
         let (vmax_sph, sph_nan) = max_sph_speed_and_nan(&parent);
@@ -955,7 +969,7 @@ fn main() {
         if let Some(w) = csv_writer.as_mut() {
             writeln!(
                 w,
-                "{t_sim:.6},{:.6},{:.6},{:.9},{:.8},{:.3e},{},{:.4},{:.2}",
+                "{t_sim:.6},{:.6},{:.6},{:.9},{:.8},{:.3e},{},{:.4},{:.6},{:.2}",
                 m.depth_m,
                 m.width_m,
                 m.volume_m3,
@@ -963,6 +977,7 @@ fn main() {
                 rel_mass_err,
                 m.n_eroded,
                 umax,
+                m.floor_clearance_m,
                 wall_s
             )
             .unwrap();
@@ -971,8 +986,9 @@ fn main() {
 
         if k <= 4 || k % 25 == 0 || k == n_couples {
             println!(
-                "  k={k:4}/{n_couples} t={t_sim:6.3}s d={:5.2}cm W={:5.2}cm V={:6.2}cm3 eroded={:4}/{} umax={:5.1}m/s vsph={:5.2}m/s qs={} mass_err={:.2e} wall={:.1}s",
+                "  k={k:4}/{n_couples} t={t_sim:6.3}s d={:5.2}cm clr={:4.2}cm W={:5.2}cm V={:6.2}cm3 eroded={:4}/{} umax={:5.1}m/s vsph={:5.2}m/s qs={} mass_err={:.2e} wall={:.1}s",
                 m.depth_m * 100.0,
+                m.floor_clearance_m * 100.0,
                 m.width_m * 100.0,
                 m.volume_m3 * 1e6,
                 m.n_eroded,
@@ -1002,6 +1018,16 @@ fn main() {
     }
 
     let m_end = measure_crater(&parent, cfg.spacing, r_pipe, z0_bed);
+    min_floor_clearance_m = min_floor_clearance_m.min(m_end.floor_clearance_m);
+    let min_clr_layers = min_floor_clearance_m / cfg.spacing;
+    if min_floor_clearance_m < 2.0 * cfg.spacing {
+        eprintln!(
+            "WARNING: floor clearance {:.3} cm ({:.2} SPH layers) < 2*spacing ({:.3} cm) — increase H_BED",
+            min_floor_clearance_m * 100.0,
+            min_clr_layers,
+            2.0 * cfg.spacing * 100.0
+        );
+    }
     let rel_mass_err = (m_end.mass_free_kg - m_init).abs() / m_init.max(1e-30);
 
     // Save final azimuthally-averaged radial profile z_rel(r)
@@ -1012,12 +1038,15 @@ fn main() {
         let mut pf = BufWriter::new(File::create(ppath).expect("create profile csv"));
         writeln!(
             pf,
-            "# tag={} gas={} H_cm={:.3} D_cm={:.4} U_m_s={:.2} t_end={:.4} host={}",
+            "# tag={} gas={} H_cm={:.3} D_cm={:.4} U_m_s={:.2} h_bed_cm={:.2} z0_cm={:.4} min_clr_cm={:.4} t_end={:.4} host={}",
             cfg.tag,
             gas.name,
             cfg.h_jet * 100.0,
             cfg.d_jet * 100.0,
             cfg.u_jet,
+            H_BED * 100.0,
+            z0_bed * 100.0,
+            min_floor_clearance_m * 100.0,
             t_sim,
             host
         )
@@ -1029,7 +1058,7 @@ fn main() {
     }
 
     println!(
-        "DONE tag={} gas={} H={:.2}cm D={:.4}cm U={:.1}m/s t_end={:.3}s d_final={:.3}cm W_final={:.3}cm V_final={:.3}cm3 mass_err={:.3e} wall={:.1}s",
+        "DONE tag={} gas={} H={:.2}cm D={:.4}cm U={:.1}m/s t_end={:.3}s d_final={:.3}cm min_clr={:.3}cm({:.1}L) W_final={:.3}cm V_final={:.3}cm3 mass_err={:.3e} wall={:.1}s",
         cfg.tag,
         gas.name,
         cfg.h_jet * 100.0,
@@ -1037,6 +1066,8 @@ fn main() {
         cfg.u_jet,
         t_sim,
         m_end.depth_m * 100.0,
+        min_floor_clearance_m * 100.0,
+        min_clr_layers,
         m_end.width_m * 100.0,
         m_end.volume_m3 * 1e6,
         rel_mass_err,

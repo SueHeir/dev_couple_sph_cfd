@@ -28,6 +28,9 @@ PLOT_DIR = HERE / "plots"
 
 # Material angle of repose phi = atan(mu_s) with mu_s = 0.65
 PHI_REPOSE_DEG = math.degrees(math.atan(0.65))  # 33.02 deg
+SPH_SPACING_CM = 0.45  # 4.5 mm SPH particle spacing
+H_BED_CM = 9.0  # 9.0 cm initial bed depth (20 SPH layers)
+MIN_CLEARANCE_LAYERS = 2.0  # require >= 2 SPH layers (0.90 cm) above frozen floor
 
 # Case registry: (tag, gas, rho_kg_m3, H_cm, D_cm, U_m_s, groups)
 CASES = [
@@ -52,7 +55,7 @@ def load_ts(tag: str) -> dict[str, np.ndarray]:
     cols: dict[str, list[float]] = {
         "t_s": [], "depth_m": [], "width_m": [], "volume_m3": [],
         "mass_free_kg": [], "rel_mass_err": [], "n_eroded": [],
-        "u_max_gas": [], "wall_s": [],
+        "u_max_gas": [], "floor_clearance_m": [], "wall_s": [],
     }
     with path.open() as f:
         reader = csv.DictReader(f)
@@ -235,6 +238,9 @@ def main() -> None:
             "t_end_s": float(t[-1]),
             "d_final_cm": float(d_cm_ts[-1]),
             "d_max_cm": float(np.max(d_cm_ts)),
+            "min_floor_clearance_cm": float(np.min(ts["floor_clearance_m"]) * 100.0),
+            "min_floor_clearance_layers": float(np.min(ts["floor_clearance_m"]) * 100.0 / SPH_SPACING_CM),
+            "floor_contact": bool(float(np.min(ts["floor_clearance_m"]) * 100.0) <= 0.01),
             "w_final_cm": float(w_cm_ts[-1]),
             "v_final_ml": float(v_ml_ts[-1]),
             "a_cm": a_cm,
@@ -318,6 +324,15 @@ def main() -> None:
     g5_ctrl_ok = bool(ctrl["d_max_cm"] < 0.1 and ctrl["max_eroded"] == 0)
     g5_pass = g5_mass_ok and g5_ctrl_ok
 
+    # ── Diagnostic check: Frozen-floor clearance across all 13 runs ──
+    min_clr_tag = min(runs, key=lambda t: runs[t]["min_floor_clearance_cm"])
+    min_clr_cm = runs[min_clr_tag]["min_floor_clearance_cm"]
+    min_clr_layers = runs[min_clr_tag]["min_floor_clearance_layers"]
+    n_floor_contact = sum(1 for r in runs.values() if r["floor_contact"])
+    floor_clr_ok = bool(
+        n_floor_contact == 0 and min_clr_cm >= MIN_CLEARANCE_LAYERS * SPH_SPACING_CM
+    )
+
     summary = {
         "gates": {
             "gate1_crater_shape": {
@@ -375,19 +390,28 @@ def main() -> None:
                 "ctrl_max_eroded": ctrl["max_eroded"],
                 "ctrl_pass": g5_ctrl_ok,
             },
+            "floor_clearance_check": {
+                "pass": floor_clr_ok,
+                "band": f"0 floor contacts and min_floor_clearance >= {MIN_CLEARANCE_LAYERS:.1f} SPH layers ({MIN_CLEARANCE_LAYERS * SPH_SPACING_CM:.2f} cm) across all runs (H_bed = {H_BED_CM:.1f} cm)",
+                "h_bed_cm": H_BED_CM,
+                "n_floor_contact": n_floor_contact,
+                "worst_tag": min_clr_tag,
+                "min_floor_clearance_cm": min_clr_cm,
+                "min_floor_clearance_layers": min_clr_layers,
+            },
         },
         "runs": {
             tag: {k: v for k, v in r.items() if not k.startswith("_")}
             for tag, r in runs.items()
         },
-        "overall_pass": g1_pass and g2_pass and g3_pass and g4_pass and g5_pass,
+        "overall_pass": g1_pass and g2_pass and g3_pass and g4_pass and g5_pass and floor_clr_ok,
     }
 
     (HERE / "results_summary.json").write_text(json.dumps(summary, indent=2) + "\n")
 
     # ── Print concise table ──
     print("\n=== bench_metzger_sweep Run Summary ===")
-    print(f"{'tag':13s} {'gas':4s} {'H':5s} {'D':6s} {'U':4s} {'rhoU2':6s} {'d_end':6s} {'V_end':6s} {'a_cm':6s} {'b_1/s':6s} {'R2':5s} {'a3b':7s} {'theta':5s} {'m_err':8s}")
+    print(f"{'tag':13s} {'gas':4s} {'H':5s} {'D':6s} {'U':4s} {'rhoU2':6s} {'d_end':6s} {'clr':5s} {'V_end':6s} {'a_cm':6s} {'b_1/s':6s} {'R2':5s} {'a3b':7s} {'theta':5s} {'m_err':8s}")
     for tag, *_ in CASES:
         if tag not in runs:
             continue
@@ -395,7 +419,7 @@ def main() -> None:
         th = r["shape"].get("theta_outer_deg", float("nan"))
         print(
             f"{tag:13s} {r['gas']:4s} {r['H_cm']:5.2f} {r['D_cm']:6.3f} {r['U_m_s']:4.0f} "
-            f"{r['rho_v2_Pa']:6.0f} {r['d_final_cm']:6.2f} {r['v_final_ml']:6.2f} "
+            f"{r['rho_v2_Pa']:6.0f} {r['d_final_cm']:6.2f} {r['min_floor_clearance_cm']:5.2f} {r['v_final_ml']:6.2f} "
             f"{r['a_cm']:6.3f} {r['b_inv_s']:6.2f} {r['r2_log']:5.3f} {r['a3b_cm3_s']:7.2f} "
             f"{th:5.1f} {r['max_rel_mass_err']:8.1e}"
         )
