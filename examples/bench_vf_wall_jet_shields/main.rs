@@ -227,7 +227,7 @@ fn run_wall_jet_point(
     cfd.add_update_system(wall_jet_drive_system, MeshScheduleSet::PostFlux);
 
     let mut parent = couple_sph_cfd_volfrac(sph, cfd, RHO_S, pcfg, 3, 1);
-    settle_sph_subapp(&mut parent, 300);
+    settle_sph_bed_hydrostatic_with_config(&mut parent, HydrostaticSettleConfig::undamped(300));
 
     // Pre-deposit porosity & scale initial U_ε = ε U_intr.
     {
