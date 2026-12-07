@@ -1,0 +1,7 @@
+CASE,ergun_rk3_implicit_trilinear,true,6.121401e-16,1.166880e-2,4.241343e-2,PASS
+CASE,gidaspow_rk3_implicit_trilinear,true,6.121401e-16,1.166880e-2,4.241343e-2,PASS
+CASE,difelice_rk3_implicit_trilinear,true,5.301289e-16,7.754127e-3,4.241343e-2,PASS
+CASE,difelice_euler_explicit_trilinear,true,4.699091e-16,8.076284e-3,4.241343e-2,PASS
+CASE,gidaspow_rk3_implicit_bspline,true,6.388836e-16,1.166826e-2,4.241343e-2,PASS
+CASE,neg_ctrl_omit_pgrad,false,1.854481e-3,1.167146e-2,4.241343e-2,PASS
+VERDICT,PASS

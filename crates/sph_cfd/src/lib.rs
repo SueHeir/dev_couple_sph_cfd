@@ -12,6 +12,7 @@ pub mod reference;
 #[cfg(feature = "mpi-routing")]
 pub mod routing;
 pub mod seam;
+pub mod volfrac;
 
 pub mod prelude {
     pub use crate::bed::{
@@ -20,11 +21,22 @@ pub mod prelude {
     };
     pub use crate::config::{GasCfg, GravityCfg, GridCfg};
     pub use crate::drag::{beta_for, ergun_beta, macdonald_beta, SeamMode};
-    pub use crate::reference::{archimedes, u_mf_balance, u_mf_wen_yu};
+    pub use crate::reference::{
+        archimedes, shields_critical_soulsby_whitehouse, shields_d_star, shields_threshold,
+        u_mf_balance, u_mf_wen_yu,
+    };
     pub use crate::seam::{
         add_standard_coupled_schedule, build_coupled_cfd, cleanup_subapps, coupled_diag,
         coupled_seam_system, export_kinematics, import_forces, prime_sph_and_spec, read_sph_bed,
         sph_bed_state, sph_fluid_force, CoupledGasProps, CoupledRunResult, CoupledSeamDiag,
         FluidForces, ParcelSpec, Phase, R_GAS,
+    };
+    pub use crate::volfrac::{
+        apply_sph_volfrac_forces_system, assemble_granular_exchange_global_with_dt,
+        assemble_granular_exchange_with_dt, couple_sph_cfd_volfrac, export_sph_points,
+        extract_sph_peri_points, granular_drag_source_system, import_sph_forces, settle_sph_subapp,
+        solve_point_implicit_granular_speed, GranularDragConfig, GranularDragLaw,
+        GranularDragPlugin, PointGranularDrag, SphNs, SphVolFracForces, SphVolFracSpec,
+        VolFracCouplePhase,
     };
 }
