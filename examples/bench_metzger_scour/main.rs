@@ -62,13 +62,14 @@ const RHO_B: f64 = 1590.0;
 const MU_S: f64 = 0.65;
 const MU_2: f64 = 0.91;
 const I0_RHEO: f64 = 0.28;
-/// Weakly compressible SPH bulk modulus K = 2.0e5 Pa (c_sph ≈ 11.2 m/s >> U_grain, ASSUMED).
-const BULK_MODULUS: f64 = 2.0e5;
+/// Weakly compressible SPH bulk modulus K = 5.0e4 Pa (c_sph ≈ 5.6 m/s >> U_grain, ASSUMED;
+/// matches `jet_crater/config.toml` for stable explicit μ(I) SPH integration).
+const BULK_MODULUS: f64 = 5.0e4;
 
 /// Horizontal domain half-width [m] (full box = 10 cm × 10 cm, crater radius ~2.5–3.5 cm).
 const HALF_XY: f64 = 0.05;
-/// Initial granular bed depth [m] (3.6 cm; 1-g crater reaches ~1.3–1.6 cm at t=2–4 s).
-const H_BED: f64 = 0.036;
+/// Initial granular bed depth [m] (4.8 cm; prevents floor contact during 1-g and reduced-g excavation).
+const H_BED: f64 = 0.048;
 
 // ─── CLI configuration ───────────────────────────────────────────────────────
 
@@ -100,10 +101,10 @@ impl Default for RunArgs {
             nx: 24,
             nz: 28,
             spacing: 0.004,
-            t_end: 2.0,
-            dt_sph: 5.0e-5,
+            t_end: 1.0,
+            dt_sph: 4.0e-5,
             couple_dt: 0.005,
-            cfd_substeps: 35,
+            cfd_substeps: 20,
             cfd_init_substeps: 140,
             half_window: false,
             severed_drag: false,
@@ -435,18 +436,24 @@ fn measure_crater(
     };
     let phi_thresh = 0.18;
 
-    // For each (ix, iy) column, walk upward from floor to find contiguous dense bed top.
+    // For each (ix, iy) column, walk upward from floor to find contiguous dense bed top
+    // with sub-cell linear interpolation at `phi_thresh` to avoid discrete dz stair-stepping.
     let mut z_bed = vec![-H_BED; nx_b * ny_b];
     for iy in 0..ny_b {
         for ix in 0..nx_b {
             let base = (iy * nx_b + ix) * nz_b;
             let mut top_z = -H_BED;
+            let mut prev_phi = 0.0;
             for iz in 0..nz_b {
                 let phi = (counts[base + iz] as f64) * mean_vp / cell_vol;
                 if phi >= phi_thresh {
                     top_z = -H_BED + (iz as f64 + 0.5) * dz_b;
+                    prev_phi = phi;
                 } else if iz > 0 {
-                    // First empty gap above dense bed => stop (ignores airborne ejecta above)
+                    // Linearly interpolate the surface crossing between iz-1 (>= thresh) and iz (< thresh)
+                    let denom = (prev_phi - phi).max(1e-12);
+                    let frac = ((prev_phi - phi_thresh) / denom).clamp(0.0, 1.0);
+                    top_z = -H_BED + ((iz as f64 - 0.5) + frac) * dz_b;
                     break;
                 }
             }
@@ -604,8 +611,41 @@ fn save_slice_frame(
     }
 }
 
-fn max_cfd_speed(parent: &App) -> f64 {
+fn max_sph_speed_and_nan(parent: &App) -> (f64, usize) {
+    let mut vmax = 0.0f64;
+    let mut n_nan = 0usize;
+    inspect_subapp_resource(parent, "sph", |atoms: &Atom| {
+        inspect_subapp_resource(parent, "sph", |reg: &AtomDataRegistry| {
+            let sph = reg.expect::<SphAtom>("SphAtom");
+            for i in 0..atoms.nlocal() as usize {
+                if sph.is_boundary[i] > 0.5 {
+                    continue;
+                }
+                let p = atoms.pos[i];
+                let v = atoms.vel[i];
+                if !(p[0].is_finite()
+                    && p[1].is_finite()
+                    && p[2].is_finite()
+                    && v[0].is_finite()
+                    && v[1].is_finite()
+                    && v[2].is_finite())
+                {
+                    n_nan += 1;
+                    continue;
+                }
+                let spd = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+                if spd > vmax {
+                    vmax = spd;
+                }
+            }
+        });
+    });
+    (vmax, n_nan)
+}
+
+fn max_cfd_speed_and_nan(parent: &App) -> (f64, usize) {
     let mut umax = 0.0f64;
+    let mut n_nan = 0usize;
     inspect_subapp_resource(parent, "cfd", |mesh: &UniformMesh| {
         inspect_subapp_resource(parent, "cfd", |reg: &FieldRegistry| {
             inspect_subapp_resource(parent, "cfd", |eos_res: &EosResource| {
@@ -619,14 +659,16 @@ fn max_cfd_speed(parent: &App) -> f64 {
                     let eps = por.eps[c].clamp(1e-6, 1.0);
                     let prim = eos.cons_to_prim(&(state.u[c] * (1.0 / eps)));
                     let spd = (prim.u * prim.u + prim.v * prim.v + prim.w * prim.w).sqrt();
-                    if spd.is_finite() && spd > umax {
+                    if !spd.is_finite() || !prim.p.is_finite() {
+                        n_nan += 1;
+                    } else if spd > umax {
                         umax = spd;
                     }
                 }
             });
         });
     });
-    umax
+    (umax, n_nan)
 }
 
 // ─── Main driver ─────────────────────────────────────────────────────────────
@@ -792,11 +834,11 @@ fn main() {
     let qs_init_cfg = QuasiSteadyConfig {
         mode: PorousFlowAdvanceMode::QuasiSteady,
         preconditioning: LowMachPrecond::WeissSmith(WeissSmithPrecondConfig {
-            min_mach: 0.08,
-            min_velocity: 1.0,
-            cfl_pseudo: Some(0.8),
-            local_time_stepping: true,
-            max_local_dt_ratio: 4.0,
+            min_mach: 0.12,
+            min_velocity: 2.0,
+            cfl_pseudo: Some(0.35),
+            local_time_stepping: false,
+            max_local_dt_ratio: 1.0,
             anderson_depth: 0,
             anderson_interval: 10,
             anderson_reg: 1e-10,
@@ -821,9 +863,12 @@ fn main() {
     let video_every = (n_couples / 80).max(1);
     let mut frame_idx = 0usize;
 
+    let host = std::env::var("MAC_RUN_HOST")
+        .or_else(|_| std::env::var("HOSTNAME"))
+        .unwrap_or_else(|_| "unknown".to_string());
     println!(
-        "bench_metzger_scour tag={} g={:.2} u_jet={:.1} grid={}x{}x{} sp={:.4} half_win={} severed={} n_free={} z0={:.5} couples={} sph/couple={}",
-        cfg.tag, cfg.g_acc, cfg.u_jet, cfg.nx, ny, cfg.nz, cfg.spacing,
+        "bench_metzger_scour host={} tag={} g={:.2} u_jet={:.1} grid={}x{}x{} sp={:.4} half_win={} severed={} n_free={} z0={:.5} couples={} sph/couple={}",
+        host, cfg.tag, cfg.g_acc, cfg.u_jet, cfg.nx, ny, cfg.nz, cfg.spacing,
         cfg.half_window, cfg.severed_drag, m0.n_free, z0_bed, n_couples, sph_per_couple
     );
 
@@ -836,6 +881,38 @@ fn main() {
 
         // Export SPH -> CFD
         parent.run(); // runs Export (TickCfd=0, Import, TickSph=0)
+
+        // Preserve intrinsic gas state U_intr = U_eps / eps across the quasi-steady
+        // porosity update so moving grains do not inject artificial Δp = -(Δε/ε) p_amb
+        // pressure shocks into the low-permeability bed between steady refreshes.
+        if k > 0 {
+            let subs = parent.get_resource_ref::<SubApps>().expect("SubApps");
+            let cfd_sub = subs.find("cfd").expect("cfd");
+            let mesh_c = cfd_sub
+                .resource_cell(TypeId::of::<UniformMesh>())
+                .unwrap()
+                .borrow();
+            let reg_c = cfd_sub
+                .resource_cell(TypeId::of::<FieldRegistry>())
+                .unwrap()
+                .borrow();
+            let pts_c = cfd_sub
+                .resource_cell(TypeId::of::<PeriPointSet>())
+                .unwrap()
+                .borrow();
+            let mesh = mesh_c.downcast_ref::<UniformMesh>().unwrap();
+            let reg = reg_c.downcast_ref::<FieldRegistry>().unwrap();
+            let pts = pts_c.downcast_ref::<PeriPointSet>().unwrap();
+            let mut por = reg.expect_mut::<PorosityField>("PorosityField");
+            let eps_old = por.eps.clone();
+            let _ = deposit_solid_fraction(mesh, &pts.points, &mut por, pcfg);
+            let mut state = reg.expect_mut::<CfdState>("CfdState");
+            for c in 0..mesh.n_cells_total() {
+                let eo = eps_old[c].clamp(pcfg.eps_min, 1.0);
+                let en = por.eps[c].clamp(pcfg.eps_min, 1.0);
+                state.u[c] = state.u[c] * (en / eo);
+            }
+        }
 
         // Advance CFD to quasi-steady equilibrium for current crater geometry
         let qcfg = if k == 0 { &qs_init_cfg } else { &qs_step_cfg };
@@ -852,8 +929,16 @@ fn main() {
         // Measure & record
         let m = measure_crater(&parent, cfg.spacing, cfg.half_window, z0_bed);
         let rel_mass_err = (m.mass_free_kg - m_init).abs() / m_init.max(1e-30);
-        let umax = max_cfd_speed(&parent);
+        let (umax, cfd_nan) = max_cfd_speed_and_nan(&parent);
+        let (vmax_sph, sph_nan) = max_sph_speed_and_nan(&parent);
         let wall_s = t_wall0.elapsed().as_secs_f64();
+
+        if cfd_nan > 0 || sph_nan > 0 {
+            eprintln!(
+                "ERROR: non-finite state at k={k} t={t_sim:.5}s cfd_nan={cfd_nan} sph_nan={sph_nan} umax={umax:.2} vmax_sph={vmax_sph:.3}"
+            );
+            std::process::exit(2);
+        }
 
         if let Some(w) = csv_writer.as_mut() {
             writeln!(
@@ -879,15 +964,16 @@ fn main() {
                 frame_idx += 1;
             }
         }
-        if k % 20 == 0 || k == n_couples {
+        if k <= 5 || k % 25 == 0 || k == n_couples {
             println!(
-                "  k={k:4}/{n_couples} t={t_sim:6.3}s d={:5.2}cm W={:5.2}cm V={:6.2}cm3 eroded={:4}/{} umax={:5.1}m/s qs_steps={} mass_err={:.2e} wall={:.1}s",
+                "  k={k:4}/{n_couples} t={t_sim:6.3}s d={:5.2}cm W={:5.2}cm V={:6.2}cm3 eroded={:4}/{} umax={:5.1}m/s vsph={:5.2}m/s qs_steps={} mass_err={:.2e} wall={:.1}s",
                 m.depth_m * 100.0,
                 m.width_m * 100.0,
                 m.volume_m3 * 1e6,
                 m.n_eroded,
                 m.n_free,
                 umax,
+                vmax_sph,
                 report.substeps,
                 rel_mass_err,
                 wall_s
