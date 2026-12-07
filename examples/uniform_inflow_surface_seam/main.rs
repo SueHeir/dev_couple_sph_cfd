@@ -264,7 +264,7 @@ fn sph_surface_and_erode(
     mut diag: ResMut<SphErosionDiag>,
 ) {
     let sph = registry.expect::<SphAtom>("sph_surface_and_erode");
-    let n = atoms.nlocal as usize;
+    let n = atoms.nlocal() as usize;
     // Current free-surface top.
     let mut z_top = f64::NEG_INFINITY;
     for i in 0..n {
@@ -420,7 +420,6 @@ fn build_gas_app(gas: &GasCfg, mesh_cfg: UniformMeshConfig, props: GasProps) -> 
         .add_plugins(IntegratorPlugin::rk3())
         .add_plugins(SolverPlugin::<UniformMesh>::new(SolverConfig {
             cfl: 0.25,
-            muscl: false,
             viscous: true,
             ..SolverConfig::default()
         }));
@@ -503,6 +502,7 @@ fn run_coupled(
         ng: grid.ng,
         bounds_lo: [bed.x_lo, bed.y_lo, bed.z_lo],
         bounds_hi: [bed.x_hi, bed.y_hi, grid.z_hi],
+        x_edges: None,
         y_edges: None,
         z_edges: None,
     };
