@@ -113,7 +113,7 @@ fn mpi_granular_drag_matches_serial_oracle_across_closures_and_kernels() {
 
     let eos = IdealGas::air();
     let mut mpi_bufs = MpiCouplingBuffers::default();
-    let mut granular_bufs = GranularMpiBuffers::default();
+    let mut scratch = GranularExchangeScratch::default();
 
     for kernel in [DepositionKernel::Trilinear, DepositionKernel::QuadraticBSpline] {
         let pcfg = PorosityConfig {
@@ -254,8 +254,8 @@ fn mpi_granular_drag_matches_serial_oracle_across_closures_and_kernels() {
                     dt,
                     &comm,
                     &mut mpi_bufs,
-                    &mut granular_bufs,
-                    true,
+                    &mut scratch,
+                    false,
                     &mut mpi_forces,
                 );
 
