@@ -41,10 +41,13 @@ pub mod prelude {
     };
     pub use crate::volfrac::{
         apply_sph_volfrac_forces_system, assemble_granular_exchange_global_with_dt,
-        assemble_granular_exchange_with_dt, couple_sph_cfd_volfrac, export_sph_points,
-        extract_sph_peri_points, granular_drag_source_system, import_sph_forces,
-        pipe_jet_nozzle_bc_system, settle_sph_subapp, solve_point_implicit_granular_speed,
-        GranularDragConfig, GranularDragLaw, GranularDragPlugin, PipeJetNozzleBc,
+        assemble_granular_exchange_with_dt, couple_sph_cfd_volfrac, damp_velocities_soa,
+        damp_velocities_vec3, export_sph_points, extract_sph_peri_points,
+        granular_drag_source_system, import_sph_forces, pipe_jet_nozzle_bc_system,
+        settle_sph_app_hydrostatic, settle_sph_bed_hydrostatic,
+        settle_sph_bed_hydrostatic_with_config, settle_sph_subapp,
+        solve_point_implicit_granular_speed, GranularDragConfig, GranularDragLaw,
+        GranularDragPlugin, HydrostaticSettleConfig, HydrostaticSettleStats, PipeJetNozzleBc,
         PipeJetNozzleConfig, PipeJetNozzlePlugin, PointGranularDrag, SphNs, SphVolFracForces,
         SphVolFracSpec, VolFracCouplePhase,
     };

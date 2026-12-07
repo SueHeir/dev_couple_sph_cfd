@@ -390,7 +390,7 @@ fn run_live_dynamical_point(u_in: f64, eps_bed: f64, l_bed: f64, tag: &str) -> (
         }));
 
     let mut parent = couple_sph_cfd_volfrac(sph, cfd, RHO_S, pcfg, 3, 1);
-    settle_sph_subapp(&mut parent, 400);
+    settle_sph_bed_hydrostatic_with_config(&mut parent, HydrostaticSettleConfig::undamped(400));
     let (_, p_settled, z_settled) = bed_stats_from_parent(&parent);
 
     // Pre-converge gas field through the settled bed before releasing grains.
@@ -536,7 +536,7 @@ fn run_fluidization_video(out_dir: &str, u_mf_ref: f64) {
         }));
 
     let mut parent = couple_sph_cfd_volfrac(sph, cfd, RHO_S, pcfg, 3, 1);
-    settle_sph_subapp(&mut parent, 600);
+    settle_sph_bed_hydrostatic_with_config(&mut parent, HydrostaticSettleConfig::undamped(600));
     let (_, p_settled, z_settled) = bed_stats_from_parent(&parent);
 
     // Pre-deposit porosity & initialize gas state.

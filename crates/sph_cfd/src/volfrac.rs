@@ -66,6 +66,12 @@ pub mod nozzle;
 pub use nozzle::{
     pipe_jet_nozzle_bc_system, PipeJetNozzleBc, PipeJetNozzleConfig, PipeJetNozzlePlugin,
 };
+pub mod settle;
+pub use settle::{
+    damp_velocities_soa, damp_velocities_vec3, settle_sph_app_hydrostatic,
+    settle_sph_bed_hydrostatic, settle_sph_bed_hydrostatic_with_config, HydrostaticSettleConfig,
+    HydrostaticSettleStats,
+};
 
 pub use peri_cfd::boundary::{
     volume_averaged_boundary_system, BackPressureOutlet, CharacteristicFarField,
