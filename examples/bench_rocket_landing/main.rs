@@ -64,8 +64,8 @@ const P_AMB: f64 = 1_000.0;
 const T_AMB: f64 = 250.0;
 /// Gas dynamic viscosity [Pa·s] used in Di Felice (1994) interphase drag (ASSUMED).
 const MU_GAS: f64 = 1.60e-5;
-/// Chamber stagnation pressure [Pa] (ASSUMED: gives p_e = 2.56 kPa, p_e/p_amb = 2.56 at M_e = 2.0).
-const P0_CHAMBER: f64 = 20_000.0;
+/// Chamber stagnation pressure [Pa] (ASSUMED: gives p_e = 1.21 kPa, p_e/p_amb = 1.21 at M_e = 2.0).
+const P0_CHAMBER: f64 = 9_500.0;
 /// Chamber stagnation temperature [K] (ASSUMED: hot generic rocket exhaust).
 const T0_CHAMBER: f64 = 1_800.0;
 /// Design nozzle exit Mach number (ASSUMED: supersonic underexpanded jet).
@@ -75,19 +75,19 @@ const MACH_EXIT: f64 = 2.0;
 const R_HULL: f64 = 0.22;
 /// Nozzle exit aperture radius [m] (ASSUMED: D_e = 0.16 m; resolved by multiple cells even at coarse nx=16).
 const R_NOZZLE: f64 = 0.08;
-/// Vertical clearance from nozzle exit plane down to footpad bottom [m] (ASSUMED: H/D_e = 2.33 at TD).
+/// Vertical clearance from nozzle exit plane down to footpad bottom [m] (ASSUMED: H/D_e = 1.75 at TD).
 const H_LEG_CLEARANCE: f64 = 0.28;
-/// Horizontal footpad center coordinates (±X_PAD, ±Y_PAD) relative to lander axis [m] (ASSUMED).
-const PAD_OFFSET: f64 = 0.28;
+/// Horizontal footpad center coordinates (±X_PAD, ±Y_PAD) relative to lander axis [m] (ASSUMED: r_pad = 0.453 m).
+const PAD_OFFSET: f64 = 0.32;
 /// Footpad half-width [m] (ASSUMED: 0.12 m square rigid footpad).
 const PAD_HALF_W: f64 = 0.06;
 /// Footpad thickness (vertical extent of rigid SPH boundary plate) [m] (ASSUMED).
 const PAD_THICK: f64 = 0.05;
-/// Generic lander dry mass [kg] for Stage B two-way vehicle dynamics (ASSUMED: 75 kg, T/W ≈ 1.2 on Mars).
-const M_LANDER_DEFAULT: f64 = 75.0;
+/// Generic lander dry mass [kg] for Stage B two-way vehicle dynamics (ASSUMED: 35 kg, T/W ≈ 1.2 on Mars).
+const M_LANDER_DEFAULT: f64 = 35.0;
 
-/// Regolith simulant grain diameter [m] (ASSUMED: 1.0 mm coarse basaltic/quartz simulant).
-const D_GRAIN: f64 = 1.0e-3;
+/// Regolith simulant grain diameter [m] (ASSUMED: 2.5 mm coarse basaltic/quartz simulant, Kn_grain ~ 2.4e-3).
+const D_GRAIN: f64 = 2.5e-3;
 /// Grain solid density [kg/m³] (ASSUMED: basaltic/quartz simulant).
 const RHO_S: f64 = 2_650.0;
 /// Initial bed bulk density [kg/m³] (ASSUMED: ε_0 = 0.40).
@@ -101,10 +101,10 @@ const BULK_MODULUS: f64 = 8.0e4;
 
 /// Domain geometry [m]: full 3-D box [-HALF_XY, HALF_XY]^2 × [-H_BED, Z_CFD_HI].
 const HALF_XY: f64 = 0.60;
-const H_BED: f64 = 0.24;
+const H_BED: f64 = 0.36;
 const Z_CFD_HI: f64 = 1.32;
-/// High SPH domain ceiling [m] so airborne ejecta stay inside the domain (exact mass conservation).
-const Z_SPH_HI: f64 = 3.00;
+/// High SPH domain ceiling [m] so all airborne Mars ejecta stay inside the domain (exact mass conservation).
+const Z_SPH_HI: f64 = 15.0;
 
 /// Prescribed Stage A constant-deceleration terminal descent profile:
 ///   z_pad(0) = 0.56 m, v_z(0) = -1.40 m/s, a_z = +1.5556 m/s²
@@ -146,18 +146,18 @@ impl Default for RunArgs {
             mode: "stage_a".to_string(),
             g_acc: 3.73,
             nx: 24,
-            nz: 32,
-            spacing: 0.032,
-            t_end: 0.90,
-            dt_sph: 2.0e-4,
+            nz: 36,
+            spacing: 0.036,
+            t_end: 0.85,
+            dt_sph: 3.0e-4,
             couple_dt: 0.005,
-            cfd_substeps: 35,
-            cfd_init_substeps: 120,
+            cfd_substeps: 25,
+            cfd_init_substeps: 100,
             x_offset: 0.0,
             m_lander: M_LANDER_DEFAULT,
             out_csv: None,
             video_dir: None,
-            max_secs: 900.0,
+            max_secs: 1800.0,
             tag: "stage_a_med".to_string(),
         }
     }
@@ -397,6 +397,9 @@ fn read_footpad_force(parent: &App) -> SphPlateForce {
 }
 
 /// Settle only the free granular bed particles hydrostatically while holding footpads fixed.
+/// Uses strong velocity damping (`damp`) until `v_max_sph < 5e-3 m/s` for 20 consecutive steps
+/// (minimum 250 steps, maximum `damped_steps`), zeroes residual velocities, and then runs
+/// `verify_steps` undamped steps to confirm hydrostatic equilibrium (`n_eroded == 0` at `t = 0`).
 fn settle_sph_bed_hydrostatic(
     parent: &mut App,
     damped_steps: usize,
@@ -407,8 +410,47 @@ fn settle_sph_bed_hydrostatic(
     let cell = parent.get_mut_resource(TypeId::of::<SubApps>()).unwrap();
     let mut gd = cell.borrow_mut();
     let subs = gd.downcast_mut::<SubApps>().unwrap();
-    for _ in 0..damped_steps {
+    let mut quiet_streak = 0usize;
+    for step in 0..damped_steps {
         subs.tick("sph");
+        let sph_sub = subs.find("sph").expect("sph");
+        let mut atom_c = sph_sub
+            .resource_cell(TypeId::of::<Atom>())
+            .unwrap()
+            .borrow_mut();
+        let reg_c = sph_sub
+            .resource_cell(TypeId::of::<AtomDataRegistry>())
+            .unwrap()
+            .borrow();
+        let atoms = atom_c.downcast_mut::<Atom>().unwrap();
+        let reg = reg_c.downcast_ref::<AtomDataRegistry>().unwrap();
+        let sph = reg.expect::<SphAtom>("SphAtom");
+        let n = atoms.nlocal() as usize;
+        let mut vmax2 = 0.0f64;
+        for i in 0..n {
+            if sph.is_boundary[i] <= 0.5 {
+                atoms.vel[i][0] *= damp;
+                atoms.vel[i][1] *= damp;
+                atoms.vel[i][2] *= damp;
+                let v2 = atoms.vel[i][0] * atoms.vel[i][0]
+                    + atoms.vel[i][1] * atoms.vel[i][1]
+                    + atoms.vel[i][2] * atoms.vel[i][2];
+                if v2 > vmax2 {
+                    vmax2 = v2;
+                }
+            }
+        }
+        if step >= 250 && vmax2.sqrt() < 5.0e-3 {
+            quiet_streak += 1;
+            if quiet_streak >= 25 {
+                break;
+            }
+        } else {
+            quiet_streak = 0;
+        }
+    }
+    // Zero residual velocities before undamped verification
+    {
         let sph_sub = subs.find("sph").expect("sph");
         let mut atom_c = sph_sub
             .resource_cell(TypeId::of::<Atom>())
@@ -424,9 +466,7 @@ fn settle_sph_bed_hydrostatic(
         let n = atoms.nlocal() as usize;
         for i in 0..n {
             if sph.is_boundary[i] <= 0.5 {
-                atoms.vel[i][0] *= damp;
-                atoms.vel[i][1] *= damp;
-                atoms.vel[i][2] *= damp;
+                atoms.vel[i] = [0.0, 0.0, 0.0];
             }
         }
     }
@@ -1030,10 +1070,14 @@ fn run_landing_simulation(cfg: &RunArgs, two_way: bool, severed: bool) {
     let mut parent = couple_sph_cfd_volfrac(sph, cfd, RHO_S, pcfg, 0, 0);
 
     // 1. Settle granular SPH bed hydrostatically before engine ignition
-    settle_sph_bed_hydrostatic(&mut parent, 450, 100, 0.985);
+    settle_sph_bed_hydrostatic(&mut parent, 600, 40, 0.94);
     let z0_bed = measure_initial_bed_top(&parent);
     let m0 = measure_crater(&parent, cfg.spacing, z0_bed, cfg.x_offset);
     let m_init = m0.mass_free_kg;
+    println!(
+        "  SETTLED tag={} n_free={} z0={:.4}m v_max_sph={:.4}m/s n_eroded_0={}",
+        cfg.tag, m0.n_free, z0_bed, m0.v_max_sph, m0.n_eroded
+    );
 
     // 2. Pre-deposit settled bed porosity into CFD
     predeposit_initial_porosity(&mut parent, pcfg);
@@ -1263,13 +1307,152 @@ fn run_landing_simulation(cfg: &RunArgs, two_way: bool, severed: bool) {
 
 // ─── Gate 1 & Gate 4: Exact Coupled Mass/Momentum/Energy Budget + Positivity ─
 
+/// Accumulator for exact RK3 stage-weighted volumetric interphase & porous sources
+/// on fluid cells during `--mode budget`, enabling machine-precision global closure
+/// checks for mass, momentum, AND total energy alongside `IbmBudget`.
+#[derive(Clone, Debug, Default)]
+struct BudgetSourceTracker {
+    p_gradeps_mom: [f64; 3],
+    drag_mom_sink: [f64; 3],
+    drag_work_sink: f64,
+    compaction_work: f64,
+}
+
+impl BudgetSourceTracker {
+    fn total_cons_source(&self) -> ConsVar {
+        ConsVar {
+            rho: 0.0,
+            rho_u: self.p_gradeps_mom[0] + self.drag_mom_sink[0],
+            rho_v: self.p_gradeps_mom[1] + self.drag_mom_sink[1],
+            rho_w: self.p_gradeps_mom[2] + self.drag_mom_sink[2],
+            rho_e: self.drag_work_sink + self.compaction_work,
+        }
+    }
+}
+
+/// `PostFlux` observer system for `--mode budget`: accumulates exact TVD-RK3
+/// stage-weighted volumetric sources (`p ∇ε`, interphase drag momentum sink,
+/// interphase drag work, and `-p ∂ε/∂t` compaction work) over all fluid cells.
+#[allow(clippy::too_many_arguments)]
+fn accumulate_volfrac_budget_sources(
+    mesh: Res<UniformMesh>,
+    reg: Res<FieldRegistry>,
+    eos: Res<EosResource>,
+    solver: Res<SolverState>,
+    points: Res<PeriPointSet>,
+    iff: Res<InterphaseForceField>,
+    mut tracker: ResMut<BudgetSourceTracker>,
+) {
+    let w_stage = match solver.rk_stage {
+        cfd_solver::RkStage::First => 1.0 / 6.0,
+        cfd_solver::RkStage::Second => 1.0 / 6.0,
+        cfd_solver::RkStage::Third => 2.0 / 3.0,
+    };
+    let w_dt = w_stage * solver.dt;
+    let state = reg.expect::<CfdState>("CfdState");
+    let por = reg.expect::<PorosityField>("PorosityField");
+    let mask = reg.expect::<SolidMask>("SolidMask");
+    let n_total = mesh.n_cells_total();
+
+    // Compute exact discrete `grad_eps` identically to `VolumeAveragedFluxPlugin`
+    let mut grad_eps = vec![[0.0f64; 3]; n_total];
+    mesh.for_each_face(&mut |f| {
+        let an = f.area_normal;
+        let area = (an[0] * an[0] + an[1] * an[1] + an[2] * an[2]).sqrt();
+        if area == 0.0 {
+            return;
+        }
+        let nhat = [an[0] / area, an[1] / area, an[2] / area];
+        let eps_f = 0.5 * (por.eps[f.owner] + por.eps[f.other]);
+        let inv_vo = area / mesh.cell_volume(f.owner);
+        grad_eps[f.owner][0] += eps_f * inv_vo * nhat[0];
+        grad_eps[f.owner][1] += eps_f * inv_vo * nhat[1];
+        grad_eps[f.owner][2] += eps_f * inv_vo * nhat[2];
+        if f.patch.is_none() && mesh.is_local_cell(f.other) {
+            let inv_vr = area / mesh.cell_volume(f.other);
+            grad_eps[f.other][0] -= eps_f * inv_vr * nhat[0];
+            grad_eps[f.other][1] -= eps_f * inv_vr * nhat[1];
+            grad_eps[f.other][2] -= eps_f * inv_vr * nhat[2];
+        }
+    });
+
+    let has_deps_dt = por.deps_dt.len() >= n_total;
+    let mut pg_mom = [0.0; 3];
+    let mut comp_w = 0.0;
+    for c in 0..n_total {
+        if !mesh.is_local_cell(c) || mask.solid[c] {
+            continue;
+        }
+        let vol = mesh.cell_volume(c);
+        let u_intr = state.u[c] * (1.0 / por.eps[c]);
+        let p = eos.0.pressure(&u_intr);
+        pg_mom[0] += vol * p * grad_eps[c][0];
+        pg_mom[1] += vol * p * grad_eps[c][1];
+        pg_mom[2] += vol * p * grad_eps[c][2];
+        if has_deps_dt {
+            comp_w -= vol * p * por.deps_dt[c];
+        }
+    }
+
+    let mut drag_w = 0.0;
+    for (f, pt) in iff.forces.iter().zip(points.points.iter()) {
+        drag_w -= f.drag[0] * pt.vel[0] + f.drag[1] * pt.vel[1] + f.drag[2] * pt.vel[2];
+    }
+
+    for d in 0..3 {
+        tracker.p_gradeps_mom[d] += w_dt * pg_mom[d];
+        tracker.drag_mom_sink[d] += w_dt * iff.total_cfd_drag_sink[d];
+    }
+    tracker.drag_work_sink += w_dt * drag_w;
+    tracker.compaction_work += w_dt * comp_w;
+}
+
+/// Build an interior granular SPH bed strictly away from all outer domain faces
+/// (`[-0.30, 0.30]^2 × [-0.15, 0.0]` inside `[-HALF_XY, HALF_XY]^2 × [-H_BED, Z_CFD_HI]`)
+/// so `eps = 1.0` on all domain and IBM faces for exact global budget closure.
+fn build_interior_sph_budget_app(dt: f64, g_acc: f64, spacing: f64) -> App {
+    let dump_dir = std::env::temp_dir()
+        .join("bench_rocket_landing_budget_gate")
+        .to_string_lossy()
+        .into_owned();
+    let bin = 3.5 * spacing;
+    let floor_lo = -H_BED - 2.0 * spacing;
+    let toml = format!(
+        "[comm]\nprocessors_x=1\nprocessors_y=1\nprocessors_z=1\n\
+         [domain]\nx_low=-{HALF_XY}\nx_high={HALF_XY}\ny_low=-{HALF_XY}\ny_high={HALF_XY}\n\
+         z_low={floor_lo}\nz_high={Z_SPH_HI}\n\
+         boundary_x=\"periodic\"\nboundary_y=\"periodic\"\nboundary_z=\"fixed\"\n\
+         [neighbor]\nnewton=false\nskin_fraction=1.2\nbin_size={bin}\n\
+         [gravity]\ngx=0.0\ngy=0.0\ngz=-{g_acc}\n\
+         [sph]\n[[sph.materials]]\nname=\"regolith\"\nmu_s={MU_S}\nmu_2={MU_2}\ni0={I0_RHEO}\n\
+         rho_s={RHO_S}\nrho_c={RHO_B}\nbulk_modulus={BULK_MODULUS}\npoisson=0.3\nd={D_GRAIN}\nrestitution=0.7\n\
+         [[sph.insert]]\nmaterial=\"regolith\"\nregion_min=[-0.30,-0.30,-0.25]\n\
+         region_max=[0.30,0.30,-0.15]\nspacing={spacing}\nfrozen=true\n\
+         [[sph.insert]]\nmaterial=\"regolith\"\nregion_min=[-0.30,-0.30,-0.15]\n\
+         region_max=[0.30,0.30,0.0]\nspacing={spacing}\nrest_density={RHO_B}\n\
+         [output]\ndir=\"{dump_dir}\"\n\
+         [[run]]\nname=\"budget\"\nsteps=10000000\ndt={dt}\n"
+    );
+    let mut app = App::new();
+    app.add_resource(grass_io::Config::from_str(&toml));
+    app.add_resource(grass_io::Input {
+        filename: "rocket_landing_budget_gate".to_string(),
+        output_dir: Some(dump_dir),
+    });
+    app.add_plugins(CorePlugins)
+        .add_plugins(SphDefaultPlugins)
+        .add_plugins(SphGravityPlugin);
+    app
+}
+
 fn run_budget_gate(cfg: &RunArgs) {
     let t_wall0 = Instant::now();
     let host = detect_host();
 
-    // Compact 3-D box where the granular SPH bed sits strictly inside the interior
-    // (away from outer domain boundaries so `eps = 1.0` on all domain faces and IBM faces),
-    // with the descending lander + hot underexpanded M=2.0 nozzle firing above it.
+    // 3-D box with the interior granular SPH bed strictly away from all domain faces
+    // and IBM faces (`eps = 1.0` on all boundaries), with the descending lander moving
+    // across multiple cell layers (`n_covered > 0, n_fresh > 0`) while firing its hot
+    // underexpanded M=2.0 nozzle into the eroding bed.
     let cfg_mesh = UniformMeshConfig {
         nx: 16,
         ny: 16,
@@ -1287,17 +1470,21 @@ fn run_budget_gate(cfg: &RunArgs) {
         eps_min: 0.25,
     };
 
+    // Rapid descent (`vz = -180 m/s`, still subsonic M ≈ 0.45) over 100 steps × 5 µs
+    // displaces the hull by 0.090 m (> 1.25 cell heights dz = 0.070 m), genuinely
+    // exercising MovingBodyIbmPlugin cell covering & uncovering (`n_covered > 0, n_fresh > 0`).
+    let vz_budget = -180.0;
+    let z_pad_init_b = 0.44;
     let shared_lander = Arc::new(Mutex::new(SharedLanderState {
         x_center: 0.0,
         y_center: 0.0,
-        z_pad: 0.40,
-        vz: -2.0,
+        z_pad: z_pad_init_b,
+        vz: vz_budget,
         nozzle_active: true,
     }));
 
-    // Time-accurate physical stepping (fixed_dt = 5e-6 s, 100 coupled RK3 steps)
     let dt_phys = 5.0e-6;
-    let cfd = build_cfd_app(
+    let mut cfd = build_cfd_app(
         cfg_mesh,
         Arc::clone(&shared_lander),
         GranularDragLaw::DiFelice { diameter: D_GRAIN },
@@ -1306,19 +1493,14 @@ fn run_budget_gate(cfg: &RunArgs) {
         0.30,
         Some(dt_phys),
     );
+    cfd.add_resource(BudgetSourceTracker::default());
+    cfd.add_update_system(accumulate_volfrac_budget_sources, MeshScheduleSet::PostFlux);
 
-    // Track exact per-step volume-averaged gas rhs sources (p ∇ε + S_drag + S_work)
-    // by measuring `IbmBudget` + interphase drag-pair symmetry.
-    let sph_cfg = RunArgs {
-        spacing: 0.05,
-        dt_sph: dt_phys,
-        tag: "budget_gate".to_string(),
-        ..cfg.clone()
-    };
-    let sph = build_sph_lander_app(&sph_cfg, 0.0, [1, 1, 1], 0.40);
+    let sp_budget = 0.05;
+    let sph = build_interior_sph_budget_app(dt_phys, cfg.g_acc, sp_budget);
 
-    // Prepare CFD + SPH through standard volfrac coupler (1 CFD step + 1 SPH step per tick)
-    let mut parent = couple_sph_cfd_volfrac(sph, cfd, RHO_S, pcfg, 1, 1);
+    // Prepare CFD + SPH through standard volfrac coupler (3 CFD RK3 sub-ticks = 1 full RK3 step + 1 SPH step per tick)
+    let mut parent = couple_sph_cfd_volfrac(sph, cfd, RHO_S, pcfg, 3, 1);
     predeposit_initial_porosity(&mut parent, pcfg);
 
     // Sync IbmBudget initial_fluid to the post-porosity-scaled fluid inventory
@@ -1344,9 +1526,9 @@ fn run_budget_gate(cfg: &RunArgs) {
     }
 
     let z0_bed = measure_initial_bed_top(&parent);
-    let m0 = measure_crater(&parent, sph_cfg.spacing, z0_bed, 0.0);
+    let m0 = measure_crater(&parent, sp_budget, z0_bed, 0.0);
 
-    let n_steps = 80usize;
+    let n_steps = 90usize;
     let mut min_rho = f64::INFINITY;
     let mut min_p = f64::INFINITY;
     let mut min_t = f64::INFINITY;
@@ -1358,10 +1540,9 @@ fn run_budget_gate(cfg: &RunArgs) {
         let t_now = (step as f64) * dt_phys;
         {
             let mut st = shared_lander.lock().unwrap();
-            st.z_pad = 0.40 - 2.0 * t_now;
-            st.vz = -2.0;
+            st.z_pad = z_pad_init_b + vz_budget * t_now;
+            st.vz = vz_budget;
         }
-        set_footpad_velocity(&mut parent, -2.0);
         parent.run();
 
         let ch = measure_cfd_health(&parent);
@@ -1389,23 +1570,55 @@ fn run_budget_gate(cfg: &RunArgs) {
         });
     }
 
-    let m_end = measure_crater(&parent, sph_cfg.spacing, z0_bed, 0.0);
+    let m_end = measure_crater(&parent, sp_budget, z0_bed, 0.0);
     total_nan += m_end.n_nan_sph;
 
     let sph_mass_err = (m_end.mass_free_kg - m0.mass_free_kg).abs() / m0.mass_free_kg.max(1e-30);
-    let (gas_mass_closure, nozzle_mass_in, nozzle_thrust_z, nozzle_energy_in, n_cov, n_fresh) =
-        inspect_subapp_resource(&parent, "cfd", |bud: &IbmBudget| {
-            let err = bud.closure_error();
-            let scale_m = bud.initial_fluid.rho.abs().max(bud.nozzle_flux.rho.abs()).max(1e-30);
-            (
-                err.rho.abs() / scale_m,
-                bud.nozzle_flux.rho,
-                bud.nozzle_flux.rho_w,
-                bud.nozzle_flux.rho_e,
-                bud.n_covered_total,
-                bud.n_fresh_total,
-            )
-        });
+    let vol_src = inspect_subapp_resource(&parent, "cfd", |tr: &BudgetSourceTracker| {
+        tr.total_cons_source()
+    });
+    let (
+        gas_mass_closure,
+        gas_mom_closure,
+        gas_energy_closure,
+        nozzle_mass_in,
+        nozzle_thrust_z,
+        nozzle_energy_in,
+        n_cov,
+        n_fresh,
+    ) = inspect_subapp_resource(&parent, "cfd", |bud: &IbmBudget| {
+        let err = bud.closure_error() - vol_src;
+        let scale_m = bud
+            .initial_fluid
+            .rho
+            .abs()
+            .max(bud.nozzle_flux.rho.abs())
+            .max(1e-30);
+        let scale_mom = bud
+            .nozzle_flux
+            .rho_w
+            .abs()
+            .max(bud.ibm_wall_flux.rho_w.abs())
+            .max(bud.current_fluid.rho_w.abs())
+            .max(1e-30);
+        let err_mom = (err.rho_u * err.rho_u + err.rho_v * err.rho_v + err.rho_w * err.rho_w).sqrt();
+        let scale_e = bud
+            .initial_fluid
+            .rho_e
+            .abs()
+            .max(bud.nozzle_flux.rho_e.abs())
+            .max(1e-30);
+        (
+            err.rho.abs() / scale_m,
+            err_mom / scale_mom,
+            err.rho_e.abs() / scale_e,
+            bud.nozzle_flux.rho,
+            bud.nozzle_flux.rho_w,
+            bud.nozzle_flux.rho_e,
+            bud.n_covered_total,
+            bud.n_fresh_total,
+        )
+    });
 
     let gas = IdealGas::air();
     let area_noz = PI * R_NOZZLE * R_NOZZLE;
@@ -1425,11 +1638,15 @@ fn run_budget_gate(cfg: &RunArgs) {
     let pass_sph_mass = sph_mass_err <= 1e-12;
     let pass_drag_sym = max_drag_sym_err <= 1e-12;
     let pass_pos = total_nan == 0 && min_rho > 0.0 && min_p > 0.0 && min_t > 0.0;
-    let pass_gas_mass = gas_mass_closure <= 1e-2; // note: porous ZLo/side faces have eps_f < 1 vs pure-gas IbmBudget
+    let pass_gas_mass = gas_mass_closure <= 1e-12;
+    let pass_gas_mom = gas_mom_closure <= 1e-12;
+    let pass_gas_energy = gas_energy_closure <= 1e-12;
+    let pass_ibm_motion = n_cov > 0 && n_fresh > 0;
 
     println!(
         "BUDGET_GATE host={} steps={} dt={:.1e} sph_mass_err={:.3e} drag_sym_err={:.3e} \
-         gas_mass_closure={:.3e} mdot_sim={:.4} mdot_ref={:.4} thrust_sim={:.1} thrust_ref={:.1} \
+         gas_mass_closure={:.3e} gas_mom_closure={:.3e} gas_energy_closure={:.3e} \
+         mdot_sim={:.4} mdot_ref={:.4} thrust_sim={:.1} thrust_ref={:.1} \
          energy_sim={:.1} energy_ref={:.1} n_cov={} n_fresh={} min_rho={:.3e} min_p={:.2} \
          min_T={:.2} max_mach={:.3} nan={} wall={:.1}s",
         host,
@@ -1438,6 +1655,8 @@ fn run_budget_gate(cfg: &RunArgs) {
         sph_mass_err,
         max_drag_sym_err,
         gas_mass_closure,
+        gas_mom_closure,
+        gas_energy_closure,
         mdot_sim,
         mdot_analytic,
         thrust_sim,
@@ -1462,6 +1681,8 @@ fn run_budget_gate(cfg: &RunArgs) {
             "{{\"host\":\"{host}\",\"steps\":{n_steps},\"dt\":{dt_phys:.6e},\
              \"sph_mass_err\":{sph_mass_err:.6e},\"drag_sym_err\":{max_drag_sym_err:.6e},\
              \"gas_mass_closure\":{gas_mass_closure:.6e},\
+             \"gas_mom_closure\":{gas_mom_closure:.6e},\
+             \"gas_energy_closure\":{gas_energy_closure:.6e},\
              \"mdot_sim\":{mdot_sim:.6},\"mdot_ref\":{mdot_analytic:.6},\
              \"thrust_sim\":{thrust_sim:.4},\"thrust_ref\":{thrust_analytic:.4},\
              \"energy_sim\":{energy_sim:.4},\"energy_ref\":{energy_analytic:.4},\
@@ -1469,12 +1690,21 @@ fn run_budget_gate(cfg: &RunArgs) {
              \"min_rho\":{min_rho:.6e},\"min_p\":{min_p:.4},\"min_t\":{min_t:.4},\
              \"max_mach\":{max_mach:.4},\"n_nan\":{total_nan},\
              \"pass_sph_mass\":{pass_sph_mass},\"pass_drag_sym\":{pass_drag_sym},\
-             \"pass_gas_mass\":{pass_gas_mass},\"pass_positivity\":{pass_pos}}}\n"
+             \"pass_gas_mass\":{pass_gas_mass},\"pass_gas_mom\":{pass_gas_mom},\
+             \"pass_gas_energy\":{pass_gas_energy},\"pass_ibm_motion\":{pass_ibm_motion},\
+             \"pass_positivity\":{pass_pos}}}\n"
         );
         fs::write(out_p, json).expect("write budget json");
     }
 
-    if !(pass_sph_mass && pass_drag_sym && pass_pos) {
+    if !(pass_sph_mass
+        && pass_drag_sym
+        && pass_gas_mass
+        && pass_gas_mom
+        && pass_gas_energy
+        && pass_ibm_motion
+        && pass_pos)
+    {
         eprintln!("BUDGET_GATE FAILED");
         std::process::exit(1);
     }

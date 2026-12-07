@@ -116,25 +116,56 @@ def evaluate_gates():
 
     summary = {"gates": {}, "context": {}}
 
-    # Gate 1: Global mass/momentum/energy budgets including eroded grains
+    # Gate 1: Global mass/momentum/energy budgets including eroded grains & moving-IBM cover/uncover
+    all_csv_runs = [
+        ("stage_a_med", sa),
+        ("stage_a_earth1g", sa_1g),
+        ("stage_a_cfd_coarse", cfd_c),
+        ("stage_a_cfd_fine", cfd_f),
+        ("stage_a_sph_coarse", sph_c),
+        ("stage_a_sph_fine", sph_f),
+        ("stage_b_offset", sb),
+        ("severed", sev),
+    ]
     g1 = {"pass": False}
     if bud is not None and sa is not None:
+        max_csv_merr = max(
+            (float(np.max(d["rel_mass_err"])) for _, d in all_csv_runs if d is not None),
+            default=0.0,
+        )
         sa_merr = float(np.max(sa["rel_mass_err"]))
-        sph_merr = max(float(bud["sph_mass_err"]), sa_merr)
+        sph_merr = max(float(bud["sph_mass_err"]), max_csv_merr)
         drag_sym = float(bud["drag_sym_err"])
         gas_merr = float(bud["gas_mass_closure"])
+        gas_mom_err = float(bud["gas_mom_closure"])
+        gas_e_err = float(bud["gas_energy_closure"])
+        n_cov = int(bud["n_covered"])
+        n_fresh = int(bud["n_fresh"])
         g1 = {
             "sph_mass_err_budget": float(bud["sph_mass_err"]),
             "sph_mass_err_stage_a": sa_merr,
+            "sph_mass_err_all_runs": max_csv_merr,
             "drag_sym_err": drag_sym,
             "gas_mass_closure": gas_merr,
+            "gas_mom_closure": gas_mom_err,
+            "gas_energy_closure": gas_e_err,
+            "n_covered": n_cov,
+            "n_fresh": n_fresh,
             "mdot_sim": float(bud["mdot_sim"]),
             "mdot_ref": float(bud["mdot_ref"]),
             "thrust_sim": float(bud["thrust_sim"]),
             "thrust_ref": float(bud["thrust_ref"]),
             "energy_sim": float(bud["energy_sim"]),
             "energy_ref": float(bud["energy_ref"]),
-            "pass": (sph_merr <= 1e-12) and (drag_sym <= 1e-12) and (gas_merr <= 1e-2),
+            "pass": (
+                sph_merr <= 1e-12
+                and drag_sym <= 1e-12
+                and gas_merr <= 1e-12
+                and gas_mom_err <= 1e-12
+                and gas_e_err <= 1e-12
+                and n_cov > 0
+                and n_fresh > 0
+            ),
         }
     summary["gates"]["gate1_budgets"] = g1
 
@@ -146,6 +177,8 @@ def evaluate_gates():
         r_td = float(np.interp(0.60, sa["t_s"], sa["radius_m"]))
         v_td = float(np.interp(0.60, sa["t_s"], sa["volume_m3"]))
         dvdt_mars = mean_vol_rate(sa["t_s"], sa["volume_m3"])
+        mask_post_sa = sa["t_s"] >= 0.60 - 1e-9
+        f_post_max = float(np.max(sa["f_pad_z_n"][mask_post_sa])) if np.any(mask_post_sa) else 0.0
         g2 = {
             "d_at_td_m": d_td,
             "r_at_td_m": r_td,
@@ -153,9 +186,11 @@ def evaluate_gates():
             "d_final_m": float(sa["depth_m"][-1]),
             "r_final_m": float(sa["radius_m"][-1]),
             "v_final_m3": float(sa["volume_m3"][-1]),
+            "floor_clearance_m": float(0.36 - np.max(sa["depth_m"])),
             "dvdt_mars_m3s": dvdt_mars,
             "metzger_fit": fit,
             "f_pad_max_n": float(np.max(sa["f_pad_z_n"])),
+            "f_pad_post_td_max_n": f_post_max,
         }
         r2_ok = fit is not None and fit["r2"] >= 0.85
         grav_ok = True
@@ -188,9 +223,19 @@ def evaluate_gates():
         cfd_dr = abs(r_cf - r_m_c) / max(r_m_c, 1e-9)
         sph_dd = abs(d_sf - d_m_s) / max(d_m_s, 1e-9)
         sph_dr = abs(r_sf - r_m_s) / max(r_m_s, 1e-9)
+        n_eroded_t0_max = int(
+            max(
+                cfd_c["n_eroded"][0],
+                sa["n_eroded"][0],
+                cfd_f["n_eroded"][0],
+                sph_c["n_eroded"][0],
+                sph_f["n_eroded"][0],
+            )
+        )
         g3 = {
             "t_cmp_cfd_s": t_cfd,
             "t_cmp_sph_s": t_sph,
+            "n_eroded_t0_max": n_eroded_t0_max,
             "cfd_d_cm": [d_cc * 100, d_m_c * 100, d_cf * 100],
             "cfd_r_cm": [r_cc * 100, r_m_c * 100, r_cf * 100],
             "sph_d_cm": [d_sc * 100, d_m_s * 100, d_sf * 100],
@@ -199,7 +244,15 @@ def evaluate_gates():
             "cfd_rel_diff_r": cfd_dr,
             "sph_rel_diff_d": sph_dd,
             "sph_rel_diff_r": sph_dr,
-            "pass": (cfd_dd <= 0.25 and cfd_dr <= 0.25 and sph_dd <= 0.25 and sph_dr <= 0.25),
+            "pass": (
+                t_cfd >= 0.60 - 1e-9
+                and t_sph >= 0.60 - 1e-9
+                and n_eroded_t0_max == 0
+                and cfd_dd <= 0.25
+                and cfd_dr <= 0.25
+                and sph_dd <= 0.25
+                and sph_dr <= 0.25
+            ),
         }
     summary["gates"]["gate3_convergence"] = g3
 
@@ -275,7 +328,7 @@ def evaluate_gates():
         v_end = float(v_post[-1])
         f_max = float(np.max(sb["f_pad_z_n"]))
         z_min = float(np.min(sb["z_pad_m"]))
-        lander_weight = 75.0 * 3.73
+        lander_weight = 35.0 * 3.73
         summary["gates"]["stage_b_twoway_offset"] = {
             "v_at_td_ms": v_td,
             "v_peak_down_ms": v_peak_down,
@@ -390,10 +443,10 @@ def plot_convergence_and_gates(summary):
     # CFD convergence
     ax = axes[0]
     if cfd_c is not None:
-        ax.plot(cfd_c["t_s"], cfd_c["depth_m"] * 100, "--", lw=1.8, label="CFD Coarse (18×18×24)")
-    ax.plot(sa["t_s"], sa["depth_m"] * 100, lw=2.2, label="CFD Medium (24×24×32)")
+        ax.plot(cfd_c["t_s"], cfd_c["depth_m"] * 100, "--", lw=1.8, label="CFD Coarse (18×18×27)")
+    ax.plot(sa["t_s"], sa["depth_m"] * 100, lw=2.2, label="CFD Medium (24×24×36)")
     if cfd_f is not None:
-        ax.plot(cfd_f["t_s"], cfd_f["depth_m"] * 100, "-.", lw=2.0, label="CFD Fine (30×30×40)")
+        ax.plot(cfd_f["t_s"], cfd_f["depth_m"] * 100, "-.", lw=2.0, label="CFD Fine (30×30×45)")
     ax.axvline(0.60, color="#555", ls=":", lw=1.2)
     ax.set_xlabel("Time t [s]")
     ax.set_ylabel("Crater depth d [cm]")
@@ -404,10 +457,10 @@ def plot_convergence_and_gates(summary):
     # SPH convergence + severed negative control
     ax = axes[1]
     if sph_c is not None:
-        ax.plot(sph_c["t_s"], sph_c["depth_m"] * 100, "--", lw=1.8, label="SPH Coarse (sp=4.0 cm)")
-    ax.plot(sa["t_s"], sa["depth_m"] * 100, lw=2.2, label="SPH Medium (sp=3.2 cm)")
+        ax.plot(sph_c["t_s"], sph_c["depth_m"] * 100, "--", lw=1.8, label="SPH Coarse (sp=4.5 cm)")
+    ax.plot(sa["t_s"], sa["depth_m"] * 100, lw=2.2, label="SPH Medium (sp=3.6 cm)")
     if sph_f is not None:
-        ax.plot(sph_f["t_s"], sph_f["depth_m"] * 100, "-.", lw=2.0, label="SPH Fine (sp=2.6 cm)")
+        ax.plot(sph_f["t_s"], sph_f["depth_m"] * 100, "-.", lw=2.0, label="SPH Fine (sp=3.0 cm)")
     if sev is not None:
         ax.plot(sev["t_s"], sev["depth_m"] * 100, color="#d62728", lw=1.8, ls=":", label="Severed Drag (Zero)")
     ax.axvline(0.60, color="#555", ls=":", lw=1.2)
@@ -421,15 +474,18 @@ def plot_convergence_and_gates(summary):
     ax = axes[2]
     g1 = summary["gates"].get("gate1_budgets", {})
     g5 = summary["gates"].get("gate5_mpi_invariance", {})
-    labels = ["SPH Mass\nErr", "Drag-Pair\nSymmetry", "MPI 1/2/4\nMax Diff"]
+    labels = ["SPH\nMass", "Gas\nMass", "Gas\nMom", "Gas\nEnergy", "Drag\nSym", "MPI\n1/2/4"]
     vals = [
-        max(g1.get("sph_mass_err_stage_a", 1e-16), 1e-16),
+        max(g1.get("sph_mass_err_all_runs", 1e-16), 1e-16),
+        max(g1.get("gas_mass_closure", 1e-16), 1e-16),
+        max(g1.get("gas_mom_closure", 1e-16), 1e-16),
+        max(g1.get("gas_energy_closure", 1e-16), 1e-16),
         max(g1.get("drag_sym_err", 1e-16), 1e-16),
         max(g5.get("max_rel_diff", 1e-16), 1e-16),
     ]
     colors = ["#2ca02c" if v <= 1e-11 else "#d62728" for v in vals]
-    ax.bar(labels, vals, color=colors, width=0.55)
-    ax.axhline(1e-11, color="#d62728", ls="--", lw=1.3, label="Pass threshold (1e-11)")
+    ax.bar(labels, vals, color=colors, width=0.58)
+    ax.axhline(1e-12, color="#d62728", ls="--", lw=1.3, label="Gate 1 threshold (1e-12)")
     ax.set_yscale("log")
     ax.set_ylim(1e-17, 1e-8)
     ax.set_ylabel("Relative error")
@@ -476,7 +532,7 @@ def plot_stage_b(summary):
 
     ax = axes[2]
     ax.plot(t, sb["f_pad_z_n"], color="#e377c2", lw=2.2, label="Total 4-pad SPH reaction F_z [N]")
-    ax.axhline(75.0 * 3.73, color="#2ca02c", ls="--", lw=1.4, label="Lander weight mg (280 N)")
+    ax.axhline(35.0 * 3.73, color="#2ca02c", ls="--", lw=1.4, label="Lander weight mg (131 N)")
     ax.axvline(0.60, color="#555", ls=":", lw=1.2)
     ax.set_xlabel("Time t [s]")
     ax.set_ylabel("Vertical force [N]")
@@ -604,7 +660,7 @@ def render_videos_and_keyframes(vdir: Path, summary):
     proc_close = subprocess.Popen(cmd_close, stdin=subprocess.PIPE, stderr=subprocess.DEVNULL)
 
     # Keyframe indices for 6-panel README storyboard
-    kf_targets = [0.05, 0.25, 0.45, 0.60, 0.72, 0.90]
+    kf_targets = [0.05, 0.22, 0.42, 0.60, 0.72, 0.85]
     kf_data = {}
 
     fig_f = plt.figure(figsize=(19.2, 10.8), dpi=100, facecolor="#0b0f17")
@@ -663,7 +719,7 @@ def render_videos_and_keyframes(vdir: Path, summary):
             ax_mach.plot(prof["x"], prof["z_bed"], color="#fde047", lw=1.8, alpha=0.85, zorder=6)
         draw_lander_overlay(ax_mach, lander, closeup=False)
         ax_mach.set_xlim(-0.60, 0.60)
-        ax_mach.set_ylim(-0.24, 1.32)
+        ax_mach.set_ylim(-0.36, 1.32)
         ax_mach.set_aspect("equal", adjustable="box")
         ax_mach.set_xlabel("x [m]", color="#e2e8f0", fontsize=11)
         ax_mach.set_ylabel("z [m]", color="#e2e8f0", fontsize=11)
@@ -682,7 +738,7 @@ def render_videos_and_keyframes(vdir: Path, summary):
         ax_temp.scatter(sph["x"][free], sph["z"][free], s=10, c="#94a3b8", alpha=0.55, zorder=4)
         draw_lander_overlay(ax_temp, lander, closeup=False)
         ax_temp.set_xlim(-0.60, 0.60)
-        ax_temp.set_ylim(-0.24, 1.15)
+        ax_temp.set_ylim(-0.36, 1.15)
         ax_temp.set_xlabel("x [m]", color="#e2e8f0", fontsize=10)
         ax_temp.set_ylabel("z [m]", color="#e2e8f0", fontsize=10)
         ax_temp.set_title("Plume Temperature [K] & Gas Velocity Vectors", color="#f8fafc", fontsize=11.5, fontweight="bold")
@@ -742,8 +798,8 @@ def render_videos_and_keyframes(vdir: Path, summary):
         if prof is not None and len(prof) > 1:
             ax_c.plot(prof["x"], prof["z_bed"], color="#fde047", lw=2.5, label="Extracted crater surface", zorder=7)
         draw_lander_overlay(ax_c, lander, closeup=True)
-        ax_c.set_xlim(-0.52, 0.52)
-        ax_c.set_ylim(-0.24, 0.42)
+        ax_c.set_xlim(-0.56, 0.56)
+        ax_c.set_ylim(-0.36, 0.42)
         ax_c.set_aspect("equal", adjustable="box")
         ax_c.set_xlabel("x [m]", color="#e2e8f0", fontsize=13)
         ax_c.set_ylabel("z [m]", color="#e2e8f0", fontsize=13)
@@ -780,7 +836,7 @@ def render_videos_and_keyframes(vdir: Path, summary):
                 ax.plot(prof["x"], prof["z_bed"], color="#fde047", lw=1.3, zorder=6)
             draw_lander_overlay(ax, lander, closeup=False)
             ax.set_xlim(-0.60, 0.60)
-            ax.set_ylim(-0.24, 1.32)
+            ax.set_ylim(-0.36, 1.32)
             ax.set_aspect("equal", adjustable="box")
             ax.tick_params(colors="#cbd5e1", labelsize=8)
             tag = "MECO" if not lander["nozzle_active"] else "Plume ON"

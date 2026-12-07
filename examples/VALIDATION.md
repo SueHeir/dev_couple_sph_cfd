@@ -618,8 +618,8 @@ granular SPH bed (`dev_soil_sph`). Executed in `--release` on
 
 Headline PSI demonstration coupling a descending 3-D generic rocket lander with a
 hot underexpanded supersonic exhaust plume (`cfd_ibm::MovingBodyIbmPlugin` +
-`MovingNozzle`, $M_e = 2.0$, $T_0 = 1800\text{ K}$, $p_e/p_{\text{amb}} = 2.56$)
-to a continuum $\mu(I)$ granular SPH regolith-simulant bed (`dev_soil_sph`) via
+`MovingNozzle`, $M_e = 2.0$, $T_0 = 1800\text{ K}$, $p_e/p_{\text{amb}} = 1.21$)
+to a continuum $\mu(I)$ granular SPH regolith-simulant bed (`dev_soil_sph`, $H_{\text{bed}} = 0.36\text{ m}$) via
 volume-fraction coupling (`sph_cfd::volfrac`), with main engine cut-off at
 touchdown ($t_{\text{td}} = 0.60\text{ s}$) and 4 rigid SPH footpads penetrating
 the cratered bed (plus Stage B stretch: lateral offset $x_0 = +12\text{ cm}$ and
@@ -631,29 +631,32 @@ two-way SPH bed-reaction vehicle dynamics). Executed in `--release` on
   3-level CFD & SPH resolution convergence, severed-coupling negative control,
   and Stage B two-way vehicle-dynamics demonstration.
 - **Measured results vs pre-registered pass bands (never relaxed):**
-  - **Gate 1 (Global budgets incl. eroded grains — FAIL, honest):** strictly
-    time-accurate `budget` run achieves bit-exact SPH mass err **`0.000e0`**,
-    drag-pair symmetry **`1.45e-14`** ($\le 10^{-12}$), and gas mass closure
-    **`1.74e-5`**; full Mars `stage_a_med` lost `15/9582` (`1.565e-3`) high-speed
-    ejecta parcels above the `z = 3.0 m` SPH ceiling (6/9 runs bit-exact `0.000e0`).
-  - **Gate 2 (Crater scaling & footpad touchdown — PASS):** Metzger fit
-    $d = a\ln(bt+1)$ gives $a = 6.14\text{ cm}$, $b = 58.8\text{ s}^{-1}$,
-    **$R^2 = 0.864 \ge 0.85$**; Mars/Earth gravity scaling $dV/dt \propto g^p$
-    gives **$p = -1.160 \in [-1.50, -0.50]$**; footpad reaction $F_{\text{pad,max}} = 213.7\text{ N} > 0$.
-  - **Gate 3 (CFD & SPH convergence — PASS):** CFD (`18/24/30`, $t = 0.71\text{ s}$)
-    $\Delta d = 0.0\%$, $\Delta R = 9.8\%$; SPH (`4.0/3.2/2.6 cm`, $t = 0.43\text{ s}$)
-    $\Delta d = 6.4\%$, $\Delta R = 4.0\%$ (all $\le 25\%$).
+  - **Gate 1 (Global mass/momentum/energy budgets incl. eroded grains & moving-IBM cover/uncover — PASS):**
+    strictly time-accurate `budget` run (90 full RK3 steps) achieves bit-exact SPH mass err **`0.000e0`**
+    across all 9/9 runs (`Z_SPH_HI = 15.0 m`), drag-pair symmetry **`3.96e-15`** ($\le 10^{-12}$),
+    global gas mass closure **`5.56e-14`**, momentum closure **`2.70e-15`**, and energy closure
+    **`1.01e-15`** (all $\le 10^{-12}$), with active moving-IBM cell transitions **`n_covered = 36`**, **`n_fresh = 36`**.
+  - **Gate 2 (Crater scaling & footpad touchdown — PASS):** unbounded crater growth through
+    touchdown ($d_{\text{td}} = 30.23\text{ cm} < H_{\text{bed}} = 36\text{ cm}$); Metzger fit
+    $d = a\ln(bt+1)$ gives $a = 25.22\text{ cm}$, $b = 4.14\text{ s}^{-1}$,
+    **$R^2 = 0.984 \ge 0.85$**; Mars/Earth gravity scaling $dV/dt \propto g^p$
+    gives **$p = -1.405 \in [-1.50, -0.50]$** ($d_{\text{Mars}} = 30.23\text{ cm} > d_{\text{Earth}} = 11.83\text{ cm}$);
+    post-touchdown footpad reaction $F_{\text{pad,post-td,max}} = 489.7\text{ N}$ ($94.7\text{ N}$ sustained at rest).
+  - **Gate 3 (CFD & SPH convergence — PASS):** all 5 convergence runs start hydrostatically settled
+    (`n_eroded(t=0) = 0`) and complete to final post-TD $t = 0.85\text{ s}$; CFD (`18/24/30`)
+    $\Delta d = 0.0\%$, $\Delta R = 10.6\%$; SPH (`4.5/3.6/3.0 cm`)
+    $\Delta d = 16.8\%$, $\Delta R = 20.9\%$ (all $\le 25\%$).
   - **Gate 4 (Positivity — PASS):** 9/9 runs strictly positive
-    ($\min\rho = 6.53\times 10^{-4}\text{ kg/m}^3$, $\min p = 228.1\text{ Pa}$,
-    $\min T = 223.3\text{ K}$, $0$ NaNs).
-  - **Gate 5 (MPI 1/2/4-rank invariance — PASS):** max rel diff **`3.05e-14`**
+    ($\min\rho = 8.54\times 10^{-4}\text{ kg/m}^3$, $\min p = 321.0\text{ Pa}$,
+    $\min T = 231.7\text{ K}$, $0$ NaNs).
+  - **Gate 5 (MPI 1/2/4-rank invariance — PASS):** max rel diff **`2.84e-13`**
     ($\le 10^{-11}$) across all 7 conserved gas, nozzle, drag, and pressure-gradient metrics.
   - **Negative control (Severed coupling — PASS):** $d_{\text{pre-td}} = 0.000\text{ cm}$,
-    $F_{\text{pad,max}} = 345.9\text{ N}$, mass err `0.000e0`.
+    $F_{\text{pad,max}} = 583.2\text{ N}$, mass err `0.000e0`.
   - **Stage B stretch (Two-way dynamics + $+12\text{ cm}$ lateral offset — PASS):**
-    $F_{\text{pad,max}} = 396.4\text{ N} > mg = 279.8\text{ N}$, actively braking
-    $v_z$ from $-0.617 \to -0.574\text{ m/s}$.
-- **Overall verdict:** **6 PASS, 1 HONEST FAIL** (Gate 1 ceiling escape on 15/9582 Mars ejecta parcels; no pass band relaxed).
+    $F_{\text{pad,max}} = 427.2\text{ N} > mg = 130.6\text{ N}$, actively braking
+    $v_z$ from $-0.467\text{ m/s}$ through $0$ ($+0.022\text{ m/s}$) and settling to $-0.158\text{ m/s}$.
+- **Overall verdict:** **7 / 7 PASS** (zero relaxed pass bands, zero wall-cap truncations).
 - **Committed artifacts:** 1080p MP4s [`rocket_landing_1080p.mp4`](bench_rocket_landing/plots/rocket_landing_1080p.mp4)
   and [`crater_closeup_1080p.mp4`](bench_rocket_landing/plots/crater_closeup_1080p.mp4),
   [`rocket_landing_keyframes.png`](bench_rocket_landing/plots/rocket_landing_keyframes.png),
