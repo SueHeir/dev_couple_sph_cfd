@@ -503,3 +503,45 @@ else. It is an inventory and an honest assessment, **not** domain-expert validat
 and it does not authorize any scientific claim — least of all a plume-surface,
 crater, erosion or ejecta claim, which the repository's own external-evidence
 protocol continues to withhold.
+
+---
+
+## Addendum (2026-12-07): Recovered `plume_surface` and `jet_crater`
+
+Originally authored by Liz Suehr (2026-07-10) and recovered onto current `main`
+(`dev_soil_sph 154dc589`, `dev_field_efvm 38c87a67`, `field 4e1d1bfd`,
+`soil 3c274b68`, `grass becbc61e`, built and run on `elizabeth-hpc`):
+
+### `plume_surface` — minimum-fluidization `U_mf` gate (`[run]`)
+- **Evidence tier:** Published empirical correlation (Wen & Yu 1966) +
+  same-seam cross-method consistency (discrete FCC DEM–CFD) + executable
+  negative controls + live dynamical fluidization sweep.
+- **Pass band:** `|U_mf_SPH - U_mf_DEM| / U_mf_DEM <= 10%`;
+  `|U_mf_SPH - U_mf_WenYu| / U_mf_WenYu <= 20%` with non-tautology floor `> 0.5%`;
+  omit-`gradP` and `eps`-power-bug controls must exceed `20%`; live coupled bed
+  packed below `U_mf` and fluidized above `U_mf`; momentum residual `<= 1e-9`.
+- **Result (`python3 examples/plume_surface/sweep.py`):** **PASS** —
+  `U_mf_SPH = 0.1831 m/s` vs `U_mf_DEM = 0.1831 m/s` (`0.0% <= 10%`) and
+  `U_mf_WenYu = 0.1885 m/s` (`2.9% <= 20%`); negative controls `+118%` / `-59%`;
+  momentum conservation residual `2.28e-13`; committed figure
+  [`plume_surface/plots/plume_surface_validation.svg`](plume_surface/plots/plume_surface_validation.svg).
+- **Where it is weak:** Homogeneous imposed interstitial gas velocity (no
+  advancing CFD nozzle/plume); coarse `8×8×40` gas mesh and `128`-parcel SPH
+  bed; same-seam DEM comparator shares the coupling closure (consistency, not
+  independent external validation).
+
+### `jet_crater` — EXPLORATORY impinging-jet crater seam (`[run]`)
+- **Evidence tier:** **EXPLORATORY** (mechanism diagnostics and coupling fault
+  controls only — **no external PSI validation claim**).
+- **Result (`$BENCH_PYTHON examples/jet_crater/sweep.py`):**
+  `EXPLORATORY CONTROLS: PASS` (`A_meas = 0.1345` in `[0.06, 0.20]`,
+  reduced-gravity exponent `p = 0.610` vs cohesive control `0.000`, packed below
+  onset `0/480`, erodes above onset `240/480` at `6×u_gc` and `436/464` at
+  `12×u_gc`, severed drag port `0` eroding). Committed diagnostic plot
+  [`jet_crater/plots/jet_crater_validation.png`](jet_crater/plots/jet_crater_validation.png)
+  and 1080p cratering video
+  [`jet_crater/plots/jet_crater.mp4`](jet_crater/plots/jet_crater.mp4) (`9.3 mm`
+  centerline crater at `t = 60 ms`).
+- **Where it is weak:** No digitized, geometry-matched experimental crater
+  series is compared; planar 2D slab without axisymmetric geometry or grid
+  convergence study; explicitly withheld from PSI validation claims.

@@ -230,6 +230,7 @@ fn build_gas_mesh(bed: &BedCfg, grid: &GridCfg) -> UniformMeshConfig {
         ng: grid.ng,
         bounds_lo: [bed.x_lo, bed.y_lo, bed.z_lo],
         bounds_hi: [bed.x_hi, bed.y_hi, grid.z_hi],
+        x_edges: None,
         y_edges: None,
         z_edges: None,
     }

@@ -86,6 +86,7 @@ pub fn build_deposit_mesh(
             y_lo + (ny + 1) as f64 * cell,
             z_bottom + z_height,
         ],
+        x_edges: None,
         y_edges: None,
         z_edges: None,
     }
