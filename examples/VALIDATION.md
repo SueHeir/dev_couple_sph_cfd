@@ -545,3 +545,26 @@ Originally authored by Liz Suehr (2026-07-10) and recovered onto current `main`
 - **Where it is weak:** No digitized, geometry-matched experimental crater
   series is compared; planar 2D slab without axisymmetric geometry or grid
   convergence study; explicitly withheld from PSI validation claims.
+
+---
+
+## Addendum (2026-12-07): Volume-fraction (porous overlap) SPH ↔ CFD coupling (`sph_cfd::volfrac`)
+
+Built on `crates/sph_cfd/src/volfrac.rs`, directly reusing conservative
+solid-volume deposition (`peri_cfd::deposit`), the well-balanced volume-averaged
+compressible Euler solver (`peri_cfd::euler_porous`), and adjoint gas
+interpolation (`peri_cfd::interp`) from `dev_couple_peri_cfd` (no copy-paste),
+extended with cited granular drag closures (Ergun 1952, MacDonald et al. 1979,
+Wen & Yu 1966, Gidaspow 1994, Di Felice 1994) plus `-V_p ∇p` pressure-gradient
+forcing. Executed in `--release` mode on **`Elizabeths-Mac-Mini`** /
+**`Elizabeths-Mac-Mini-2`** (`aarch64-apple-darwin`).
+
+| Gate | Benchmark | Evidence tier | Measured result | Pass band | Status |
+|---|---|---|---|---|---|
+| Gate 3 | [`bench_vf_ergun_pressure_drop`](bench_vf_ergun_pressure_drop/README.md) | Published correlation + compressible integral + neg. control | Max rel `Δp` err **`0.518 %`** across `Re_p ∈ [1.05, 542]`; `Gidaspow` vs `Ergun` `0.000e+00`; mesh conv `16.30% → 7.68% → 0.34%`; `corrupt_eps_power` neg. control **`122.4 %`** | `Δp` err `≤ 5.0 %`; `Gidaspow` diff `≤ 1e-10`; neg. control `≥ 25 %` | **PASS** |
+| Gate 4 | [`bench_vf_umf_fluidization`](bench_vf_umf_fluidization/README.md) | Empirical correlation (Wen & Yu 1966) + recovered `plume_surface` + neg. control + live 2-way sweep | `Gidaspow` `U_mf = 0.2026 m/s` (`7.44%` vs Wen–Yu, `10.62%` vs `plume_surface`); `MacDonald` `0.1739 m/s` (`7.73%` / `5.00%`); omit-`∇p` neg. control **`+135.2 %`**; live 2-way bed packed at `0.5×, 0.8×` and fluidized at `1.2×, 1.6×` (`p_c/p_{c,0}` collapses to `0.34% / 0.53%`); 1080p MP4 [`bed_fluidization.mp4`](bench_vf_umf_fluidization/plots/bed_fluidization.mp4) | `≤ 20 %` vs Wen–Yu; `≤ 15 %` vs `plume_surface`; neg. control `> 20 %`; packed below / fluidized above | **PASS** |
+| Gate 6 | [`bench_vf_wall_jet_shields`](bench_vf_wall_jet_shields/README.md) | Published threshold curve (Shields 1936; Soulsby & Whitehouse 1997) + gravity scaling + neg. controls | Shields gravity scaling `τ_{b,cr} ∝ g^p`: **`p = 0.9792`** (**PASS**); onset `0%` at `0.5×` / `100%` at `1.8×` (**PASS**); severed drag `0%` (**PASS**); low-friction `μ_s=0.08` drops `τ_{b,cr}` by **`69.6 %`** (**PASS**); absolute `θ_{cr,meas} = 0.268–0.278` vs single-grain `θ_{cr,SW} = 0.0395–0.0486` (`5.51–7.04×`, matches μ(I) continuum Coulomb sheet-yield `μ_s(1-ε) ≈ 0.23–0.28`, **FAIL** on single-grain band — band not relaxed) | `p ∈ [0.80, 1.20]`; `θ_{cr,meas} ∈ [0.5, 3.5] θ_{cr,SW}`; onset `≤ 5% / ≥ 50%`; neg. controls `0%` / `≥ 40%` drop | **FAIL (honest)** |
+
+Numerical verification gates (Gate 1 volume conservation + 4-rank OpenMPI,
+Gate 2 still-bed uniform-gas preservation, Gate 5 two-way momentum conservation)
+are recorded in [`VERIFICATION.md`](VERIFICATION.md).

@@ -9,20 +9,35 @@ publish = false
 
 [features]
 default = []
-mpi-routing = ["grass_multi/mpi", "field_core/mpi_backend"]
+mpi-routing = [
+    "peri_cfd/mpi-routing",
+    "grass_multi/mpi",
+    "field_core/mpi_backend",
+    "soil_core/mpi_backend",
+    "dep:grass_mpi",
+]
 
 [dependencies]
-cfd_eos    = { git = "https://github.com/SueHeir/dev_field_efvm.git", branch = "main" }
-cfd_ibm    = { git = "https://github.com/SueHeir/dev_field_efvm.git", branch = "main" }
-cfd_solver = { git = "https://github.com/SueHeir/dev_field_efvm.git", branch = "main" }
-cfd_state  = { git = "https://github.com/SueHeir/dev_field_efvm.git", branch = "main" }
+# Reuse conservative solid-volume deposition, well-balanced volume-averaged
+# compressible Euler solver, adjoint gas interpolation, and Darcy-Forchheimer
+# exchange primitives from dev_couple_peri_cfd without copy-pasting.
+peri_cfd = { git = "https://github.com/SueHeir/dev_couple_peri_cfd.git", branch = "main" }
+
+cfd_boundary = { git = "https://github.com/SueHeir/dev_field_efvm.git", branch = "main" }
+cfd_eos      = { git = "https://github.com/SueHeir/dev_field_efvm.git", branch = "main" }
+cfd_ibm      = { git = "https://github.com/SueHeir/dev_field_efvm.git", branch = "main" }
+cfd_riemann  = { git = "https://github.com/SueHeir/dev_field_efvm.git", branch = "main" }
+cfd_solver   = { git = "https://github.com/SueHeir/dev_field_efvm.git", branch = "main" }
+cfd_state    = { git = "https://github.com/SueHeir/dev_field_efvm.git", branch = "main" }
 
 sph_core = { git = "https://github.com/SueHeir/dev_soil_sph.git", branch = "main" }
 
-field_core  = { git = "https://github.com/SueHeir/field.git", branch = "main" }
-grass_app   = { git = "https://github.com/SueHeir/grass.git", branch = "main" }
-grass_io    = { git = "https://github.com/SueHeir/grass.git", branch = "main" }
-grass_multi = { git = "https://github.com/SueHeir/grass.git", branch = "main" }
-soil_core   = { git = "https://github.com/SueHeir/soil.git", branch = "main", default-features = false, features = ["precision-double"] }
+field_core      = { git = "https://github.com/SueHeir/field.git", branch = "main" }
+grass_app       = { git = "https://github.com/SueHeir/grass.git", branch = "main" }
+grass_io        = { git = "https://github.com/SueHeir/grass.git", branch = "main" }
+grass_mpi       = { git = "https://github.com/SueHeir/grass.git", branch = "main", optional = true }
+grass_multi     = { git = "https://github.com/SueHeir/grass.git", branch = "main" }
+grass_scheduler = { git = "https://github.com/SueHeir/grass.git", branch = "main" }
+soil_core       = { git = "https://github.com/SueHeir/soil.git", branch = "main", default-features = false, features = ["precision-double"] }
 
 serde = { version = "1", features = ["derive"] }
