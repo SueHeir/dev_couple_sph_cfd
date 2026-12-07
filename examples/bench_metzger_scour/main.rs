@@ -325,6 +325,9 @@ fn volume_averaged_turb_viscous_system(
 /// `PreFlux` diffusive CFL clamp (runs after `precond_cfl_system` in `PreHalo`
 /// and after `sst_prepare_system` in `PreFlux`) so explicit RK3 remains stable
 /// when turbulent eddy viscosity `μ_t >> μ_lam` governs the diffusive timescale.
+/// Also enforces laminar pore-scale flow inside the dense granular bed (`ε < 0.90`,
+/// where `Re_pore ~ O(1)`) by zeroing macroscopic `μ_t` in bed cells so free-jet
+/// turbulence cannot accumulate unphysically inside the packed bed.
 fn volume_averaged_turb_cfl_clamp_system(
     mesh: Res<UniformMesh>,
     reg: Res<FieldRegistry>,
@@ -334,11 +337,21 @@ fn volume_averaged_turb_cfl_clamp_system(
     pr_t: Option<Res<TurbulentPrandtl>>,
     mut solver: ResMut<SolverState>,
 ) {
+    let state = reg.expect::<CfdState>("CfdState not registered");
+    let por = reg.expect::<PorosityField>("PorosityField not registered");
+    // Enforce laminar pore-scale flow inside the dense granular bed (ε < 0.90)
+    // on EVERY RK stage (before volume_averaged_turb_viscous_system reads mu_t).
+    if let Some(mut eddy_mut) = reg.get_mut::<EddyViscosity>() {
+        for c in 0..mesh.n_cells_total() {
+            if por.eps[c] < 0.90 {
+                eddy_mut.mu_t[c] = 0.0;
+                eddy_mut.k[c] = 0.0;
+            }
+        }
+    }
     if solver.rk_stage != RkStage::First {
         return;
     }
-    let state = reg.expect::<CfdState>("CfdState not registered");
-    let por = reg.expect::<PorosityField>("PorosityField not registered");
     let eddy = reg.get::<EddyViscosity>();
     let pr = prandtl.as_deref().copied().unwrap_or(Prandtl::AIR);
     let pr_t_val = pr_t.as_deref().copied().unwrap_or(TurbulentPrandtl::AIR);
@@ -369,6 +382,30 @@ fn volume_averaged_turb_cfl_clamp_system(
         let dt_diff = 0.35 / lam_diff_max;
         if dt_diff < solver.dt {
             solver.dt = dt_diff;
+        }
+    }
+}
+
+/// `PostUpdate` porous-bed turbulence sink: inside the dense packed sand bed
+/// (`ε < 0.90`, `Re_pore ~ O(1)`), macroscopic eddies are dissipated at the grain
+/// scale, so clamp `(k, ω)` back to low-turbulence ambient values after `sst_update_system`.
+fn porous_bed_sst_damping_system(
+    mesh: Res<UniformMesh>,
+    reg: Res<FieldRegistry>,
+    nozzle: Res<PipeJetNozzleBc>,
+) {
+    let por = reg.expect::<PorosityField>("PorosityField not registered");
+    let state = reg.expect::<CfdState>("CfdState not registered");
+    let Some(mut sst) = reg.get_mut::<SstState>() else {
+        return;
+    };
+    let k_amb = 1.0e-4;
+    let omega_amb = (nozzle.u_jet / D_PIPE).max(100.0);
+    for c in 0..mesh.n_cells_total() {
+        if por.eps[c] < 0.90 {
+            let eps_rho = state.u[c].rho.max(1e-30);
+            sst.q[c].rho_k = eps_rho * k_amb;
+            sst.q[c].rho_omega = eps_rho * omega_amb;
         }
     }
 }
@@ -890,11 +927,15 @@ fn main() {
     if cfg.turbulence == TurbulenceMode::Sst {
         // Fully developed turbulent pipe-jet exit conditions (Re_D ≈ 18,900):
         // k_jet = 1.5 * (I * U_e)^2, l_t = 0.07 * D, omega_jet = sqrt(k_jet) / (C_mu^0.25 * l_t).
+        // Ambient specific dissipation follows Menter (1994) / NASA TMR free-shear
+        // guidance omega_amb = O(U_e / D) (≈ 3158 /s at U_e = 30 m/s, D = 9.5 mm)
+        // so k diffusing across the jet edge into ambient air does not create an
+        // unphysical mu_t / mu ~ 10^3-10^4 spike from an artificially tiny omega_amb.
         let k_jet = (1.5 * (cfg.ti * cfg.u_jet).powi(2)).max(1e-4);
         let l_t = 0.07 * D_PIPE;
         let omega_jet = k_jet.sqrt() / (0.09_f64.powf(0.25) * l_t);
         let k_amb = 1.0e-4;
-        let omega_amb = 100.0;
+        let omega_amb = (cfg.u_jet / D_PIPE).max(100.0);
         let r_pipe_sq = R_PIPE * R_PIPE;
 
         let mut sst_bcs = SstBoundaryRegistry::default()
@@ -922,6 +963,7 @@ fn main() {
             SstPlugin::<UniformMesh>::new(SstConfig::default(), k_amb, omega_amb, sst_bcs)
                 .with_wall_distance(WallDistanceSpec::None),
         );
+        cfd.add_update_system(porous_bed_sst_damping_system, MeshScheduleSet::PostUpdate);
     }
     if cfg.turbulence != TurbulenceMode::Euler {
         // Added AFTER SstPlugin so PreFlux CFL clamp sees updated EddyViscosity::mu_t
