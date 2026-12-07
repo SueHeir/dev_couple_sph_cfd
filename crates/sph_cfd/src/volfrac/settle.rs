@@ -406,10 +406,12 @@ mod tests {
     fn build_oscillator_sph_app(z0: f64, vz0: f64) -> App {
         let mut app = App::new();
         let mut atoms = Atom::new();
-        // SAFETY: test-only Atom with no registered AtomDataRegistry columns.
+        // SAFETY: test-only Atom with no registered AtomDataRegistry columns,
+        // and layout matches the 2 pushed local atoms.
         unsafe {
             atoms.push_test_atom(1, [0.0, 0.0, z0], 0.001, 1.0);
             atoms.push_test_atom(2, [0.01, 0.0, -z0], 0.001, 1.0);
+            atoms.set_layout_unchecked(2, 0, 2);
         }
         atoms.vel[0] = [0.25, -0.15, vz0];
         atoms.vel[1] = [-0.20, 0.10, -vz0];
@@ -605,10 +607,10 @@ mod tests {
         let mut p_damped = make_sph("damped");
         let mut p_undamped = make_sph("undamped");
 
-        let s_damped = settle_sph_bed_hydrostatic(&mut p_damped, 120, 30, 0.96);
+        let s_damped = settle_sph_bed_hydrostatic(&mut p_damped, 400, 100, 0.985);
         let s_undamped = settle_sph_bed_hydrostatic_with_config(
             &mut p_undamped,
-            HydrostaticSettleConfig::undamped(150),
+            HydrostaticSettleConfig::undamped(500),
         );
 
         assert!(s_damped.n_free > 0, "expected free SPH particles");
