@@ -105,7 +105,7 @@ const BULK_MODULUS: f64 = 8.0e4;
 
 /// Domain geometry [m]: full 3-D box [-HALF_XY, HALF_XY]^2 × [-H_BED, Z_CFD_HI].
 const HALF_XY: f64 = 0.60;
-const H_BED: f64 = 0.36;
+const H_BED: f64 = 0.40;
 const Z_CFD_HI: f64 = 1.32;
 /// High SPH domain ceiling [m] so all airborne Mars ejecta stay inside the domain (exact mass conservation).
 const Z_SPH_HI: f64 = 15.0;
@@ -161,7 +161,7 @@ impl Default for RunArgs {
             m_lander: M_LANDER_DEFAULT,
             out_csv: None,
             video_dir: None,
-            max_secs: 1800.0,
+            max_secs: 2400.0,
             tag: "stage_a_med".to_string(),
         }
     }
