@@ -71,6 +71,10 @@ name = "bench_vf_wall_jet_shields"
 path = "examples/bench_vf_wall_jet_shields/main.rs"
 
 [[example]]
+name = "bench_vf_mpi_coupled_drag"
+path = "examples/bench_vf_mpi_coupled_drag/main.rs"
+
+[[example]]
 name = "bench_metzger_scour"
 path = "examples/bench_metzger_scour/main.rs"
 
