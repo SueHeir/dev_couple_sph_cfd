@@ -1,0 +1,164 @@
+{
+  "doi": "10.5281/zenodo.10611667",
+  "record_id": 10611667,
+  "title": "Reduced Gravity Experiment Data for Scour Hole Formation Including Raw Videos",
+  "publication_date": "2024-02-02",
+  "license": "cc-by-4.0",
+  "api_url": "https://zenodo.org/api/records/10611667",
+  "files": [
+    {
+      "filename": "Sand Earth grav 2008-05-21 16.41.41.txt",
+      "size_bytes": 29605,
+      "md5": "cb4a784a96298173c69c3409eed10feb",
+      "sha256": "0a1857c8b36d59b1cd59c64a6cdbf0033bc26c00bac92434ee1b967735a7804b",
+      "url": "https://zenodo.org/api/records/10611667/files/Sand%20Earth%20grav%202008-05-21%2016.41.41.txt/content"
+    },
+    {
+      "filename": "Sand Earth grav 2008-05-21 16.44.57.txt",
+      "size_bytes": 29627,
+      "md5": "3868bf618f5d144e316182a092c3ea00",
+      "sha256": "80bf8f9f31ba08a24e539f070bfc576d2cc168696b48df999ab7e2b136cb12cd",
+      "url": "https://zenodo.org/api/records/10611667/files/Sand%20Earth%20grav%202008-05-21%2016.44.57.txt/content"
+    },
+    {
+      "filename": "Sand Earth grav 2008-05-21 16.55.14.txt",
+      "size_bytes": 29555,
+      "md5": "e1783903c75ea3afb79a3baae860bdee",
+      "sha256": "a7d54dcddfaf44648570c8c6886bc47b286aa2759aaf1738b29bcffd04f45417",
+      "url": "https://zenodo.org/api/records/10611667/files/Sand%20Earth%20grav%202008-05-21%2016.55.14.txt/content"
+    },
+    {
+      "filename": "Sand Earth grav 2008-05-21 16.57.54.txt",
+      "size_bytes": 29619,
+      "md5": "904092a6ccf574cdc4b401c5f2c5ccff",
+      "sha256": "f5dcf96c7931b955f381a2203a048b7e5d4be4c986ee823f26cc48b40223889b",
+      "url": "https://zenodo.org/api/records/10611667/files/Sand%20Earth%20grav%202008-05-21%2016.57.54.txt/content"
+    },
+    {
+      "filename": "Sand Earth grav 2008-05-21 16.59.38.txt",
+      "size_bytes": 29617,
+      "md5": "7de2b4ed9af36c317a1d13d5ce7a0b70",
+      "sha256": "1c387a76ccc6890f3742bc45baba011229d84ca34672812411b32e0789e3a460",
+      "url": "https://zenodo.org/api/records/10611667/files/Sand%20Earth%20grav%202008-05-21%2016.59.38.txt/content"
+    },
+    {
+      "filename": "Sand Hyper grav 2008-05-22 10.09.45.txt",
+      "size_bytes": 13387,
+      "md5": "dbda5cc049cdff9bbecf00697201878b",
+      "sha256": "0c2aea3101ffe842e381598f32f8667755c55138232a117801cb22f13e773f89",
+      "url": "https://zenodo.org/api/records/10611667/files/Sand%20Hyper%20grav%202008-05-22%2010.09.45.txt/content"
+    },
+    {
+      "filename": "Sand Hyper grav 2008-05-22 10.22.59.txt",
+      "size_bytes": 13296,
+      "md5": "a0b971be8b31a4eb9cf41b9724b65388",
+      "sha256": "aef9c98fde316eb0850bb16370e0371b2ef366de20f573c2734d701b6e34495d",
+      "url": "https://zenodo.org/api/records/10611667/files/Sand%20Hyper%20grav%202008-05-22%2010.22.59.txt/content"
+    },
+    {
+      "filename": "Sand Hyper grav 2008-05-22 10.24.22.txt",
+      "size_bytes": 10502,
+      "md5": "7412854b81cad7afd4c3e33a2938beb0",
+      "sha256": "5f5fca4a24855ab89a5b30fdda946f5633ea877ebfd4a2caebe87db9f80a83ab",
+      "url": "https://zenodo.org/api/records/10611667/files/Sand%20Hyper%20grav%202008-05-22%2010.24.22.txt/content"
+    },
+    {
+      "filename": "Sand Hyper grav 2008-05-22 10.25.25.txt",
+      "size_bytes": 10610,
+      "md5": "e06406a42b3770f3c293fa8153a88167",
+      "sha256": "5aac14eceee2ab4c76c9e31a9140c80c9527911a64391019f011ad577f4b88f9",
+      "url": "https://zenodo.org/api/records/10611667/files/Sand%20Hyper%20grav%202008-05-22%2010.25.25.txt/content"
+    },
+    {
+      "filename": "Sand Lunar grav 2008-05-22 09.43.50.txt",
+      "size_bytes": 10542,
+      "md5": "2cb06e43e8958cd2ccfaf726b81ce94e",
+      "sha256": "7c56f6539fadfa4f47b145a884f137e18b791a1e1c3b8260b18fab9b1549d2a8",
+      "url": "https://zenodo.org/api/records/10611667/files/Sand%20Lunar%20grav%202008-05-22%2009.43.50.txt/content"
+    },
+    {
+      "filename": "Sand Lunar grav 2008-05-22 09.45.11.txt",
+      "size_bytes": 8534,
+      "md5": "da9a6303fdf97a0aea5713aa937722b1",
+      "sha256": "40da4c6c52fb8efc8eae59d5e0b2e0adcc2456a8e97ec007842018e81bc367dc",
+      "url": "https://zenodo.org/api/records/10611667/files/Sand%20Lunar%20grav%202008-05-22%2009.45.11.txt/content"
+    },
+    {
+      "filename": "Sand Lunar grav 2008-05-22 09.46.21.txt",
+      "size_bytes": 10585,
+      "md5": "f14c369bd7cc5bb25ebe8179f8778219",
+      "sha256": "9759bcaabf5211528bdbd1e7933d22379f0780969b4e5a377a3ff0ccbeb1846a",
+      "url": "https://zenodo.org/api/records/10611667/files/Sand%20Lunar%20grav%202008-05-22%2009.46.21.txt/content"
+    },
+    {
+      "filename": "Sand Lunar grav 2008-05-22 10.03.07.txt",
+      "size_bytes": 11355,
+      "md5": "686ea3db7d924eddeb8afd07f8a28b91",
+      "sha256": "5aa84d2635892bf7c8fdb12729332bad1b25015a63b32795156d962df3fb66fe",
+      "url": "https://zenodo.org/api/records/10611667/files/Sand%20Lunar%20grav%202008-05-22%2010.03.07.txt/content"
+    },
+    {
+      "filename": "Sand Lunar grav 2008-05-22 10.04.19.txt",
+      "size_bytes": 8671,
+      "md5": "111bd4564338d36bae36ad1289134425",
+      "sha256": "9010f065fc9160c2f673ec12529de3c9630c21d18b8bdc013b47f7732ebe6fde",
+      "url": "https://zenodo.org/api/records/10611667/files/Sand%20Lunar%20grav%202008-05-22%2010.04.19.txt/content"
+    },
+    {
+      "filename": "Sand Lunar grav 2008-05-22 10.05.28.txt",
+      "size_bytes": 9706,
+      "md5": "da8dfb64f737e1b128b6873eaf6ab87a",
+      "sha256": "347f4eb97a759b3f56b73cdf14dd63d07ea8598afbe01ba5c8e0fd496fb2a0fa",
+      "url": "https://zenodo.org/api/records/10611667/files/Sand%20Lunar%20grav%202008-05-22%2010.05.28.txt/content"
+    },
+    {
+      "filename": "Sand Lunar grav 2008-05-22 10.44.58.txt",
+      "size_bytes": 10664,
+      "md5": "bb31436c3dcd781c42d2718d6a06495d",
+      "sha256": "7f6f11e794536cf40cc41d277144e79e68fd34000084b59a171860df30935042",
+      "url": "https://zenodo.org/api/records/10611667/files/Sand%20Lunar%20grav%202008-05-22%2010.44.58.txt/content"
+    },
+    {
+      "filename": "Sand Lunar grav 2008-05-22 10.46.14.txt",
+      "size_bytes": 7384,
+      "md5": "e59b160db9451fba865c4fa50a0b9ae4",
+      "sha256": "5d6b822cd627adbd7ccd4ab7bef5bb2a76b8d439324c14b9f1cb2a462adc6248",
+      "url": "https://zenodo.org/api/records/10611667/files/Sand%20Lunar%20grav%202008-05-22%2010.46.14.txt/content"
+    },
+    {
+      "filename": "Sand Lunar grav 2008-05-22 10.47.24.txt",
+      "size_bytes": 9174,
+      "md5": "d5dd5b3de3d02d306111402946c3e0b5",
+      "sha256": "1b881a071117376738f0a378f77d421eece69f663d596a13065435361764dcd3",
+      "url": "https://zenodo.org/api/records/10611667/files/Sand%20Lunar%20grav%202008-05-22%2010.47.24.txt/content"
+    },
+    {
+      "filename": "Sand Mars grav 2008-05-22 11.01.26.txt",
+      "size_bytes": 14250,
+      "md5": "5ed0f9690935a22cfe5a1580040215f4",
+      "sha256": "9575e0023630dcd5c727507209963f064bf0abe102903d94c2035a5f5ec1a631",
+      "url": "https://zenodo.org/api/records/10611667/files/Sand%20Mars%20grav%202008-05-22%2011.01.26.txt/content"
+    },
+    {
+      "filename": "Sand Mars grav 2008-05-22 11.02.48.txt",
+      "size_bytes": 14746,
+      "md5": "ac4510511efdcfe1a89cae2a398bf467",
+      "sha256": "79ece43b0753f4d18df35ba7ac18777bc38c5389e791e3735aae76f5b76bbb6f",
+      "url": "https://zenodo.org/api/records/10611667/files/Sand%20Mars%20grav%202008-05-22%2011.02.48.txt/content"
+    },
+    {
+      "filename": "Sand Mars grav 2008-05-22 11.10.50.txt",
+      "size_bytes": 11753,
+      "md5": "a61cc83cd7618e01fc4cd05aae643293",
+      "sha256": "d101fda8b0e2914440550dee2b583cd2c24b209c23a0c885ae4d51d96361299f",
+      "url": "https://zenodo.org/api/records/10611667/files/Sand%20Mars%20grav%202008-05-22%2011.10.50.txt/content"
+    },
+    {
+      "filename": "Sand Mars grav 2008-05-22 11.12.14.txt",
+      "size_bytes": 13019,
+      "md5": "01fba519858309a20a91551f53a0f3fd",
+      "sha256": "726e79666a2d7237d963b5e1a44bcd5fc08fc5c8113b7b7db804c5735f7b0626",
+      "url": "https://zenodo.org/api/records/10611667/files/Sand%20Mars%20grav%202008-05-22%2011.12.14.txt/content"
+    }
+  ]
+}
