@@ -106,6 +106,8 @@ struct RunArgs {
     ti: f64,
     drag_law: DragLawKind,
     include_pressure_grad: bool,
+    subgrid_shields: bool,
+    shields_rate_scale: f64,
     z_dom_hi: f64,
     out_csv: Option<PathBuf>,
     video_dir: Option<PathBuf>,
@@ -132,6 +134,8 @@ impl Default for RunArgs {
             ti: 0.05,
             drag_law: DragLawKind::DiFelice,
             include_pressure_grad: true,
+            subgrid_shields: false,
+            shields_rate_scale: 1.0,
             z_dom_hi: 0.35,
             out_csv: None,
             video_dir: None,
@@ -218,6 +222,13 @@ fn parse_args() -> RunArgs {
             }
             "--no-pressure-grad" => {
                 cfg.include_pressure_grad = false;
+            }
+            "--subgrid-shields" => {
+                cfg.subgrid_shields = true;
+            }
+            "--shields-rate-scale" => {
+                i += 1;
+                cfg.shields_rate_scale = args[i].parse().expect("--shields-rate-scale");
             }
             "--z-dom-hi" => {
                 i += 1;
@@ -823,11 +834,28 @@ fn main() {
         ));
     }
 
-    let sph = build_sph_bed_app(&cfg);
+    let mut sph = build_sph_bed_app(&cfg);
+    if cfg.subgrid_shields {
+        register_sph_subgrid_erosion_data(&mut sph);
+    }
     // cfd_substeps = 0 in parent schedule because we drive CFD via quasi-steady
     // refresh every `couple_dt`, while parent Export/Import/TickSph handles SPH.
     let sph_per_couple = ((cfg.couple_dt / cfg.dt_sph).round() as usize).max(1);
     let mut parent = couple_sph_cfd_volfrac(sph, cfd, RHO_S, pcfg, 0, 0);
+    let shields_cfg = SubgridShieldsConfig {
+        enabled: cfg.subgrid_shields && !cfg.severed_drag,
+        grain_diameter: D_GRAIN,
+        grain_density: RHO_S,
+        bulk_density: RHO_B,
+        parcel_spacing: cfg.spacing,
+        gas_viscosity: MU_GAS,
+        gravity: [0.0, 0.0, -cfg.g_acc],
+        static_friction: MU_S,
+        rate_scale: cfg.shields_rate_scale,
+        apply_cfd_reaction: false,
+        ..SubgridShieldsConfig::default()
+    };
+    let mut shields_scratch = SubgridShieldsScratch::default();
 
     // 1. Settle granular SPH bed under gravity to true hydrostatic equilibrium
     //    (damped equilibration followed by undamped verification ticks) before turning on the jet.
@@ -929,8 +957,9 @@ fn main() {
         .or_else(|_| std::env::var("HOSTNAME"))
         .unwrap_or_else(|_| "unknown".to_string());
     println!(
-        "bench_metzger_scour host={} tag={} turb={:?} ti={:.3} drag={:?} pgrad={} g={:.2} u_jet={:.1} grid={}x{}x{} sp={:.4} half_win={} severed={} n_free={} z0={:.5} couples={} sph/couple={}",
+        "bench_metzger_scour host={} tag={} turb={:?} ti={:.3} drag={:?} pgrad={} shields={} g={:.2} u_jet={:.1} grid={}x{}x{} sp={:.4} half_win={} severed={} n_free={} z0={:.5} couples={} sph/couple={}",
         host, cfg.tag, cfg.turbulence, cfg.ti, cfg.drag_law, cfg.include_pressure_grad,
+        shields_cfg.enabled,
         cfg.g_acc, cfg.u_jet, cfg.nx, ny, cfg.nz, cfg.spacing,
         cfg.half_window, cfg.severed_drag, m0.n_free, z0_bed, n_couples, sph_per_couple
     );
@@ -996,6 +1025,13 @@ fn main() {
         // Import CFD forces -> SPH
         parent.run();
 
+        // Optional sub-grid grain-scale Shields surface-erosion closure
+        let shields_diag = if shields_cfg.enabled {
+            apply_subgrid_shields_step(&mut parent, &shields_cfg, cfg.couple_dt, &mut shields_scratch)
+        } else {
+            SubgridShieldsDiagnostics::default()
+        };
+
         // Measure & record
         let m = measure_crater(&parent, cfg.spacing, cfg.half_window, z0_bed);
         let rel_mass_err = (m.mass_free_kg - m_init).abs() / m_init.max(1e-30);
@@ -1037,7 +1073,7 @@ fn main() {
         if k <= 5 || k % 25 == 0 || k == n_couples {
             let (w_bed, p_stag, max_mut) = measure_jet_diagnostics(&parent);
             println!(
-                "  k={k:4}/{n_couples} t={t_sim:6.3}s d={:5.2}cm W={:5.2}cm V={:6.2}cm3 eroded={:4}/{} umax={:5.1}m/s w_bed={:4.1}m/s p_stag={:5.0}Pa mut/mu={:5.0} vsph={:5.2}m/s qs_steps={} mass_err={:.2e} wall={:.1}s",
+                "  k={k:4}/{n_couples} t={t_sim:6.3}s d={:5.2}cm W={:5.2}cm V={:6.2}cm3 eroded={:4}/{} umax={:5.1}m/s w_bed={:4.1}m/s p_stag={:5.0}Pa mut/mu={:5.0} vsph={:5.2}m/s qs_steps={} mass_err={:.2e} wall={:.1}s{}",
                 m.depth_m * 100.0,
                 m.width_m * 100.0,
                 m.volume_m3 * 1e6,
@@ -1050,7 +1086,20 @@ fn main() {
                 vmax_sph,
                 report.substeps,
                 rel_mass_err,
-                wall_s
+                wall_s,
+                if shields_cfg.enabled {
+                    format!(
+                        " shields[surf={} ero={} det={} tau_max={:.2}Pa tau_cr={:.2}Pa ve={:.3}m/s]",
+                        shields_diag.n_surface,
+                        shields_diag.n_eroding,
+                        shields_diag.n_detaching,
+                        shields_diag.max_tau_b,
+                        shields_diag.min_tau_cr,
+                        shields_diag.max_v_e,
+                    )
+                } else {
+                    String::new()
+                }
             );
         }
 

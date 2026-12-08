@@ -79,6 +79,14 @@ pub use settle::{
     settle_sph_bed_hydrostatic, settle_sph_bed_hydrostatic_with_config, HydrostaticSettleConfig,
     HydrostaticSettleStats,
 };
+pub mod shields_erosion;
+pub use shields_erosion::{
+    apply_subgrid_shields_step, bed_shear_stress_rough_wall, compute_porosity_gradient,
+    evaluate_subgrid_shields_erosion, grain_scale_recession_velocity,
+    register_sph_subgrid_erosion_data, slope_adjusted_shields_tau_cr, ShieldsErosionLaw,
+    SphSubgridErosionData, SubgridShieldsConfig, SubgridShieldsDiagnostics, SubgridShieldsScratch,
+    VON_KARMAN_KAPPA,
+};
 pub mod turbulence;
 pub use turbulence::{
     assemble_volume_averaged_viscous_soa, clamp_porous_bed_eddy_viscosity,
