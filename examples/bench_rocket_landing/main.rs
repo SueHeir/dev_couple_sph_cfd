@@ -141,6 +141,7 @@ struct RocketArgs {
     spacing: f64,
     t_end: f64,
     dt_sph: f64,
+    bulk_modulus: f64,
     couple_dt: f64,
     cfd_substeps: usize,
     cfd_init_substeps: usize,
@@ -166,6 +167,7 @@ impl Default for RocketArgs {
             spacing: 0.036,
             t_end: 0.85,
             dt_sph: 3.0e-4,
+            bulk_modulus: BULK_MODULUS,
             couple_dt: 0.005,
             cfd_substeps: 25,
             cfd_init_substeps: 100,
@@ -208,6 +210,11 @@ fn parse_rocket_args() -> RocketArgs {
         "--g" => {
             *i += 1;
             cfg.g_acc = args[*i].parse().expect("--g");
+            true
+        }
+        "--bulk-modulus" => {
+            *i += 1;
+            cfg.bulk_modulus = args[*i].parse().expect("--bulk-modulus");
             true
         }
         "--x-offset" => {
@@ -347,7 +354,7 @@ fn build_sph_lander_app(cfg: &RocketArgs, x_off: f64, decomp: [i32; 3], z_pad0: 
          [neighbor]\nnewton=false\nskin_fraction=1.2\nbin_size={bin}\n\
          [gravity]\ngx=0.0\ngy=0.0\ngz=-{g}\n\
          [sph]\n[[sph.materials]]\nname=\"regolith\"\nmu_s={MU_S}\nmu_2={MU_2}\ni0={I0_RHEO}\n\
-         rho_s={RHO_S}\nrho_c={RHO_B}\nbulk_modulus={BULK_MODULUS}\npoisson=0.3\nd={D_GRAIN}\nrestitution=0.7\n\
+         rho_s={RHO_S}\nrho_c={RHO_B}\nbulk_modulus={k_bulk}\npoisson=0.3\nd={D_GRAIN}\nrestitution=0.7\n\
          [[sph.insert]]\nmaterial=\"regolith\"\nregion_min=[-{HALF_XY},-{HALF_XY},{floor_lo}]\n\
          region_max=[{HALF_XY},{HALF_XY},-{H_BED}]\nspacing={sp}\nfrozen=true\n\
          [[sph.insert]]\nmaterial=\"regolith\"\nregion_min=[-{HALF_XY},-{HALF_XY},-{H_BED}]\n\
@@ -359,6 +366,7 @@ fn build_sph_lander_app(cfg: &RocketArgs, x_off: f64, decomp: [i32; 3], z_pad0: 
         decomp[1],
         decomp[2],
         g = cfg.g_acc,
+        k_bulk = cfg.bulk_modulus,
         dt = cfg.dt_sph,
     );
 
@@ -390,6 +398,11 @@ fn rocket_crater_config(spacing: f64, x_center: f64, account_partial_erosion: bo
     c.dep_cut_spacing_frac = 0.35;
     c.use_tent_kernel = true;
     c.account_partial_erosion = account_partial_erosion;
+    // Restrict volume/radius integration to the crater footprint inside the
+    // footpad circle (r <= 0.45 m, well outside the R ~ 0.24 m crater and
+    // strictly inside the [-0.60, 0.60]^2 domain margin) so outer boundary
+    // column truncation cannot inflate crater volume.
+    c.r_volume_max = Some(0.45);
     c
 }
 
@@ -780,7 +793,8 @@ fn run_landing_simulation(cfg: &RocketArgs, two_way: bool, severed: bool) {
     // the bed's acoustic period T_ac = 4 * H_bed / sqrt(K / rho_b), followed by an
     // undamped quarter-period verification window so both Mars and Earth-1g beds
     // compress cleanly to hydrostatic equilibrium without overdamped elastic rebound.
-    let settle_cfg = HydrostaticSettleConfig::for_bed(H_BED, BULK_MODULUS, RHO_B, cfg.dt_sph);
+    let settle_cfg =
+        HydrostaticSettleConfig::for_bed(H_BED, cfg.bulk_modulus, RHO_B, cfg.dt_sph);
     let settle_stats = settle_sph_bed_hydrostatic_with_config(&mut parent, settle_cfg);
     let z0_bed = measure_initial_bed_top_surface(&parent, &crater_cfg);
     let m0 = measure_crater(&parent, z0_bed, &crater_cfg);
