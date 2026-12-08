@@ -62,6 +62,14 @@ pub struct CraterConfig {
     pub account_partial_erosion: bool,
     /// Fallback solid fraction used only if `n_free == 0` in discrete-count mode.
     pub default_phi_fallback: f64,
+    /// Optional maximum radial distance from `(x_center, 0.0)` \[m\] included in
+    /// crater volume, equivalent radius, and outer-width integration.
+    ///
+    /// When `None` (default), all columns in `[x_lo, x_hi] × [y_lo, y_hi]` are
+    /// integrated (preserving existing behavior). Setting `Some(r_max)` restricts
+    /// integration to the crater footprint `r <= r_max`, preventing far-field
+    /// domain-edge column truncation or boundary noise from inflating `volume_m3`.
+    pub r_volume_max: Option<f64>,
     /// Name of the SPH sub-App inside [`SubApps`] (default `"sph"`).
     pub subapp_name: &'static str,
 }
@@ -97,6 +105,7 @@ impl CraterConfig {
             use_tent_kernel: false,
             account_partial_erosion: false,
             default_phi_fallback: 0.60,
+            r_volume_max: None,
             subapp_name: "sph",
         }
     }
@@ -437,12 +446,17 @@ pub fn measure_crater(parent: &App, z0_bed: f64, cfg: &CraterConfig) -> CraterMe
         let cy = cfg.y_lo + (iy as f64 + 0.5) * col_w;
         for ix in 0..nx_b {
             let cx = cfg.x_lo + (ix as f64 + 0.5) * col_w;
+            let dx = cx - cfg.x_center;
+            let r = (dx * dx + cy * cy).sqrt();
+            if let Some(r_max) = cfg.r_volume_max {
+                if r > r_max {
+                    continue;
+                }
+            }
             let dep = z0_bed - surf.z_bed[iy * nx_b + ix];
             if dep > dep_cut {
                 vol_raw += dep * col_w * col_w;
                 area_crater += col_w * col_w;
-                let dx = cx - cfg.x_center;
-                let r = (dx * dx + cy * cy).sqrt();
                 if r > r_outer {
                     r_outer = r;
                 }
@@ -574,5 +588,24 @@ mod tests {
         let m_tent = measure_crater(&parent, z0_surf, &cfg_disc);
         assert!(m_tent.depth_m > 0.008 && m_tent.depth_m < 0.020, "tent depth={}", m_tent.depth_m);
         assert!(m_tent.volume_m3 > 0.0);
+
+        // Footprint-restricted volume integration preserves an interior crater
+        // when r_volume_max encloses it, and shrinks volume when r_volume_max
+        // clips the outer rim.
+        let mut cfg_enclose = cfg_disc;
+        cfg_enclose.r_volume_max = Some(0.035);
+        let m_enclose = measure_crater(&parent, z0_surf, &cfg_enclose);
+        assert!(
+            (m_enclose.volume_m3 - m_tent.volume_m3).abs() < 1e-12,
+            "enclosing r_volume_max should preserve volume: {} vs {}",
+            m_enclose.volume_m3,
+            m_tent.volume_m3
+        );
+
+        let mut cfg_clip = cfg_disc;
+        cfg_clip.r_volume_max = Some(0.010);
+        let m_clip = measure_crater(&parent, z0_surf, &cfg_clip);
+        assert!(m_clip.volume_m3 > 0.0 && m_clip.volume_m3 < m_tent.volume_m3);
+        assert!(m_clip.width_m <= 0.020 + 1e-9);
     }
 }
