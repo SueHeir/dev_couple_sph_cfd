@@ -756,6 +756,7 @@ fn run_landing_simulation(cfg: &RocketArgs, two_way: bool, severed: bool) {
     }
     let mut parent = couple_sph_cfd_volfrac(sph, cfd, RHO_S, pcfg, 0, 0);
     let mut shields_scratch = SubgridShieldsScratch::default();
+    let mut porosity_scratch = PorosityRefreshScratch::default();
     let lander_cfg = VerticalLanderConfig::new(
         cfg.m_lander,
         cfg.g_acc,
@@ -873,9 +874,17 @@ fn run_landing_simulation(cfg: &RocketArgs, two_way: bool, severed: bool) {
         }
         if k > 0 {
             if shields_cfg.enabled && shields_cfg.partial_porosity_erosion {
-                refresh_porosity_preserve_intrinsic_partial_erosion(&parent, pcfg);
+                refresh_porosity_preserve_intrinsic_partial_erosion_with_scratch(
+                    &parent,
+                    pcfg,
+                    &mut porosity_scratch,
+                );
             } else {
-                refresh_porosity_preserve_intrinsic(&parent, pcfg);
+                refresh_porosity_preserve_intrinsic_with_scratch(
+                    &parent,
+                    pcfg,
+                    &mut porosity_scratch,
+                );
             }
         }
 

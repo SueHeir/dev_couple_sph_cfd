@@ -671,6 +671,7 @@ fn main() {
         cfg.common.nx, cfg.common.nx, cfg.common.nz, cfg.common.spacing, m0.n_free, z0_bed, n_couples, sph_per_couple
     );
 
+    let mut porosity_scratch = PorosityRefreshScratch::default();
     let mut t_sim = 0.0;
     for k in 0..=n_couples {
         if t_wall0.elapsed().as_secs_f64() > cfg.common.max_secs {
@@ -683,7 +684,11 @@ fn main() {
 
         // Preserve intrinsic gas state U_intr = U_eps / eps across porosity updates
         if k > 0 {
-            refresh_porosity_preserve_intrinsic(&parent, pcfg);
+            refresh_porosity_preserve_intrinsic_with_scratch(
+                &parent,
+                pcfg,
+                &mut porosity_scratch,
+            );
         }
 
         // Advance compressible CFD to quasi-steady state for current crater geometry
