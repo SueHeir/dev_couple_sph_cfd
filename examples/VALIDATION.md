@@ -755,3 +755,30 @@ on **`Elizabeths-Mac-Mini`** / **`Elizabeths-Mac-Mini-2`** (`aarch64-apple-darwi
   (`2.7×` deep) and RANS SST (sub-threshold at 1 g, accurate at Lunar/Mars) bracket the
   1-g experiment and quantify the Pope round-jet correction + grain-scale surface-erosion
   gap. All plots, `results_summary.json`, and `metzger_scour_comparison.mp4` regenerated.
+
+## Addendum (2026-12-08): Sub-grid grain-scale Shields surface-erosion closure (`sph_cfd::volfrac::shields_erosion`)
+
+Added an application-neutral, continuum-regime SPH sub-grid grain-scale Shields shear-stress
+surface-erosion closure (`crates/sph_cfd/src/volfrac/shields_erosion.rs`, never DEM) bridging
+coarse SPH parcel yield (`~200–300 Pa` at `sp = 4 mm`, 1 g) and grain-scale saltation
+(`τ_cr ≈ 0.22 Pa` at `d_p = 275 µm`, Soulsby & Whitehouse 1997 + Van Rijn 1984 pick-up law,
+migration-safe `SphSubgridErosionData` SoA column).
+
+- **Analytical unit tests (`Elizabeths-Mac-Mini`, `aarch64-apple-darwin`, `cargo test --release --workspace`):**
+  **41/41 PASS**, including 7 new `shields_erosion` tests covering Soulsby–Whitehouse threshold,
+  exact sub-threshold silence, Van Rijn gravity scaling, rough-wall log-law limits, Chiew–Parker
+  slope correction, exposed-surface selectivity + Newton's-3rd-law momentum conservation
+  (`< 1e-13`), parcel-spacing invariance (`< 1e-12`), and airborne progress reset.
+- **1-g `bench_metzger_scour` check (`--subgrid-shields`, uncalibrated `rate_scale = 1.0`, `32×32×36` RANS SST, `Elizabeths-Mac-Mini-2`, `aarch64-apple-darwin`, unchanged pass bands):**
+  - Bridges the 1-g coarse-parcel yield barrier: `d_max` increases from `0.066 cm` (baseline) to
+    **`0.963 cm`** (`d(0.965 s) = 0.822 cm` vs Zenodo 1-g `1.031 cm`, `[0.965, 1.077] cm`),
+    `W = 7.65 cm`, `V = 4.70 cm³`, `eroded_max = 136/7500`.
+  - **Gate 6 (Mass conservation — PASS):** bit-exact **`0.000e0`** across all 3 runs (`sp = 4.0 mm`, `sp = 3.3 mm`, severed-drag control).
+  - **Gate 7 (Severed-drag control — PASS):** `d_max = 0.000 cm`, `0/7500` eroded, `mass_err = 0.000e0`.
+  - **Gates 1–3 (1-g depth envelope / log fit / volume rate — FAIL, honest):** `3.5%` in Zenodo
+    scatter (rel RMSE `0.740` vs baseline `0.984`), `R² = 0.298`, `dV/dt = 4.19 cm³/s` vs
+    `1.15 ± 0.12 cm³/s`. Remaining gap is cleanly attributed to (a) `sp / v_e` parcel-layer
+    incubation lag (`sp = 3.3 mm` shifts onset earlier to `t = 0.375 s`), (b) Pope (1978) SST
+    round-jet over-decay (`τ_max ≈ 0.35–0.41 Pa`), and (c) lateral scour over-expansion without
+    two-way CFD wall-jet momentum extraction during RK substeps.
+  - Committed plot: [`crater_1g_subgrid_shields.png`](bench_metzger_scour/plots/crater_1g_subgrid_shields.png).
