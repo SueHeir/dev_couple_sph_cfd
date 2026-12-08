@@ -723,13 +723,13 @@ pub fn evaluate_subgrid_shields_erosion(
         // Under continuous partial-parcel porosity erosion, a fully eroded parcel (`ξ >= 1`)
         // whose own intact porosity dropped to 0 only resets once it has actually been swept
         // into motion (`|v| > 0.2 m/s`), preventing stationary oscillation.
-        if eps > cfg.eps_surf_max {
-            if !cfg.partial_porosity_erosion || xi_cur < 1.0 || v_mag > 0.2 {
-                if idx < progress.len() {
-                    progress[idx] = 0.0;
-                }
-                continue;
+        if eps > cfg.eps_surf_max
+            && (!cfg.partial_porosity_erosion || xi_cur < 1.0 || v_mag > 0.2)
+        {
+            if idx < progress.len() {
+                progress[idx] = 0.0;
             }
+            continue;
         }
 
         // Deep interior bed parcels are shielded from surface shear.
@@ -3293,14 +3293,19 @@ mod tests {
             );
 
             let mut rhs_mom = [0.0; 3];
-            for c in 0..mesh_p.n_cells_total() {
+            for (c, rhs) in state_p
+                .rhs
+                .iter()
+                .enumerate()
+                .take(mesh_p.n_cells_total())
+            {
                 if !mesh_p.is_local_cell(c) {
                     continue;
                 }
                 let vol = mesh_p.cell_volume(c);
-                rhs_mom[0] += vol * state_p.rhs[c].rho_u;
-                rhs_mom[1] += vol * state_p.rhs[c].rho_v;
-                rhs_mom[2] += vol * state_p.rhs[c].rho_w;
+                rhs_mom[0] += vol * rhs.rho_u;
+                rhs_mom[1] += vol * rhs.rho_v;
+                rhs_mom[2] += vol * rhs.rho_w;
             }
             for d in 0..3 {
                 let err = (rhs_mom[d] + diag_p.total_sph_force[d]).abs();
