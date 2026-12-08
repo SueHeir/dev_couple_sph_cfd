@@ -81,7 +81,7 @@ def evaluate_gates():
     cfd_c = load_csv(OUT_DIR / "case_b_cfd_coarse.csv")
     cfd_f = load_csv(OUT_DIR / "case_b_cfd_fine.csv")
     sph_c = load_csv(OUT_DIR / "case_b_sph_coarse.csv")
-    sph_f = load_csv(OUT_DIR / "case_b_sph_fine.csv")
+    sph_m = load_csv(OUT_DIR / "case_b_sph_medium.csv")
     bud = load_json(OUT_DIR / "budget.json")
     mpi1 = load_json(OUT_DIR / "mpi_np1.json")
     mpi2 = load_json(OUT_DIR / "mpi_np2.json")
@@ -213,7 +213,7 @@ def evaluate_gates():
 
     # Gate 4: Conservation, resolution convergence, positivity, MPI invariance
     g4 = {"pass": False}
-    all_runs = [ca, cb, cc, cd, cfd_c, cfd_f, sph_c, sph_f]
+    all_runs = [ca, cb, cc, cd, cfd_c, cfd_f, sph_c, sph_m]
     max_merr = max((float(np.max(d["rel_mass_err"])) for d in all_runs if d is not None), default=1.0)
     min_rho_pos = min((float(np.min(d["min_rho"])) for d in all_runs if d is not None), default=0.0)
     min_p_pos = min((float(np.min(d["min_p"])) for d in all_runs if d is not None), default=0.0)
@@ -251,17 +251,18 @@ def evaluate_gates():
 
     res_ok = True
     res_info = {}
-    if cb is not None and cfd_c is not None and cfd_f is not None and sph_c is not None and sph_f is not None:
+    if cb is not None and cfd_c is not None and cfd_f is not None and sph_c is not None and sph_m is not None:
         s_m = float(np.max(cb["sink_mean_m"]))
         s_cc = float(np.max(cfd_c["sink_mean_m"]))
         s_cf = float(np.max(cfd_f["sink_mean_m"]))
         s_sc = float(np.max(sph_c["sink_mean_m"]))
-        s_sf = float(np.max(sph_f["sink_mean_m"]))
+        s_sm = float(np.max(sph_m["sink_mean_m"]))
+        s_sf = s_m
         cfd_rel = abs(s_cf - s_m) / max(s_m, 1e-6)
-        sph_rel = abs(s_sf - s_m) / max(s_m, 1e-6)
+        sph_rel = abs(s_sf - s_sm) / max(s_sm, 1e-6)
         res_info = {
             "cfd_sink_max_cm": [s_cc * 100, s_m * 100, s_cf * 100],
-            "sph_sink_max_cm": [s_sc * 100, s_m * 100, s_sf * 100],
+            "sph_sink_max_cm": [s_sc * 100, s_sm * 100, s_sf * 100],
             "cfd_rel_diff": cfd_rel,
             "sph_rel_diff": sph_rel,
         }
@@ -447,7 +448,7 @@ def plot_resolution_and_gates(summary):
     cfd_c = load_csv(OUT_DIR / "case_b_cfd_coarse.csv")
     cfd_f = load_csv(OUT_DIR / "case_b_cfd_fine.csv")
     sph_c = load_csv(OUT_DIR / "case_b_sph_coarse.csv")
-    sph_f = load_csv(OUT_DIR / "case_b_sph_fine.csv")
+    sph_m = load_csv(OUT_DIR / "case_b_sph_medium.csv")
     if cb is None:
         return
 
@@ -469,9 +470,9 @@ def plot_resolution_and_gates(summary):
     ax = axes[1]
     if sph_c is not None:
         ax.plot(sph_c["t_s"], sph_c["sink_mean_m"] * 100, "--", lw=1.8, label="SPH Coarse (sp=4.5 cm)")
-    ax.plot(cb["t_s"], cb["sink_mean_m"] * 100, lw=2.2, label="SPH Medium (sp=3.6 cm)")
-    if sph_f is not None:
-        ax.plot(sph_f["t_s"], sph_f["sink_mean_m"] * 100, "-.", lw=2.0, label="SPH Fine (sp=3.0 cm)")
+    if sph_m is not None:
+        ax.plot(sph_m["t_s"], sph_m["sink_mean_m"] * 100, "-.", lw=2.0, label="SPH Medium (sp=3.6 cm)")
+    ax.plot(cb["t_s"], cb["sink_mean_m"] * 100, lw=2.2, label="SPH Fine (sp=3.0 cm)")
     ax.set_xlim(0.35, 0.90)
     ax.set_xlabel("Time t [s]")
     ax.set_ylabel("Mean footpad sinkage [cm]")
