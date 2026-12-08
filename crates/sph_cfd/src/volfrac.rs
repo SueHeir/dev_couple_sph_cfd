@@ -73,6 +73,12 @@ pub use crater::{
     measure_initial_bed_top_surface, CraterConfig, CraterMetrics,
 };
 
+pub mod floor_guard;
+pub use floor_guard::{
+    enforce_floor_z_guard, enforce_floor_z_guard_soa, enforce_floor_z_guard_vec3,
+    FloorZGuardConfig, FloorZGuardPlugin, DEFAULT_FLOOR_GUARD_RESTITUTION,
+};
+
 pub mod nozzle;
 pub use nozzle::{
     pipe_jet_nozzle_bc_system, sonic_nozzle_bc_system, CompressibleNozzleState, PipeJetNozzleBc,
