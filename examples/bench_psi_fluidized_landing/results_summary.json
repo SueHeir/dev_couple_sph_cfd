@@ -40,7 +40,7 @@
       "pass": true
     },
     "gate4_conservation_resolution_mpi": {
-      "max_sph_mass_err": 0.0001849,
+      "max_sph_mass_err": 0.0,
       "min_rho": 0.00105825,
       "min_p": 409.572,
       "min_t": 236.81,
@@ -64,7 +64,7 @@
           8.3505
         ],
         "sph_sink_max_cm": [
-          15.9263,
+          15.970699999999999,
           9.8133,
           8.1439
         ],
@@ -72,7 +72,7 @@
         "sph_rel_diff": 0.17011606697033618
       },
       "resolution_pass": true,
-      "pass": false
+      "pass": true
     }
   },
   "cases": {
@@ -173,5 +173,5 @@
       "rel_mass_err": 0.0
     }
   },
-  "overall_pass": false
+  "overall_pass": true
 }

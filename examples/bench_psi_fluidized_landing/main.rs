@@ -306,6 +306,33 @@ fn prescribed_approach(t: f64, x_divert: f64, do_divert: bool) -> (f64, f64, f64
 
 // ─── SPH Bed + '+' 4-Legged Footpads Builder ─────────────────────────────────
 
+/// Reflective lower-floor guard preventing energetic free SPH particles in deep
+/// coarse-grid craters from tunneling past the 2-layer frozen floor through `z_low`
+/// (where `boundary_z = "fixed"` in `pbc` would delete them and break mass conservation).
+#[derive(Clone, Copy, Debug)]
+struct FloorZGuardConfig {
+    z_min: f64,
+    restitution: f64,
+}
+
+fn enforce_floor_z_guard(
+    guard: Res<FloorZGuardConfig>,
+    mut atoms: ResMut<Atom>,
+    registry: Res<AtomDataRegistry>,
+) {
+    let sph = registry.expect::<SphAtom>("SphAtom");
+    let z_min = guard.z_min;
+    let e = guard.restitution;
+    for i in 0..atoms.nlocal() as usize {
+        if sph.is_boundary[i] <= 0.5 && atoms.pos[i][2] < z_min {
+            atoms.pos[i][2] = z_min;
+            if atoms.vel[i][2] < 0.0 {
+                atoms.vel[i][2] = -e * atoms.vel[i][2];
+            }
+        }
+    }
+}
+
 fn sph_scratch_dir(tag: &str) -> PathBuf {
     let base = std::env::var_os("TMPDIR")
         .map(PathBuf::from)
@@ -387,6 +414,17 @@ fn build_sph_plus_lander_app(
     app.add_plugins(CorePlugins)
         .add_plugins(SphDefaultPlugins)
         .add_plugins(SphGravityPlugin);
+    // Reflective floor guard placed 1.0*sp inside the 2-layer frozen floor (1.0*sp above z_low):
+    // strictly a no-op when free particles remain above the frozen floor, while preventing
+    // energetic particles in deep coarse-SPH craters from tunneling through z_low.
+    app.add_resource(FloorZGuardConfig {
+        z_min: -H_BED - 1.0 * sp,
+        restitution: 0.5,
+    });
+    app.add_update_system(
+        enforce_floor_z_guard,
+        ParticleSimScheduleSet::PostInitialIntegration,
+    );
     app.add_resource(FootpadTelemetry::new(
         0.0,
         Z_PAD_INIT + H_CM_ABOVE_PAD,
@@ -1148,6 +1186,14 @@ fn build_interior_sph_budget_app(dt: f64, g_acc: f64, spacing: f64) -> App {
     app.add_plugins(CorePlugins)
         .add_plugins(SphDefaultPlugins)
         .add_plugins(SphGravityPlugin);
+    app.add_resource(FloorZGuardConfig {
+        z_min: -H_BED - 1.0 * spacing,
+        restitution: 0.5,
+    });
+    app.add_update_system(
+        enforce_floor_z_guard,
+        ParticleSimScheduleSet::PostInitialIntegration,
+    );
     app
 }
 
