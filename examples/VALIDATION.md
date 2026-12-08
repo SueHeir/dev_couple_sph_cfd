@@ -818,3 +818,37 @@ and `dev_soil_sph/examples/defluidization` to live two-way CFD-plume fluidizatio
   - **Gate 3 (Asymmetric fluidized-rim tilt — HONEST FAIL on medium-grid ratio):** Case C ($+12\text{ cm}$ rim divert) yields $\Delta z_{\max} = 4.58\text{ cm}$ ($13.47\text{ cm}$ crater pad vs $8.88\text{ cm}$ firm rim) and $\theta_{\max} = -5.98^\circ$ (tip-over margin $0.766$ vs $\theta_{\text{tip}} = 25.56^\circ$), missing the strict $3\times$/$5\times$ ratio vs medium-grid `sp = 3.6 cm` Case B ($1.90\text{ cm}$, $2.47^\circ$ lattice drift; fine SPH `sp = 3.0 cm` Case B has $0.00^\circ$ / $0.00\text{ cm}$).
   - **Gate 4 (Conservation, positivity, resolution & MPI — HONEST FAIL on CFD `25%` band):** Bit-exact SPH mass conservation `0.000e0` across all 8 runs, coupled gas budget closure $\le 1.07\times 10^{-13}$, drag-pair symmetry $3.63\times 10^{-15}$, $0$ NaNs, MPI 1/2/4-rank invariance **`2.03e-12`**, and SPH convergence **`10.97%`** (`[26.18, 13.58, 12.09] cm`) all **PASS**; CFD grid convergence (`18/24/30`, `[8.57, 13.58, 9.63] cm`) is **`29.09%`** vs `25%` due to Cartesian circular-nozzle staircasing.
 - **Required 1080p H.264 MP4 (< 15 MB):** [`plots/psi_fluidized_landing_1080p.mp4`](bench_psi_fluidized_landing/plots/psi_fluidized_landing_1080p.mp4) (`2.31 MB`, side-by-side Dry vs Live Plume $y = 0$ slice + synchronized telemetry + Case C asymmetric tilt clip).
+
+## Addendum (2026-12-08): Two-way `PostFlux` RK-stage Shields momentum sink (`SubgridShieldsSinkPlugin`)
+
+Wired `apply_cfd_reaction = true` for `sph_cfd::volfrac::shields_erosion` into a reusable
+`MeshScheduleSet::PostFlux` RK-stage momentum + work sink plugin (`SubgridShieldsSinkPlugin`,
+serial + `mpi-routing` via `MpiCouplingBuffers`, buffered scatter + point-implicit tangential
+limiting so stiff sinks never reverse wall-jet velocity while recovering exact steady-state
+`-F_ero`).
+
+- **Unit & MPI invariance verification (`Elizabeths-Mac-Mini`, `aarch64-apple-darwin`):**
+  - `cargo test --release --workspace`: **46/46 PASS** (including new tests for point-implicit
+    non-reversal + `< 1e-13` Newton's-3rd-law conservation and live TVD-RK3 `PostFlux` momentum
+    extraction + `apply_cfd_reaction = false` negative control).
+  - 1/2/4/8-rank MPI decomposition invariance (`crates/sph_cfd/tests/mpi_shields_sink.rs` under
+    `mpirun -np 1/2/4/8`, where `2×2×2` cuts directly along `z = 0` between `p.pos` and
+    `pos_ref = p.pos + z_ref n̂`): **PASS** across all ranks with max relative drift `4.5e-15`
+    in global gas momentum and `1.9e-15` in stage-weighted forces, plus `< 1e-13` Newton's 3rd law.
+- **1-g `bench_metzger_scour` two-way RK-sink sweep (`Elizabeths-Mac-Mini`, `aarch64-apple-darwin`, unchanged pass bands):**
+  - **`sp = 4.0 mm` (`t = 1.000 s`):** Two-way wall-jet momentum extraction bounds late-time
+    lateral scour width **`W_end = 3.54 cm`** (**-53.8%** vs one-way `7.65 cm`) and volume
+    **`V_end = 2.55 cm³`** (**-45.6%** vs `4.70 cm³`, `eroded_max = 96/7500` vs `136/7500`)
+    while maintaining `d_end = 0.838 cm` (`d_max = 0.869 cm`) and bit-exact mass conservation
+    (`0.000e0`).
+  - **Refined `sp = 3.3 mm` (`t = 0.600 s`):** `d_max = 0.789 cm`, `W_end = 5.41 cm`,
+    `V_end = 1.78 cm³`, `mass_err = 0.000e0`; improves Gate 1 rel RMSE (`0.818 → 0.643`),
+    `R²` (`0.202 → 0.551`), and `dV/dt` (`4.74 → 3.53 cm³/s`).
+  - **Gate 6 (Mass conservation — PASS):** `0.000e0` across all 3 runs (`sp = 4.0 mm`,
+    `sp = 3.3 mm`, severed-drag control).
+  - **Gate 7 (Severed-drag control — PASS):** `d_max = 0.000 cm`, `0/7500` eroded, `mass_err = 0.000e0`.
+  - **Gates 1–3 (1-g depth / log fit / volume rate — FAIL, honest):** Discrete `4 mm`
+    parcel-layer detachment/slumping (`W_max = 9.19 cm` transient burst near `t = 0.90 s`,
+    `dV/dt = 4.74 cm³/s`) and `sp / v_e` incubation lag remain the limiting factors.
+  - Regenerated comparison plot via `examples/bench_metzger_scour/sweep.py`:
+    [`crater_1g_subgrid_shields.png`](bench_metzger_scour/plots/crater_1g_subgrid_shields.png).
