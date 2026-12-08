@@ -35,9 +35,9 @@
       },
       "f_pad_max_n": 469.1388,
       "f_pad_post_td_max_n": 469.1388,
-      "dvdt_earth_m3s": 0.027661358333333337,
-      "d_at_td_earth_m": 0.157787,
-      "gravity_exponent_p": -0.8655676906933655,
+      "dvdt_earth_m3s": 0.028222698333333334,
+      "d_at_td_earth_m": 0.202337,
+      "gravity_exponent_p": -0.8447918373378493,
       "pass": true
     },
     "gate3_convergence": {
@@ -45,34 +45,34 @@
       "t_cmp_sph_s": 0.85,
       "n_eroded_t0_max": 0,
       "cfd_d_cm": [
-        32.5116,
+        35.5055,
         34.0161,
-        32.3021
+        39.440999999999995
       ],
       "cfd_r_cm": [
-        21.5429,
+        23.4071,
         29.279500000000002,
-        24.6151
+        24.875600000000002
       ],
       "sph_d_cm": [
-        35.7997,
+        35.8882,
         34.0161,
-        26.309700000000003
+        38.7314
       ],
       "sph_r_cm": [
-        27.4839,
+        18.5049,
         29.279500000000002,
-        28.0681
+        28.385199999999998
       ],
-      "cfd_rel_diff_d": 0.05038790455108019,
-      "cfd_rel_diff_r": 0.15930599907785314,
-      "sph_rel_diff_d": 0.2265515447097109,
-      "sph_rel_diff_r": 0.041373657337044734,
+      "cfd_rel_diff_d": 0.15948036371012547,
+      "cfd_rel_diff_r": 0.15040898922454282,
+      "sph_rel_diff_d": 0.13861965363460244,
+      "sph_rel_diff_r": 0.03054355436397491,
       "pass": true
     },
     "gate4_positivity": {
       "n_runs_checked": 10,
-      "min_rho": 0.000941553,
+      "min_rho": 0.000907075,
       "min_p": 327.353,
       "min_t": 12.05,
       "pass": true
@@ -118,14 +118,14 @@
     "stage_b_twoway_offset": {
       "v_at_td_ms": -0.46667,
       "v_peak_down_ms": -0.46667,
-      "v_peak_up_ms": 0.10547,
-      "v_final_ms": -0.00416,
-      "f_pad_max_n": 369.2975,
-      "f_pad_final_n": 128.1183,
+      "v_peak_up_ms": 0.11001,
+      "v_final_ms": -0.01456,
+      "f_pad_max_n": 327.1406,
+      "f_pad_final_n": 119.7139,
       "lander_weight_n": 130.55,
-      "z_pad_min_m": -0.01462,
-      "z_pad_final_m": -0.01363,
-      "d_final_m": 0.332697,
+      "z_pad_min_m": -0.02031,
+      "z_pad_final_m": -0.02031,
+      "d_final_m": 0.337892,
       "pass": true
     },
     "partial_erosion_opt_in": {
