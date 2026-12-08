@@ -182,7 +182,7 @@ impl Default for FluidizedArgs {
             g_acc: 3.73,
             nx: 24,
             nz: 32,
-            spacing: 0.036,
+            spacing: 0.030,
             t_end: 0.90,
             t_meco: T_MECO_DEFAULT,
             dt_sph: 3.0e-4,

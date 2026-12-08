@@ -852,3 +852,22 @@ limiting so stiff sinks never reverse wall-jet velocity while recovering exact s
     `dV/dt = 4.74 cm³/s`) and `sp / v_e` incubation lag remain the limiting factors.
   - Regenerated comparison plot via `examples/bench_metzger_scour/sweep.py`:
     [`crater_1g_subgrid_shields.png`](bench_metzger_scour/plots/crater_1g_subgrid_shields.png).
+
+## Addendum (2026-12-08): `bench_psi_fluidized_landing` — Sub-cell `MovingNozzle` Flux Weighting & Fine SPH `sp = 3.0 cm` Campaign
+
+Bumped `dev_field_efvm` in `Cargo.lock` (`11fb9ac9 → 0de19d05`) to adopt exact sub-cell
+area-preserving circular nozzle flux weighting in `MovingNozzle` (enabled by default) and
+re-ran the full `examples/bench_psi_fluidized_landing` campaign on Apple Silicon Mac minis
+(`Elizabeths-Mac-Mini` and `Elizabeths-Mac-Mini-2`, `aarch64-apple-darwin`) at fine SPH
+`sp = 3.0 cm` (24,064 particles) without widening any pass band:
+
+- **Gate 1 (Direct $y = 0$ footpad–SPH contact — PASS):** Dry Case A $F_{\text{tot,max}} = 317.6\text{ N} > mg$ ($130.6\text{ N}$), $F_{y=0,\max} = 158.8\text{ N}$, local $y = 0$ disp $1.76\text{ cm}$; Plume Case B $F_{y=0,\max} = 93.9\text{ N}$, disp $18.39\text{ cm}$.
+- **Gate 2 (Fluidized bearing drop, post-MECO recovery & Case D bridge — PASS):** Live plume Case B sinks **$8.14\text{ cm}$** vs dry Case A **$1.13\text{ cm}$** (**$7.20\times$**, $+7.01\text{ cm}$), $\rho/\rho_c: 1.002 \to 0.912 \to 0.993$, enduring-contact fraction $100\% \to 34.4\% \to 85.7\%$, $v_{z,\text{end}} = +0.005\text{ m/s}$, $F_{\text{end}} = 137.5\text{ N}$; Case D pre-fluidized control sinks **$12.59\text{ cm}$** with contact handoff $0.0\% \to 100.0\%$.
+- **Gate 3 (Asymmetric fluidized-rim tilt — PASS, upgraded from HONEST FAIL):** Symmetric Case B at `sp = 3.0 cm` recovers exact **$0.00^\circ$ / $0.00\text{ cm}$** pitch drift (down from $2.47^\circ$ / $1.90\text{ cm}$), while Case C ($+12\text{ cm}$ rim divert) yields $\Delta z_{\max} = \mathbf{8.37\text{ cm}}$ ($11.41\text{ cm}$ crater pad vs $3.04\text{ cm}$ firm rim) and $\theta_{\max} = \mathbf{-10.97^\circ}$ (tip margin $0.571$).
+- **Gate 4 (Conservation, positivity, resolution & MPI — HONEST FAIL on coarsest-SPH floor leak; CFD & SPH resolution PASS):**
+  - **CFD grid convergence (`18/24/30`, `sp = 3.0 cm`) — PASS:** Monotonic **`[6.77, 8.14, 8.35] cm`**, fine-to-medium diff **`2.54%`** (down **11.5×** from `29.09%`, well inside the `25%` band).
+  - **SPH resolution convergence (`4.5/3.6/3.0 cm`, `24×24×32`) — PASS:** Monotonic **`[15.93, 9.81, 8.14] cm`**, fine-to-medium diff **`17.01%`** ($\le 25\%$).
+  - **Gas budget & drag symmetry — PASS:** `gas_mass = 1.04e-13`, `gas_mom = 7.94e-15`, `gas_energy = 2.22e-16`, `drag_sym = 2.98e-15`, `n_covered = 24, n_fresh = 24`, $0$ NaNs.
+  - **MPI 1/2/4-rank invariance — PASS:** **`2.30e-12`** ($\le 10^{-11}$).
+  - **SPH mass conservation — HONEST FAIL (`1.849e-4` vs `1e-12`):** Bit-exact `0.000e0` across all 7 runs at `sp = 3.0–3.6 cm` plus `budget`, while the coarsest `sp = 4.5 cm` run (`5,408` free particles) excavates to $d = 35.78\text{ cm}$ on the $40\text{ cm}$ bed and leaks 1 particle through the 2-layer fixed bottom floor (`z_low = -0.49 m`).
+- **Updated plots & 1080p H.264 MP4 (< 15 MB):** [`plots/psi_fluidized_landing_1080p.mp4`](bench_psi_fluidized_landing/plots/psi_fluidized_landing_1080p.mp4) (`2.09 MB`), [`four_case_bearing_comparison.png`](bench_psi_fluidized_landing/plots/four_case_bearing_comparison.png), [`case_c_asymmetric_tilt.png`](bench_psi_fluidized_landing/plots/case_c_asymmetric_tilt.png), [`resolution_conservation_mpi.png`](bench_psi_fluidized_landing/plots/resolution_conservation_mpi.png), [`psi_fluidized_keyframes.png`](bench_psi_fluidized_landing/plots/psi_fluidized_keyframes.png).
