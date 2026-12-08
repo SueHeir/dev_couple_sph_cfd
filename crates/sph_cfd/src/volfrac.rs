@@ -92,12 +92,19 @@ pub use settle::{
     HydrostaticSettleStats,
 };
 pub mod shields_erosion;
+#[cfg(feature = "mpi-routing")]
 pub use shields_erosion::{
-    apply_subgrid_shields_step, bed_shear_stress_rough_wall, compute_porosity_gradient,
-    evaluate_subgrid_shields_erosion, grain_scale_recession_velocity,
-    register_sph_subgrid_erosion_data, slope_adjusted_shields_tau_cr, ShieldsErosionLaw,
-    SphSubgridErosionData, SubgridShieldsConfig, SubgridShieldsDiagnostics, SubgridShieldsScratch,
-    VON_KARMAN_KAPPA,
+    assemble_subgrid_shields_sink_mpi_with_dt, subgrid_shields_sink_mpi_system,
+    SubgridShieldsMpiRuntime,
+};
+pub use shields_erosion::{
+    apply_subgrid_shields_step, assemble_subgrid_shields_sink_global_with_dt,
+    bed_shear_stress_rough_wall, compute_porosity_gradient, evaluate_subgrid_shields_erosion,
+    grain_scale_recession_velocity, register_sph_subgrid_erosion_data,
+    slope_adjusted_shields_tau_cr, subgrid_shields_sink_system,
+    sync_subgrid_shields_progress_to_cfd, ShieldsErosionLaw, SphSubgridErosionData,
+    SubgridShieldsConfig, SubgridShieldsDiagnostics, SubgridShieldsScratch,
+    SubgridShieldsSinkField, SubgridShieldsSinkPlugin, VON_KARMAN_KAPPA,
 };
 pub mod turbulence;
 pub use turbulence::{

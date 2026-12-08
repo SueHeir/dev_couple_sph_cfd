@@ -99,6 +99,7 @@ struct MetzgerArgs {
     drag_law: DragLawKind,
     include_pressure_grad: bool,
     subgrid_shields: bool,
+    shields_two_way: bool,
     shields_rate_scale: f64,
     z_dom_hi: f64,
     video_dir: Option<PathBuf>,
@@ -119,6 +120,7 @@ impl Default for MetzgerArgs {
             drag_law: DragLawKind::DiFelice,
             include_pressure_grad: true,
             subgrid_shields: false,
+            shields_two_way: true,
             shields_rate_scale: 1.0,
             z_dom_hi: 0.35,
             video_dir: None,
@@ -176,6 +178,10 @@ fn parse_metzger_args() -> MetzgerArgs {
         }
         "--subgrid-shields" => {
             cfg.subgrid_shields = true;
+            true
+        }
+        "--shields-one-way" => {
+            cfg.shields_two_way = false;
             true
         }
         "--shields-rate-scale" => {
@@ -561,6 +567,20 @@ fn main() {
             PipeJetNozzleConfig::subsonic(cfg.u_jet, R_PIPE, T_AMB, P_AMB, cfg.half_window),
         )
     };
+    let shields_cfg = SubgridShieldsConfig {
+        enabled: cfg.subgrid_shields && !cfg.common.severed_drag,
+        grain_diameter: D_GRAIN,
+        grain_density: RHO_S,
+        bulk_density: RHO_B,
+        parcel_spacing: cfg.common.spacing,
+        gas_viscosity: MU_GAS,
+        gravity: [0.0, 0.0, -cfg.g_acc],
+        static_friction: MU_S,
+        rate_scale: cfg.shields_rate_scale,
+        apply_cfd_reaction: cfg.shields_two_way,
+        ..SubgridShieldsConfig::default()
+    };
+
     let mut cfd = App::new();
     cfd.add_plugins(FieldDefaultPlugins { mesh: cfg_mesh })
         .add_plugins(CfdStatePlugin::new(init_gas))
@@ -582,8 +602,11 @@ fn main() {
                 corrupt_eps_power: false,
             },
             drag_law,
-        ))
-        .add_plugins(QuasiSteadyAdvancePlugin::<UniformMesh>::new())
+        ));
+    if shields_cfg.enabled && shields_cfg.apply_cfd_reaction {
+        cfd.add_plugins(SubgridShieldsSinkPlugin::new(shields_cfg));
+    }
+    cfd.add_plugins(QuasiSteadyAdvancePlugin::<UniformMesh>::new())
         .add_plugins(SolverPlugin::<UniformMesh>::new(SolverConfig {
             cfl: 0.45,
             fixed_dt: None,
@@ -662,19 +685,6 @@ fn main() {
     // refresh every `couple_dt`, while parent Export/Import/TickSph handles SPH.
     let sph_per_couple = ((cfg.common.couple_dt / cfg.common.dt_sph).round() as usize).max(1);
     let mut parent = couple_sph_cfd_volfrac(sph, cfd, RHO_S, pcfg, 0, 0);
-    let shields_cfg = SubgridShieldsConfig {
-        enabled: cfg.subgrid_shields && !cfg.common.severed_drag,
-        grain_diameter: D_GRAIN,
-        grain_density: RHO_S,
-        bulk_density: RHO_B,
-        parcel_spacing: cfg.common.spacing,
-        gas_viscosity: MU_GAS,
-        gravity: [0.0, 0.0, -cfg.g_acc],
-        static_friction: MU_S,
-        rate_scale: cfg.shields_rate_scale,
-        apply_cfd_reaction: false,
-        ..SubgridShieldsConfig::default()
-    };
     let mut shields_scratch = SubgridShieldsScratch::default();
     let crater_cfg = metzger_crater_config(cfg.common.spacing, cfg.half_window);
 
@@ -742,9 +752,9 @@ fn main() {
         .or_else(|_| std::env::var("HOSTNAME"))
         .unwrap_or_else(|_| "unknown".to_string());
     println!(
-        "bench_metzger_scour host={} tag={} turb={:?} ti={:.3} drag={:?} pgrad={} shields={} g={:.2} u_jet={:.1} grid={}x{}x{} sp={:.4} half_win={} severed={} n_free={} z0={:.5} couples={} sph/couple={}",
+        "bench_metzger_scour host={} tag={} turb={:?} ti={:.3} drag={:?} pgrad={} shields={} two_way={} g={:.2} u_jet={:.1} grid={}x{}x{} sp={:.4} half_win={} severed={} n_free={} z0={:.5} couples={} sph/couple={}",
         host, cfg.common.tag, cfg.turbulence, cfg.ti, cfg.drag_law, cfg.include_pressure_grad,
-        shields_cfg.enabled,
+        shields_cfg.enabled, shields_cfg.apply_cfd_reaction,
         cfg.g_acc, cfg.u_jet, cfg.common.nx, ny, cfg.common.nz, cfg.common.spacing,
         cfg.half_window, cfg.common.severed_drag, m0.n_free, z0_bed, n_couples, sph_per_couple
     );
@@ -764,6 +774,12 @@ fn main() {
         // pressure shocks into the low-permeability bed between steady refreshes.
         if k > 0 {
             refresh_porosity_preserve_intrinsic(&parent, pcfg);
+        }
+
+        // Sync per-parcel Shields erosion progress (ξ_i) to CfdNs before RK substeps
+        // so PostFlux two-way momentum extraction sees the exact detaching parcels.
+        if shields_cfg.enabled && shields_cfg.apply_cfd_reaction {
+            sync_subgrid_shields_progress_to_cfd(&parent);
         }
 
         // Advance CFD to quasi-steady equilibrium for current crater geometry
@@ -841,14 +857,26 @@ fn main() {
                 rel_mass_err,
                 wall_s,
                 if shields_cfg.enabled {
+                    let f_mag_mn = (shields_diag.total_sph_force[0].powi(2)
+                        + shields_diag.total_sph_force[1].powi(2)
+                        + shields_diag.total_sph_force[2].powi(2))
+                    .sqrt()
+                        * 1e3;
+                    let s_mag_mn = (shields_diag.total_cfd_sink[0].powi(2)
+                        + shields_diag.total_cfd_sink[1].powi(2)
+                        + shields_diag.total_cfd_sink[2].powi(2))
+                    .sqrt()
+                        * 1e3;
                     format!(
-                        " shields[surf={} ero={} det={} tau_max={:.2}Pa tau_cr={:.2}Pa ve={:.3}m/s]",
+                        " shields[surf={} ero={} det={} tau_max={:.2}Pa tau_cr={:.2}Pa ve={:.3}m/s F={:.1}mN sink={:.1}mN]",
                         shields_diag.n_surface,
                         shields_diag.n_eroding,
                         shields_diag.n_detaching,
                         shields_diag.max_tau_b,
                         shields_diag.min_tau_cr,
                         shields_diag.max_v_e,
+                        f_mag_mn,
+                        s_mag_mn,
                     )
                 } else {
                     String::new()
