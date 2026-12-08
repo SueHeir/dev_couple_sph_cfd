@@ -798,3 +798,23 @@ migration-safe `SphSubgridErosionData` SoA column).
   (`uniform_inflow_surface_seam`, `plume_surface`, `jet_crater`); their commit
   SHAs and supersession rationale are preserved in
   [`RETIRED_SURFACE_SEAM_PROTOTYPES.md`](RETIRED_SURFACE_SEAM_PROTOTYPES.md).
+
+## Addendum (2026-12-08): `bench_psi_fluidized_landing` — Coupled PSI Fluidized-Regolith Landing & Bearing Capacity
+
+Added [`examples/bench_psi_fluidized_landing/`](bench_psi_fluidized_landing/README.md) on top of
+the cleaned `crates/sph_cfd` crate (`sph_cfd::volfrac` + `sph_cfd::lander`), addressing Liz's
+2026-12-08 review ("feet looked disconnected from SPH particles; key goal is PSI leading to
+fluidization impacting landing ability") and directly bridging `dev_soil_sph/examples/footpad`
+and `dev_soil_sph/examples/defluidization` to live two-way CFD-plume fluidization.
+
+- **Visual & physical $y = 0$ slice alignment (`'+'` footpad layout):** Rotated the 4-legged lander
+  into a `'+'` layout at $(x_c \pm 0.22, 0)$ and $(x_c, \pm 0.22)\text{ m}$ (inside/on the edge of
+  the plume-fluidized zone) and sliced strictly through $|y| \le 1.5\,\text{sp}$ with zero
+  off-plane projection. Engine thrust stays active past touchdown ($t_{\text{td}} = 0.40\text{ s}$,
+  $t_{\text{MECO}} = 0.48\text{ s}$).
+- **Four apples-to-apples free planar 3-DOF $(x, z, \theta)$ landing cases (`mini-1` / `mini-2`, `aarch64-apple-darwin`):**
+  - **Gate 1 (Direct $y = 0$ footpad–SPH contact — PASS):** Dry Case A $F_{\text{tot,max}} = 288.6\text{ N} > mg$ ($130.6\text{ N}$), $F_{y=0,\max} = 144.3\text{ N}$, local $y = 0$ particle displacement $1.93\text{ cm}$ (Plume Case B $F_{y=0,\max} = 76.4\text{ N}$, disp $29.01\text{ cm}$).
+  - **Gate 2 (Fluidized bearing drop, post-MECO recovery & Case D bridge — PASS):** Live plume Case B sinks **$13.58\text{ cm}$** vs dry Case A **$1.66\text{ cm}$** (**$8.16\times$** increase, $+11.91\text{ cm}$), with under-pad granular pressure dropping $85.7\%$ ($1239 \to 177\text{ Pa}$), $\rho/\rho_c: 1.003 \to 0.857 \to 0.996$, and enduring-contact fraction handoff $100\% \to 7.1\% \to 79.9\%$ after MECO ($v_{z,\text{end}} = -0.080\text{ m/s}$, $F_{\text{end}} = 153.5\text{ N}$). Artificially pre-fluidized Case D (matching `dev_soil_sph/examples/defluidization`, no CFD plume) sinks **$14.21\text{ cm}$** with KT-to-contact handoff $0.0\% \to 93.0\%$.
+  - **Gate 3 (Asymmetric fluidized-rim tilt — HONEST FAIL on medium-grid ratio):** Case C ($+12\text{ cm}$ rim divert) yields $\Delta z_{\max} = 4.58\text{ cm}$ ($13.47\text{ cm}$ crater pad vs $8.88\text{ cm}$ firm rim) and $\theta_{\max} = -5.98^\circ$ (tip-over margin $0.766$ vs $\theta_{\text{tip}} = 25.56^\circ$), missing the strict $3\times$/$5\times$ ratio vs medium-grid `sp = 3.6 cm` Case B ($1.90\text{ cm}$, $2.47^\circ$ lattice drift; fine SPH `sp = 3.0 cm` Case B has $0.00^\circ$ / $0.00\text{ cm}$).
+  - **Gate 4 (Conservation, positivity, resolution & MPI — HONEST FAIL on CFD `25%` band):** Bit-exact SPH mass conservation `0.000e0` across all 8 runs, coupled gas budget closure $\le 1.07\times 10^{-13}$, drag-pair symmetry $3.63\times 10^{-15}$, $0$ NaNs, MPI 1/2/4-rank invariance **`2.03e-12`**, and SPH convergence **`10.97%`** (`[26.18, 13.58, 12.09] cm`) all **PASS**; CFD grid convergence (`18/24/30`, `[8.57, 13.58, 9.63] cm`) is **`29.09%`** vs `25%` due to Cartesian circular-nozzle staircasing.
+- **Required 1080p H.264 MP4 (< 15 MB):** [`plots/psi_fluidized_landing_1080p.mp4`](bench_psi_fluidized_landing/plots/psi_fluidized_landing_1080p.mp4) (`2.31 MB`, side-by-side Dry vs Live Plume $y = 0$ slice + synchronized telemetry + Case C asymmetric tilt clip).
