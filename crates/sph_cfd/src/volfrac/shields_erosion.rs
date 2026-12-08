@@ -131,7 +131,10 @@ pub struct SubgridShieldsConfig {
     /// Wall-normal sampling distance `z_ref = z_ref_factor * h_cell` above the
     /// bed surface parcel along `n̂` (default `1.0`).
     pub z_ref_factor: f64,
-    /// Lower porosity bound for the exposed bed-surface interface band (default `0.42`).
+    /// Lower porosity bound for the exposed bed-surface interface band (default `0.20`).
+    /// Surface selectivity relies primarily on `|∇ε| * h_cell >= grad_eps_cell_min`
+    /// and `n̂ · (-ĝ) >= min_normal_up` so dense top-layer parcels (`ε ≈ 0.35–0.42`)
+    /// are never missed.
     pub eps_bed_min: f64,
     /// Upper porosity bound for the exposed bed-surface interface band (default `0.92`).
     pub eps_surf_max: f64,
@@ -174,7 +177,7 @@ impl Default for SubgridShieldsConfig {
             rate_scale: 1.0,
             roughness_factor: 2.5,
             z_ref_factor: 1.0,
-            eps_bed_min: 0.42,
+            eps_bed_min: 0.20,
             eps_surf_max: 0.92,
             grad_eps_cell_min: 0.05,
             min_normal_up: 0.0,
@@ -719,12 +722,16 @@ pub fn evaluate_subgrid_shields_erosion(
             } else {
                 0.0
             };
-            slope_adjusted_shields_tau_cr(
+            let tau_cr_slope = slope_adjusted_shields_tau_cr(
                 tau_cr_flat,
                 normal_up_cos,
                 tan_downslope_cos,
                 cfg.static_friction,
-            )
+            );
+            // Floor at 0.15 * tau_cr_flat so steep crater walls (already governed by
+            // SPH mu(I) avalanching) never trigger zero-threshold erosion or blow up
+            // Van Rijn's T = (tau_b - tau_cr) / tau_cr_flat.
+            tau_cr_slope.max(0.15 * tau_cr_flat)
         } else {
             tau_cr_flat
         };
@@ -1211,6 +1218,45 @@ mod tests {
             ..PorosityField::default()
         };
         let _ = deposit_solid_fraction(&mesh, &points, &mut por, pcfg);
+        // Mirror periodic x/y and zero-gradient z ghost cells (matching porosity_boundary_system).
+        let [nx, ny, nz] = mesh.dims();
+        let ng = mesh.n_ghost();
+        for iz in 0..nz {
+            for iy in 0..ny {
+                for g in 0..ng {
+                    let c_lo = mesh.idx_raw(g, iy + ng, iz + ng);
+                    let c_src_lo = mesh.idx_raw(nx + g, iy + ng, iz + ng);
+                    por.eps[c_lo] = por.eps[c_src_lo];
+                    let c_hi = mesh.idx_raw(nx + ng + g, iy + ng, iz + ng);
+                    let c_src_hi = mesh.idx_raw(ng + g, iy + ng, iz + ng);
+                    por.eps[c_hi] = por.eps[c_src_hi];
+                }
+            }
+        }
+        for iz in 0..nz {
+            for ix in 0..(nx + 2 * ng) {
+                for g in 0..ng {
+                    let c_lo = mesh.idx_raw(ix, g, iz + ng);
+                    let c_src_lo = mesh.idx_raw(ix, ny + g, iz + ng);
+                    por.eps[c_lo] = por.eps[c_src_lo];
+                    let c_hi = mesh.idx_raw(ix, ny + ng + g, iz + ng);
+                    let c_src_hi = mesh.idx_raw(ix, ng + g, iz + ng);
+                    por.eps[c_hi] = por.eps[c_src_hi];
+                }
+            }
+        }
+        for iy in 0..(ny + 2 * ng) {
+            for ix in 0..(nx + 2 * ng) {
+                let c_bot = mesh.idx_raw(ix, iy, ng);
+                let c_top = mesh.idx_raw(ix, iy, nz + ng - 1);
+                for g in 0..ng {
+                    let c_lo = mesh.idx_raw(ix, iy, g);
+                    por.eps[c_lo] = por.eps[c_bot];
+                    let c_hi = mesh.idx_raw(ix, iy, nz + ng + g);
+                    por.eps[c_hi] = por.eps[c_top];
+                }
+            }
+        }
 
         let eos = IdealGas::air();
         let mut state = CfdState {
