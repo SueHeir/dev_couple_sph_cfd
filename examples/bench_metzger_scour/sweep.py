@@ -909,6 +909,7 @@ def main():
         ax.set_ylabel("Crater depth d [cm]")
         ax.set_title("(a) 1-g Crater Depth")
         ax.set_xlim(0.0, 1.0)
+        ax.set_ylim(0.0, 1.8)
         ax.grid(True, alpha=0.3)
         ax.legend(fontsize=7.0, loc="upper left")
 
@@ -966,6 +967,7 @@ def main():
         ax.set_ylabel("Excavated volume V [cm³]")
         ax.set_title("(c) 1-g Excavated Volume")
         ax.set_xlim(0.0, 1.0)
+        ax.set_ylim(0.0, 16.0)
         ax.grid(True, alpha=0.3)
         ax.legend(fontsize=7.0, loc="upper left")
 
