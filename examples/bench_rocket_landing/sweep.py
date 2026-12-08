@@ -35,7 +35,7 @@ ROOT = Path(__file__).resolve().parent
 OUT_DIR = ROOT / "out"
 PLOTS_DIR = ROOT / "plots"
 PLOTS_DIR.mkdir(parents=True, exist_ok=True)
-H_BED = 0.40
+H_BED = 0.50
 
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
