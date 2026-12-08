@@ -16,6 +16,8 @@ use grass_app::prelude::*;
 use grass_multi::SubApps;
 use sph_core::prelude::{Atom, AtomDataRegistry, SphAtom};
 
+use super::SphSubgridErosionData;
+
 /// Configuration for 3-D SPH bed crater surface extraction and metrics.
 #[derive(Clone, Copy, Debug)]
 pub struct CraterConfig {
@@ -53,6 +55,11 @@ pub struct CraterConfig {
     /// Use partition-of-unity linear tent kernel on `dz_b = 0.5 * spacing` bins
     /// instead of discrete bin counts on `dz_b = spacing`.
     pub use_tent_kernel: bool,
+    /// When `true` and [`SphSubgridErosionData`] is registered on the SPH sub-App,
+    /// weight each parcel's intact bed volume in `z_bed` extraction by
+    /// `(1 - ξ_i).clamp(0, 1)` while still summing full `particle_mass` for
+    /// exact mass conservation (`mass_free_kg`). Default: `false`.
+    pub account_partial_erosion: bool,
     /// Fallback solid fraction used only if `n_free == 0` in discrete-count mode.
     pub default_phi_fallback: f64,
     /// Name of the SPH sub-App inside [`SubApps`] (default `"sph"`).
@@ -88,6 +95,7 @@ impl CraterConfig {
             eroded_speed_thresh: 0.05,
             dep_cut_spacing_frac: 0.30,
             use_tent_kernel: false,
+            account_partial_erosion: false,
             default_phi_fallback: 0.60,
             subapp_name: "sph",
         }
@@ -130,10 +138,10 @@ struct BedSurface {
     n_nan_sph: usize,
 }
 
-fn inspect_sph<R>(
+fn inspect_sph_with_reg<R>(
     parent: &App,
     subapp_name: &str,
-    f: impl FnOnce(&Atom, &SphAtom) -> R,
+    f: impl FnOnce(&Atom, &SphAtom, &AtomDataRegistry) -> R,
 ) -> R {
     let subs = parent
         .get_resource_ref::<SubApps>()
@@ -154,7 +162,15 @@ fn inspect_sph<R>(
         .downcast_ref::<AtomDataRegistry>()
         .expect("AtomDataRegistry downcast failed");
     let sph = reg.expect::<SphAtom>("SphAtom");
-    f(atoms, &sph)
+    f(atoms, &sph, reg)
+}
+
+fn inspect_sph<R>(
+    parent: &App,
+    subapp_name: &str,
+    f: impl FnOnce(&Atom, &SphAtom) -> R,
+) -> R {
+    inspect_sph_with_reg(parent, subapp_name, |atoms, sph, _reg| f(atoms, sph))
 }
 
 fn extract_bed_surface(parent: &App, cfg: &CraterConfig) -> BedSurface {
@@ -178,7 +194,12 @@ fn extract_bed_surface(parent: &App, cfg: &CraterConfig) -> BedSurface {
     let z_bed = if cfg.use_tent_kernel {
         let mut vol_bins = vec![0.0_f64; nx_b * ny_b * nz_b];
         let inv_sp = 1.0 / cfg.spacing;
-        inspect_sph(parent, cfg.subapp_name, |atoms, sph| {
+        inspect_sph_with_reg(parent, cfg.subapp_name, |atoms, sph, reg| {
+            let erosion_opt = if cfg.account_partial_erosion {
+                reg.get::<SphSubgridErosionData>()
+            } else {
+                None
+            };
             for i in 0..atoms.nlocal() as usize {
                 if sph.is_boundary[i] > 0.5 {
                     continue;
@@ -196,7 +217,12 @@ fn extract_bed_surface(parent: &App, cfg: &CraterConfig) -> BedSurface {
                     continue;
                 }
                 let m = sph.particle_mass[i];
-                let vp = m * inv_rho_s;
+                let intact = erosion_opt
+                    .as_ref()
+                    .and_then(|e| e.progress.get(i).copied())
+                    .map(|xi| (1.0 - xi).clamp(0.0, 1.0))
+                    .unwrap_or(1.0);
+                let vp = m * inv_rho_s * intact;
                 mass_free_kg += m;
                 let spd = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
                 if spd > v_max_sph {

@@ -21,7 +21,10 @@ use grass_app::prelude::*;
 use grass_multi::SubApps;
 use sph_core::prelude::*;
 
-use super::{deposit_solid_fraction, PeriPoint, PeriPointSet, PorosityConfig, PorosityField};
+use super::{
+    deposit_solid_fraction, PeriPoint, PeriPointSet, PorosityConfig, PorosityField,
+    SubgridShieldsSinkField,
+};
 
 /// Deposit the initial settled free SPH bed porosity into the `"cfd"` sub-App
 /// and scale conservative CFD state `U_ε = ε U_intr` (and optional `SstState`
@@ -149,6 +152,107 @@ pub fn refresh_porosity_preserve_intrinsic_in(
     let mut por = reg.expect_mut::<PorosityField>("PorosityField");
     let eps_old = por.eps.clone();
     let _ = deposit_solid_fraction(mesh, &pts.points, &mut por, pcfg);
+    let mut state = reg.expect_mut::<CfdState>("CfdState");
+    let mask_opt = reg.get::<SolidMask>();
+    let n = mesh.n_cells_total();
+
+    for c in 0..n {
+        if let Some(ref mask) = mask_opt {
+            if mask.solid[c] {
+                por.eps[c] = 1.0;
+                por.phi[c] = 0.0;
+                continue;
+            }
+        }
+        let eo = eps_old[c].clamp(pcfg.eps_min, 1.0);
+        let en = por.eps[c].clamp(pcfg.eps_min, 1.0);
+        state.u[c] = state.u[c] * (en / eo);
+    }
+
+    if let Some(mut sst) = reg.get_mut::<SstState>() {
+        for c in 0..n {
+            if let Some(ref mask) = mask_opt {
+                if mask.solid[c] {
+                    continue;
+                }
+            }
+            let eo = eps_old[c].clamp(pcfg.eps_min, 1.0);
+            let en = por.eps[c].clamp(pcfg.eps_min, 1.0);
+            sst.q[c] = sst.q[c] * (en / eo);
+        }
+    };
+}
+
+/// Re-deposit `PorosityField` from the CFD sub-App's exported [`PeriPointSet`]
+/// weighting each parcel's intact bed volume by `(1 - ξ_i).clamp(0, 1)` from
+/// [`SubgridShieldsSinkField::progress`] (if registered), while preserving
+/// intrinsic gas state `U_intr = U_ε / ε` and leaving `PeriPointSet::points`
+/// (true parcel solid volume for drag/reaction) untouched.
+pub fn refresh_porosity_preserve_intrinsic_partial_erosion(parent: &App, pcfg: PorosityConfig) {
+    refresh_porosity_preserve_intrinsic_partial_erosion_in(parent, "cfd", pcfg);
+}
+
+/// Sub-App-name-parameterized variant of
+/// [`refresh_porosity_preserve_intrinsic_partial_erosion`].
+pub fn refresh_porosity_preserve_intrinsic_partial_erosion_in(
+    parent: &App,
+    cfd_name: &str,
+    pcfg: PorosityConfig,
+) {
+    let subs = parent
+        .get_resource_ref::<SubApps>()
+        .expect("parent App missing SubApps resource");
+    let cfd_sub = subs
+        .find(cfd_name)
+        .unwrap_or_else(|| panic!("sub-App '{cfd_name}' not found in SubApps"));
+    let mesh_c = cfd_sub
+        .resource_cell(TypeId::of::<UniformMesh>())
+        .expect("CFD sub-App missing UniformMesh")
+        .borrow();
+    let reg_c = cfd_sub
+        .resource_cell(TypeId::of::<FieldRegistry>())
+        .expect("CFD sub-App missing FieldRegistry")
+        .borrow();
+    let pts_c = cfd_sub
+        .resource_cell(TypeId::of::<PeriPointSet>())
+        .expect("CFD sub-App missing PeriPointSet")
+        .borrow();
+    let mesh = mesh_c
+        .downcast_ref::<UniformMesh>()
+        .expect("UniformMesh downcast failed");
+    let reg = reg_c
+        .downcast_ref::<FieldRegistry>()
+        .expect("FieldRegistry downcast failed");
+    let pts = pts_c
+        .downcast_ref::<PeriPointSet>()
+        .expect("PeriPointSet downcast failed");
+
+    let mut por = reg.expect_mut::<PorosityField>("PorosityField");
+    let eps_old = por.eps.clone();
+
+    if let Some(sink_cell) = cfd_sub.resource_cell(TypeId::of::<SubgridShieldsSinkField>()) {
+        let sink_b = sink_cell.borrow();
+        let sink = sink_b
+            .downcast_ref::<SubgridShieldsSinkField>()
+            .expect("SubgridShieldsSinkField downcast failed");
+        let scaled_pts: Vec<PeriPoint> = pts
+            .points
+            .iter()
+            .enumerate()
+            .map(|(k, p)| {
+                let xi = sink.progress.get(k).copied().unwrap_or(0.0);
+                let intact = (1.0 - xi).clamp(0.0, 1.0);
+                PeriPoint {
+                    volume: p.volume * intact,
+                    ..*p
+                }
+            })
+            .collect();
+        let _ = deposit_solid_fraction(mesh, &scaled_pts, &mut por, pcfg);
+    } else {
+        let _ = deposit_solid_fraction(mesh, &pts.points, &mut por, pcfg);
+    }
+
     let mut state = reg.expect_mut::<CfdState>("CfdState");
     let mask_opt = reg.get::<SolidMask>();
     let n = mesh.n_cells_total();
