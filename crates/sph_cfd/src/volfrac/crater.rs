@@ -34,7 +34,9 @@ pub struct CraterConfig {
     pub z_bed_hi: f64,
     /// Initial SPH particle spacing \[m\].
     pub spacing: f64,
-    /// Minimum horizontal column width \[m\] (`col_w = (1.25 * spacing).max(min_col_w)`).
+    /// Minimum target horizontal column width \[m\] (`col_w_target = (1.25 * spacing).max(min_col_w)`).
+    /// Actual per-axis column widths are fitted to the domain bounds:
+    /// `col_wx = (x_hi - x_lo) / nx_b` and `col_wy = (y_hi - y_lo) / ny_b`.
     pub min_col_w: f64,
     /// Intrinsic solid grain density `ρ_s` \[kg/m³\].
     pub rho_s: f64,
@@ -139,7 +141,8 @@ pub struct CraterMetrics {
 struct BedSurface {
     nx_b: usize,
     ny_b: usize,
-    col_w: f64,
+    col_wx: f64,
+    col_wy: f64,
     z_bed: Vec<f64>,
     mass_free_kg: f64,
     n_free: usize,
@@ -183,16 +186,18 @@ fn inspect_sph<R>(
 }
 
 fn extract_bed_surface(parent: &App, cfg: &CraterConfig) -> BedSurface {
-    let col_w = (1.25 * cfg.spacing).max(cfg.min_col_w);
-    let nx_b = ((cfg.x_hi - cfg.x_lo) / col_w).round().max(1.0) as usize;
-    let ny_b = ((cfg.y_hi - cfg.y_lo) / col_w).round().max(1.0) as usize;
+    let col_w_target = (1.25 * cfg.spacing).max(cfg.min_col_w);
+    let nx_b = ((cfg.x_hi - cfg.x_lo) / col_w_target).round().max(1.0) as usize;
+    let ny_b = ((cfg.y_hi - cfg.y_lo) / col_w_target).round().max(1.0) as usize;
+    let col_wx = (cfg.x_hi - cfg.x_lo) / (nx_b as f64);
+    let col_wy = (cfg.y_hi - cfg.y_lo) / (ny_b as f64);
     let dz_b = if cfg.use_tent_kernel {
         0.5 * cfg.spacing
     } else {
         cfg.spacing
     };
     let nz_b = ((cfg.z_bed_hi - cfg.z_bed_lo) / dz_b).ceil().max(1.0) as usize;
-    let cell_vol = col_w * col_w * dz_b;
+    let cell_vol = col_wx * col_wy * dz_b;
     let inv_rho_s = 1.0 / cfg.rho_s;
 
     let mut mass_free_kg = 0.0;
@@ -239,8 +244,8 @@ fn extract_bed_surface(parent: &App, cfg: &CraterConfig) -> BedSurface {
                 }
                 n_free += 1;
 
-                let ix = ((p[0] - cfg.x_lo) / col_w).floor() as isize;
-                let iy = ((p[1] - cfg.y_lo) / col_w).floor() as isize;
+                let ix = ((p[0] - cfg.x_lo) / col_wx).floor() as isize;
+                let iy = ((p[1] - cfg.y_lo) / col_wy).floor() as isize;
                 if ix >= 0 && (ix as usize) < nx_b && iy >= 0 && (iy as usize) < ny_b {
                     let base = (iy as usize * nx_b + ix as usize) * nz_b;
                     let iz_lo = (((p[2] - cfg.spacing - cfg.z_bed_lo) / dz_b) - 0.5).ceil() as isize;
@@ -309,8 +314,8 @@ fn extract_bed_surface(parent: &App, cfg: &CraterConfig) -> BedSurface {
                 }
                 n_free += 1;
 
-                let ix = ((p[0] - cfg.x_lo) / col_w).floor() as isize;
-                let iy = ((p[1] - cfg.y_lo) / col_w).floor() as isize;
+                let ix = ((p[0] - cfg.x_lo) / col_wx).floor() as isize;
+                let iy = ((p[1] - cfg.y_lo) / col_wy).floor() as isize;
                 let iz = ((p[2] - cfg.z_bed_lo) / dz_b).floor() as isize;
                 if ix >= 0
                     && (ix as usize) < nx_b
@@ -356,7 +361,8 @@ fn extract_bed_surface(parent: &App, cfg: &CraterConfig) -> BedSurface {
     BedSurface {
         nx_b,
         ny_b,
-        col_w,
+        col_wx,
+        col_wy,
         z_bed,
         mass_free_kg,
         n_free,
@@ -406,7 +412,9 @@ pub fn measure_crater(parent: &App, z0_bed: f64, cfg: &CraterConfig) -> CraterMe
     let surf = extract_bed_surface(parent, cfg);
     let nx_b = surf.nx_b;
     let ny_b = surf.ny_b;
-    let col_w = surf.col_w;
+    let col_wx = surf.col_wx;
+    let col_wy = surf.col_wy;
+    let col_area = col_wx * col_wy;
 
     let mut n_eroded = 0usize;
     inspect_sph(parent, cfg.subapp_name, |atoms, sph| {
@@ -426,9 +434,9 @@ pub fn measure_crater(parent: &App, z0_bed: f64, cfg: &CraterConfig) -> CraterMe
     // Centerline depth: minimum z_bed within r <= r_center of (x_center, 0.0).
     let mut min_z_center = z0_bed;
     for iy in 0..ny_b {
-        let cy = cfg.y_lo + (iy as f64 + 0.5) * col_w;
+        let cy = cfg.y_lo + (iy as f64 + 0.5) * col_wy;
         for ix in 0..nx_b {
-            let cx = cfg.x_lo + (ix as f64 + 0.5) * col_w;
+            let cx = cfg.x_lo + (ix as f64 + 0.5) * col_wx;
             let dx = cx - cfg.x_center;
             if (dx * dx + cy * cy).sqrt() <= cfg.r_center {
                 min_z_center = min_z_center.min(surf.z_bed[iy * nx_b + ix]);
@@ -443,9 +451,9 @@ pub fn measure_crater(parent: &App, z0_bed: f64, cfg: &CraterConfig) -> CraterMe
     let mut area_crater = 0.0;
     let mut r_outer = 0.0_f64;
     for iy in 0..ny_b {
-        let cy = cfg.y_lo + (iy as f64 + 0.5) * col_w;
+        let cy = cfg.y_lo + (iy as f64 + 0.5) * col_wy;
         for ix in 0..nx_b {
-            let cx = cfg.x_lo + (ix as f64 + 0.5) * col_w;
+            let cx = cfg.x_lo + (ix as f64 + 0.5) * col_wx;
             let dx = cx - cfg.x_center;
             let r = (dx * dx + cy * cy).sqrt();
             if let Some(r_max) = cfg.r_volume_max {
@@ -455,8 +463,8 @@ pub fn measure_crater(parent: &App, z0_bed: f64, cfg: &CraterConfig) -> CraterMe
             }
             let dep = z0_bed - surf.z_bed[iy * nx_b + ix];
             if dep > dep_cut {
-                vol_raw += dep * col_w * col_w;
-                area_crater += col_w * col_w;
+                vol_raw += dep * col_area;
+                area_crater += col_area;
                 if r > r_outer {
                     r_outer = r;
                 }
@@ -475,7 +483,7 @@ pub fn measure_crater(parent: &App, z0_bed: f64, cfg: &CraterConfig) -> CraterMe
     let iy0 = if cfg.half_window { 0 } else { ny_b / 2 };
     let mut z_profile_x = Vec::with_capacity(nx_b);
     for ix in 0..nx_b {
-        let cx = cfg.x_lo + (ix as f64 + 0.5) * col_w;
+        let cx = cfg.x_lo + (ix as f64 + 0.5) * col_wx;
         z_profile_x.push((cx, surf.z_bed[iy0 * nx_b + ix]));
     }
 
@@ -607,5 +615,239 @@ mod tests {
         let m_clip = measure_crater(&parent, z0_surf, &cfg_clip);
         assert!(m_clip.volume_m3 > 0.0 && m_clip.volume_m3 < m_tent.volume_m3);
         assert!(m_clip.width_m <= 0.020 + 1e-9);
+    }
+
+    fn make_synthetic_rect_bed(
+        x_lo: f64,
+        x_hi: f64,
+        y_lo: f64,
+        y_hi: f64,
+        h_bed: f64,
+        sp: f64,
+        z_top_fn: impl Fn(f64, f64) -> f64,
+    ) -> App {
+        let mut sph_app = App::new();
+        let mut atoms = Atom::new();
+
+        let rho_b: f64 = 1590.0;
+        let m_p = rho_b * sp * sp * sp;
+
+        let nx = ((x_hi - x_lo) / sp).round() as usize;
+        let ny = ((y_hi - y_lo) / sp).round() as usize;
+        let nz = (h_bed / sp).round() as usize;
+        let mut tag = 1u32;
+        for ix in 0..nx {
+            let x = x_lo + (ix as f64 + 0.5) * sp;
+            for iy in 0..ny {
+                let y = y_lo + (iy as f64 + 0.5) * sp;
+                let z_top = z_top_fn(x, y);
+                for iz in 0..nz {
+                    let z = -h_bed + (iz as f64 + 0.5) * sp;
+                    if z <= z_top {
+                        // SAFETY: test-only synthetic Atom populated before registering SphAtom.
+                        unsafe {
+                            atoms.push_test_atom(tag, [x, y, z], 0.5 * sp, m_p);
+                        }
+                        tag += 1;
+                    }
+                }
+            }
+        }
+        let n = tag - 1;
+        unsafe {
+            atoms.set_layout_unchecked(n, 0, u64::from(n));
+        }
+        sph_app.add_resource(atoms);
+        sph_app.add_resource(AtomDataRegistry::new());
+        soil_core::register_atom_data_in_app(&mut sph_app, SphAtom::new());
+        {
+            let reg = sph_app.get_resource_ref::<AtomDataRegistry>().unwrap();
+            let mut sph = reg.expect_mut::<SphAtom>("SphAtom");
+            for i in 0..n as usize {
+                sph.is_boundary[i] = 0.0;
+                sph.particle_mass[i] = m_p;
+            }
+        }
+
+        let mut parent = App::new();
+        parent.add_subapp("sph", sph_app);
+        parent.prepare();
+        parent
+    }
+
+    #[test]
+    fn non_integer_domain_width_ratios_do_not_truncate_boundary_columns() {
+        // Choose Lx / col_w_target = 5.6 -> rounds up to nx_b = 6 (strong overhang
+        // if unadjusted: 6 * 0.010 = 0.060 > 0.056), and Ly / col_w_target = 4.4 ->
+        // rounds down to ny_b = 4 (underhang if unadjusted: 4 * 0.010 = 0.040 < 0.044).
+        let sp = 0.002;
+        let x_lo = 0.0;
+        let x_hi = 0.056; // 28 particles; 0.056 / 0.010 = 5.6 -> nx_b = 6 (overhang)
+        let y_lo = 0.0;
+        let y_hi = 0.044; // 22 particles; 0.044 / 0.010 = 4.4 -> ny_b = 4 (underhang)
+        let h_bed = 0.020;
+
+        let flat_bed = make_synthetic_rect_bed(x_lo, x_hi, y_lo, y_hi, h_bed, sp, |_, _| 0.0);
+
+        let mut cfg = CraterConfig::symmetric(0.05, h_bed, 0.010, sp, 0.010, 2650.0, 0.010);
+        cfg.x_lo = x_lo;
+        cfg.x_hi = x_hi;
+        cfg.y_lo = y_lo;
+        cfg.y_hi = y_hi;
+        cfg.x_center = 0.5 * (x_lo + x_hi);
+
+        for use_tent_kernel in [false, true] {
+            cfg.use_tent_kernel = use_tent_kernel;
+            let surf = extract_bed_surface(&flat_bed, &cfg);
+
+            assert_eq!(surf.nx_b, 6);
+            assert_eq!(surf.ny_b, 4);
+            assert!(
+                (surf.col_wx - (x_hi - x_lo) / 6.0).abs() < 1e-15,
+                "col_wx={}",
+                surf.col_wx
+            );
+            assert!(
+                (surf.col_wy - (y_hi - y_lo) / 4.0).abs() < 1e-15,
+                "col_wy={}",
+                surf.col_wy
+            );
+            assert!(
+                ((surf.nx_b as f64) * surf.col_wx - (x_hi - x_lo)).abs() < 1e-15,
+                "x domain tiling mismatch"
+            );
+            assert!(
+                ((surf.ny_b as f64) * surf.col_wy - (y_hi - y_lo)).abs() < 1e-15,
+                "y domain tiling mismatch"
+            );
+
+            // Every column, including the final boundary columns and corner (nx_b-1, ny_b-1),
+            // must remain near the bed top rather than collapsing toward z_bed_lo.
+            for iy in 0..surf.ny_b {
+                for ix in 0..surf.nx_b {
+                    let z = surf.z_bed[iy * surf.nx_b + ix];
+                    assert!(
+                        z > -sp && z < sp,
+                        "mode tent={use_tent_kernel}: column ({ix},{iy}) truncated to z={z}"
+                    );
+                }
+            }
+
+            let z0 = if use_tent_kernel {
+                measure_initial_bed_top_surface(&flat_bed, &cfg)
+            } else {
+                measure_initial_bed_top(&flat_bed)
+            };
+            let m = measure_crater(&flat_bed, z0, &cfg);
+            assert_eq!(
+                m.volume_m3, 0.0,
+                "mode tent={use_tent_kernel}: flat bed should have zero crater volume, got {}",
+                m.volume_m3
+            );
+            assert_eq!(m.z_profile_x.len(), surf.nx_b);
+            let last_cx = m.z_profile_x.last().unwrap().0;
+            assert!(
+                (last_cx - (x_hi - 0.5 * surf.col_wx)).abs() < 1e-15,
+                "last profile x-center {last_cx} should sit at x_hi - 0.5*col_wx"
+            );
+        }
+    }
+
+    #[test]
+    fn boundary_column_volume_conservation_under_non_integer_ratios() {
+        // Anisotropic domain with both overhang (x: 5.6 -> 6) and underhang (y: 4.4 -> 4).
+        let sp = 0.002;
+        let x_lo = 0.0;
+        let x_hi = 0.056;
+        let y_lo = 0.0;
+        let y_hi = 0.044;
+        let h_bed = 0.020;
+        let delta_z = 3.0 * sp; // 0.006 m uniform erosion (3 particle layers)
+
+        let full_bed = make_synthetic_rect_bed(x_lo, x_hi, y_lo, y_hi, h_bed, sp, |_, _| 0.0);
+        let eroded_all =
+            make_synthetic_rect_bed(x_lo, x_hi, y_lo, y_hi, h_bed, sp, |_, _| -delta_z);
+
+        let col_wx_expected = (x_hi - x_lo) / 6.0;
+        let strip_x_start = x_hi - col_wx_expected;
+        let eroded_boundary_strip = make_synthetic_rect_bed(
+            x_lo,
+            x_hi,
+            y_lo,
+            y_hi,
+            h_bed,
+            sp,
+            |x, _| if x >= strip_x_start { -delta_z } else { 0.0 },
+        );
+
+        let mut cfg = CraterConfig::symmetric(0.05, h_bed, 0.010, sp, 0.010, 2650.0, 0.010);
+        cfg.x_lo = x_lo;
+        cfg.x_hi = x_hi;
+        cfg.y_lo = y_lo;
+        cfg.y_hi = y_hi;
+        cfg.x_center = 0.5 * (x_lo + x_hi);
+
+        let domain_area = (x_hi - x_lo) * (y_hi - y_lo);
+        let expected_full_vol = domain_area * delta_z;
+        let expected_strip_vol = col_wx_expected * (y_hi - y_lo) * delta_z;
+
+        for use_tent_kernel in [false, true] {
+            cfg.use_tent_kernel = use_tent_kernel;
+
+            let surf_full = extract_bed_surface(&full_bed, &cfg);
+            let surf_all = extract_bed_surface(&eroded_all, &cfg);
+            let surf_strip = extract_bed_surface(&eroded_boundary_strip, &cfg);
+
+            let col_area = surf_full.col_wx * surf_full.col_wy;
+            let grid_area = (surf_full.nx_b * surf_full.ny_b) as f64 * col_area;
+            assert!(
+                (grid_area - domain_area).abs() < 1e-15,
+                "grid area {grid_area} != domain area {domain_area}"
+            );
+
+            // Exact per-column volume conservation across all columns including boundary columns.
+            let vol_diff_all: f64 = surf_full
+                .z_bed
+                .iter()
+                .zip(surf_all.z_bed.iter())
+                .map(|(z0, z1)| (z0 - z1) * col_area)
+                .sum();
+            assert!(
+                (vol_diff_all - expected_full_vol).abs() / expected_full_vol < 1e-12,
+                "mode tent={use_tent_kernel}: full-domain surface-diff volume {vol_diff_all} vs {expected_full_vol}"
+            );
+
+            let vol_diff_strip: f64 = surf_full
+                .z_bed
+                .iter()
+                .zip(surf_strip.z_bed.iter())
+                .map(|(z0, z1)| (z0 - z1) * col_area)
+                .sum();
+            assert!(
+                (vol_diff_strip - expected_strip_vol).abs() / expected_strip_vol < 1e-12,
+                "mode tent={use_tent_kernel}: boundary-strip surface-diff volume {vol_diff_strip} vs {expected_strip_vol}"
+            );
+
+            // measure_crater integration also conserves full-domain and boundary-strip volumes.
+            let z0 = measure_initial_bed_top_surface(&full_bed, &cfg);
+            let m_all = measure_crater(&eroded_all, z0, &cfg);
+            let rel_err_all = (m_all.volume_m3 - expected_full_vol).abs() / expected_full_vol;
+            assert!(
+                rel_err_all < 0.05,
+                "mode tent={use_tent_kernel}: full-domain measure_crater volume {} vs {} (rel_err={rel_err_all})",
+                m_all.volume_m3,
+                expected_full_vol
+            );
+
+            let m_strip = measure_crater(&eroded_boundary_strip, z0, &cfg);
+            let rel_err_strip =
+                (m_strip.volume_m3 - expected_strip_vol).abs() / expected_strip_vol;
+            assert!(
+                rel_err_strip < 0.05,
+                "mode tent={use_tent_kernel}: boundary-strip measure_crater volume {} vs {} (rel_err={rel_err_strip})",
+                m_strip.volume_m3,
+                expected_strip_vol
+            );
+        }
     }
 }
