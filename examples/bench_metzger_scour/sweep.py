@@ -663,6 +663,150 @@ def main():
     fig.savefig(PLOTS_DIR / "resolution_convergence_and_window.png")
     plt.close(fig)
 
+    # ── Optional Plot 4: Sub-grid Shields closure (one-way vs two-way PostFlux RK sink) ──
+    shields_1w_path = OUT_DIR / "earth_1g_subgrid_shields.csv"
+    shields_2w_path = OUT_DIR / "earth_1g_subgrid_shields_twoway.csv"
+    shields_fine_2w_path = OUT_DIR / "conv_sph_fine_shields_twoway.csv"
+    shields_ctrl_2w_path = OUT_DIR / "ctrl_severed_shields_twoway.csv"
+    if shields_1w_path.exists() or shields_2w_path.exists():
+        def eval_shields_gates(sim_dict):
+            t_e = np.linspace(0.25, min(1.0, float(sim_dict["t"][-1])), 16)
+            d_s = np.interp(t_e, sim_dict["t"], sim_dict["d"])
+            d_lo = np.interp(t_e, t_common, bands["Earth"]["d_min"])
+            d_hi = np.interp(t_e, t_common, bands["Earth"]["d_max"])
+            d_mu = np.interp(t_e, t_common, bands["Earth"]["d_mean"])
+            frac = float(np.mean((d_s >= d_lo) & (d_s <= d_hi)))
+            rrmse = float(np.sqrt(np.mean(((d_s - d_mu) / np.maximum(d_mu, 1e-6)) ** 2)))
+            a_s, b_s, r2_s = fit_log_crater(sim_dict["t"], sim_dict["d"])
+            dvdt_s, r2_v = fit_vol_rate(sim_dict["t"], sim_dict["v"])
+            dvdt_err = abs(dvdt_s - dvdt_exp_1g) / dvdt_exp_1g
+            a_err = abs(a_s - a_exp) / a_exp if np.isfinite(a_s) else float("nan")
+            b_rat = b_s / b_exp if np.isfinite(b_s) else float("nan")
+            return {
+                "t_end_s": float(sim_dict["t"][-1]),
+                "d_max_cm": float(np.max(sim_dict["d"]) * 100.0),
+                "d_end_cm": float(sim_dict["d"][-1] * 100.0),
+                "w_max_cm": float(np.max(sim_dict["w"]) * 100.0),
+                "w_end_cm": float(sim_dict["w"][-1] * 100.0),
+                "v_max_cm3": float(np.max(sim_dict["v"]) * 1e6),
+                "v_end_cm3": float(sim_dict["v"][-1] * 1e6),
+                "eroded_max": int(np.max(sim_dict["eroded"])),
+                "max_rel_mass_err": float(np.max(sim_dict["mass_err"])),
+                "gate1_pass": bool(frac >= 0.80),
+                "gate1_frac_in_scatter": frac,
+                "gate1_rel_rmse": rrmse,
+                "gate2_pass": bool(
+                    np.isfinite(r2_s) and r2_s >= 0.85
+                    and np.isfinite(a_err) and a_err <= 0.35
+                    and np.isfinite(b_rat) and 0.5 <= b_rat <= 2.0
+                ),
+                "gate2_a_cm": float(a_s * 100.0) if np.isfinite(a_s) else float("nan"),
+                "gate2_b_inv_s": float(b_s) if np.isfinite(b_s) else float("nan"),
+                "gate2_r2": float(r2_s) if np.isfinite(r2_s) else float("nan"),
+                "gate3_pass": bool(dvdt_err <= 0.50),
+                "gate3_dvdt_cm3_s": float(dvdt_s * 1e6),
+                "gate3_rel_err": float(dvdt_err),
+                "gate3_r2_vol": float(r2_v),
+                "gate6_pass": bool(float(np.max(sim_dict["mass_err"])) <= 1e-12),
+            }
+
+        shields_summary = {}
+        s1w = load_sim_csv(shields_1w_path) if shields_1w_path.exists() else None
+        s2w = load_sim_csv(shields_2w_path) if shields_2w_path.exists() else None
+        sf2w = load_sim_csv(shields_fine_2w_path) if shields_fine_2w_path.exists() else None
+        sc2w = load_sim_csv(shields_ctrl_2w_path) if shields_ctrl_2w_path.exists() else None
+
+        if s1w is not None:
+            shields_summary["one_way_sp4mm"] = eval_shields_gates(s1w)
+        if s2w is not None:
+            shields_summary["two_way_rk_sink_sp4mm"] = eval_shields_gates(s2w)
+        if sf2w is not None:
+            shields_summary["two_way_rk_sink_sp3_3mm"] = eval_shields_gates(sf2w)
+        if sc2w is not None:
+            shields_summary["two_way_severed_control"] = {
+                "t_end_s": float(sc2w["t"][-1]),
+                "d_max_cm": float(np.max(sc2w["d"]) * 100.0),
+                "eroded_max": int(np.max(sc2w["eroded"])),
+                "max_rel_mass_err": float(np.max(sc2w["mass_err"])),
+                "gate6_pass": bool(float(np.max(sc2w["mass_err"])) <= 1e-12),
+                "gate7_pass": bool(float(np.max(sc2w["d"])) < 1e-3 and int(np.max(sc2w["eroded"])) == 0),
+            }
+        results["subgrid_shields_comparison"] = shields_summary
+        (HERE / "results_summary.json").write_text(json.dumps(results, indent=2) + "\n")
+
+        fig, axes = plt.subplots(1, 3, figsize=(15.4, 4.7), dpi=150)
+        # (a) Depth
+        ax = axes[0]
+        ax.fill_between(t_common, bands["Earth"]["d_min"] * 100, bands["Earth"]["d_max"] * 100,
+                        color="#457b9d", alpha=0.25, label="Zenodo 1-g scatter (n=5)")
+        ax.plot(t_common, bands["Earth"]["d_mean"] * 100, "--", color="#1d3557", lw=1.7, label="Zenodo 1-g mean")
+        ax.plot(earth["t"], earth["d"] * 100, ":", color="#6c757d", lw=1.7, label="Baseline RANS SST (no closure)")
+        if s1w is not None:
+            ax.plot(s1w["t"], s1w["d"] * 100, "-.", color="#f77f00", lw=1.9, label="Shields one-way (sp=4 mm)")
+        if s2w is not None:
+            ax.plot(s2w["t"], s2w["d"] * 100, "-", color="#d62828", lw=2.3, label="Shields two-way RK sink (sp=4 mm)")
+        if sf2w is not None:
+            ax.plot(sf2w["t"], sf2w["d"] * 100, "-", color="#2a9d8f", lw=1.8, label="Shields two-way (sp=3.3 mm)")
+        ax.set_xlabel("Time t [s]")
+        ax.set_ylabel("Crater depth d [cm]")
+        ax.set_title("(a) 1-g Crater Depth")
+        ax.set_xlim(0.0, 1.0)
+        ax.grid(True, alpha=0.3)
+        ax.legend(fontsize=7.3, loc="upper left")
+
+        # (b) Outer width
+        ax = axes[1]
+        ax.fill_between(t_common, bands["Earth"]["w_min"] * 100, bands["Earth"]["w_max"] * 100,
+                        color="#2a9d8f", alpha=0.25, label="Zenodo 1-g scatter (n=5)")
+        ax.plot(t_common, bands["Earth"]["w_mean"] * 100, "--", color="#1b4332", lw=1.7, label="Zenodo 1-g mean")
+        ax.plot(earth["t"], earth["w"] * 100, ":", color="#6c757d", lw=1.7, label="Baseline RANS SST")
+        if s1w is not None:
+            ax.plot(s1w["t"], s1w["w"] * 100, "-.", color="#f77f00", lw=1.9,
+                    label=f"Shields one-way (W_end={s1w['w'][-1]*100:.2f} cm)")
+        if s2w is not None:
+            ax.plot(s2w["t"], s2w["w"] * 100, "-", color="#d62828", lw=2.3,
+                    label=f"Shields two-way (W_end={s2w['w'][-1]*100:.2f} cm)")
+        if sf2w is not None:
+            ax.plot(sf2w["t"], sf2w["w"] * 100, "-", color="#2a9d8f", lw=1.8, label="Shields two-way (sp=3.3 mm)")
+        ax.set_xlabel("Time t [s]")
+        ax.set_ylabel("Crater outer width W [cm]")
+        ax.set_title("(b) 1-g Outer Scour Width")
+        ax.set_xlim(0.0, 1.0)
+        ax.grid(True, alpha=0.3)
+        ax.legend(fontsize=7.3, loc="upper left")
+
+        # (c) Volume
+        ax = axes[2]
+        ax.fill_between(t_common, bands["Earth"]["v_min"] * 1e6, bands["Earth"]["v_max"] * 1e6,
+                        color="#457b9d", alpha=0.25, label="Zenodo 1-g scatter (n=5)")
+        ax.plot(t_common, bands["Earth"]["v_mean"] * 1e6, "--", color="#1d3557", lw=1.7,
+                label=f"Zenodo mean ({dvdt_exp_1g*1e6:.2f} cm³/s)")
+        ax.plot(earth["t"], earth["v"] * 1e6, ":", color="#6c757d", lw=1.7, label="Baseline RANS SST")
+        if s1w is not None:
+            r1 = shields_summary["one_way_sp4mm"]["gate3_dvdt_cm3_s"]
+            ax.plot(s1w["t"], s1w["v"] * 1e6, "-.", color="#f77f00", lw=1.9,
+                    label=f"Shields one-way ({r1:.2f} cm³/s)")
+        if s2w is not None:
+            r2 = shields_summary["two_way_rk_sink_sp4mm"]["gate3_dvdt_cm3_s"]
+            ax.plot(s2w["t"], s2w["v"] * 1e6, "-", color="#d62828", lw=2.3,
+                    label=f"Shields two-way ({r2:.2f} cm³/s)")
+        if sf2w is not None:
+            ax.plot(sf2w["t"], sf2w["v"] * 1e6, "-", color="#2a9d8f", lw=1.8, label="Shields two-way (sp=3.3 mm)")
+        ax.set_xlabel("Time t [s]")
+        ax.set_ylabel("Excavated volume V [cm³]")
+        ax.set_title("(c) 1-g Excavated Volume")
+        ax.set_xlim(0.0, 1.0)
+        ax.grid(True, alpha=0.3)
+        ax.legend(fontsize=7.3, loc="upper left")
+
+        fig.suptitle(
+            "Metzger 1-g Sub-Grid Shields Closure: One-Way vs Two-Way PostFlux RK Momentum Sink",
+            fontweight="bold",
+        )
+        fig.tight_layout()
+        fig.savefig(PLOTS_DIR / "crater_1g_subgrid_shields.png")
+        plt.close(fig)
+
     # ── Side-by-side MP4 video ──
     vid_dir = OUT_DIR / "video_earth_1g"
     if vid_dir.exists():
@@ -674,6 +818,10 @@ def main():
         status = "PASS" if v["pass"] else "FAIL"
         print(f"  {k:32s}: {status}  {v}")
     print(f"  half_window_diagnostic          : {results['half_window_diagnostic']}")
+    if "subgrid_shields_comparison" in results:
+        print("  subgrid_shields_comparison      :")
+        for k, v in results["subgrid_shields_comparison"].items():
+            print(f"    {k:28s}: {v}")
     print(f"  OVERALL                         : {'PASS' if results['overall_pass'] else 'FAIL (honest)'}")
 
 
