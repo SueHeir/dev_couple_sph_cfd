@@ -925,6 +925,7 @@ fn run_landing_case(cfg: &FluidizedArgs, case: LandingCase) {
     let mut max_disp_y0 = 0.0f64;
     let mut min_rho_ratio_under_pad = f64::INFINITY;
     let mut last_tel = FootpadTelemetry::default();
+    let mut porosity_scratch = PorosityRefreshScratch::default();
 
     println!(
         "bench_psi_fluidized_landing host={} mode={} tag={} g={:.2} grid={}x{}x{} sp={:.4} t_meco={:.3} x_div={:.3} n_free={} z0={:.4}",
@@ -964,7 +965,11 @@ fn run_landing_case(cfg: &FluidizedArgs, case: LandingCase) {
         if plume_enabled {
             parent.run();
             if k > 0 {
-                refresh_porosity_preserve_intrinsic(&parent, pcfg);
+                refresh_porosity_preserve_intrinsic_with_scratch(
+                    &parent,
+                    pcfg,
+                    &mut porosity_scratch,
+                );
             }
             let n_cfd = if k == 0 {
                 cfg.cfd_init_substeps

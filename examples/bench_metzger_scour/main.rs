@@ -727,6 +727,7 @@ fn main() {
     let sph_per_couple = ((cfg.common.couple_dt / cfg.common.dt_sph).round() as usize).max(1);
     let mut parent = couple_sph_cfd_volfrac(sph, cfd, RHO_S, pcfg, 0, 0);
     let mut shields_scratch = SubgridShieldsScratch::default();
+    let mut porosity_scratch = PorosityRefreshScratch::default();
     let crater_cfg = metzger_crater_config(
         cfg.common.spacing,
         h_bed,
@@ -838,9 +839,17 @@ fn main() {
         // pressure shocks into the low-permeability bed between steady refreshes.
         if k > 0 {
             if shields_cfg.enabled && shields_cfg.partial_porosity_erosion {
-                refresh_porosity_preserve_intrinsic_partial_erosion(&parent, pcfg);
+                refresh_porosity_preserve_intrinsic_partial_erosion_with_scratch(
+                    &parent,
+                    pcfg,
+                    &mut porosity_scratch,
+                );
             } else {
-                refresh_porosity_preserve_intrinsic(&parent, pcfg);
+                refresh_porosity_preserve_intrinsic_with_scratch(
+                    &parent,
+                    pcfg,
+                    &mut porosity_scratch,
+                );
             }
         }
 
