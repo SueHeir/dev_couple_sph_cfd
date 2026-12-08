@@ -24,9 +24,14 @@ pub mod prelude {
     pub use crate::drag::{beta_for, ergun_beta, macdonald_beta, SeamMode};
     pub use crate::lander::{
         advance_sph_prescribed_footpads, advance_sph_prescribed_footpads_in,
-        advance_sph_two_way_footpads, advance_sph_two_way_footpads_in, read_footpad_force,
-        read_footpad_force_in, set_footpad_velocity, set_footpad_velocity_in,
-        LanderFootpadHandle, LanderFootpadPlugin, SharedLanderState, VerticalLanderConfig,
+        advance_sph_prescribed_rigid, advance_sph_prescribed_rigid_in,
+        advance_sph_two_way_2dof, advance_sph_two_way_2dof_in, advance_sph_two_way_footpads,
+        advance_sph_two_way_footpads_in, measure_under_pad_states, measure_under_pad_states_in,
+        read_footpad_force, read_footpad_force_in, read_footpad_telemetry,
+        read_footpad_telemetry_in, sample_footpad_forces, set_footpad_rigid_velocity,
+        set_footpad_rigid_velocity_in, set_footpad_velocity, set_footpad_velocity_in,
+        FootpadTelemetry, InitialBedPositions, LanderFootpadHandle, LanderFootpadPlugin,
+        PadBedProbeConfig, PadBedState, RigidLander2Dof, SharedLanderState, VerticalLanderConfig,
         DEFAULT_CONTACT_FORCE_THRESHOLD, DEFAULT_SPH_SUBAPP, FOOTPAD_REST_SENTINEL_VZ,
     };
     pub use crate::reference::{
