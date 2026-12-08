@@ -619,8 +619,11 @@ fn main() {
     let mut parent = couple_sph_cfd_volfrac(sph, cfd, RHO_S, pcfg, 0, 0);
     let crater_cfg = stubbs_crater_config(cfg.common.spacing);
 
-    // 1. Hydrostatic bed settling before jet activation
-    settle_sph_bed_hydrostatic(&mut parent, 500, 150, 0.985);
+    // 1. Hydrostatic bed settling before jet activation using dt-invariant physical
+    //    exponential damping sized from the bed's acoustic period T_ac.
+    let settle_cfg =
+        HydrostaticSettleConfig::for_bed(H_BED, BULK_MODULUS, RHO_B, cfg.common.dt_sph);
+    let settle_stats = settle_sph_bed_hydrostatic_with_config(&mut parent, settle_cfg);
     let z0_bed = measure_initial_bed_top(&parent);
     let m0 = measure_crater(&parent, z0_bed, &crater_cfg);
     let m_init = m0.mass_free_kg;
@@ -666,9 +669,12 @@ fn main() {
         .or_else(|_| std::env::var("HOSTNAME"))
         .unwrap_or_else(|_| "unknown".to_string());
     println!(
-        "bench_stubbs_sonic host={} tag={} mdot={:.2}g/s h/D={:.1} h={:.3}m M_e={:.3} u_e={:.1}m/s J={:.3}N grid={}x{}x{} sp={:.4}m n_free={} z0={:.5}m couples={} sph/couple={}",
+        "bench_stubbs_sonic host={} tag={} mdot={:.2}g/s h/D={:.1} h={:.3}m M_e={:.3} u_e={:.1}m/s J={:.3}N grid={}x{}x{} sp={:.4}m n_free={} z0={:.5}m settle[damped={} verify={} damp={:.5} vmax={:.4} vrms={:.4} p_mean={:.1}] couples={} sph/couple={}",
         host, cfg.common.tag, cfg.mdot_gs, cfg.h_over_d, h_jet, noz.mach_e, noz.u_e, noz.thrust_n,
-        cfg.common.nx, cfg.common.nx, cfg.common.nz, cfg.common.spacing, m0.n_free, z0_bed, n_couples, sph_per_couple
+        cfg.common.nx, cfg.common.nx, cfg.common.nz, cfg.common.spacing, m0.n_free, z0_bed,
+        settle_stats.damped_steps, settle_stats.verify_steps, settle_cfg.effective_damp(),
+        settle_stats.max_speed, settle_stats.rms_speed, settle_stats.mean_pressure,
+        n_couples, sph_per_couple
     );
 
     let mut t_sim = 0.0;

@@ -775,25 +775,28 @@ fn run_landing_simulation(cfg: &RocketArgs, two_way: bool, severed: bool) {
         shields_cfg.enabled && shields_cfg.partial_porosity_erosion,
     );
     set_footpad_velocity(&mut parent, 0.0, -H_BED + 0.02);
-    // Higher-gravity beds (e.g. Earth 1-g on H_BED = 0.50 m) carry >2.6x hydrostatic
-    // compression and need stronger pre-ignition damping so n_eroded_0 == 0 at t = 0.
-    let (settle_steps, settle_damp_every, settle_damp_factor) = if cfg.g_acc > 5.0 {
-        (1400, 25, 0.90)
-    } else {
-        (600, 40, 0.94)
-    };
-    settle_sph_bed_hydrostatic(
-        &mut parent,
-        settle_steps,
-        settle_damp_every,
-        settle_damp_factor,
-    );
+    // Use dt-invariant physical exponential damping exp(-dt / tau_damp) sized from
+    // the bed's acoustic period T_ac = 4 * H_bed / sqrt(K / rho_b), followed by an
+    // undamped quarter-period verification window so both Mars and Earth-1g beds
+    // compress cleanly to hydrostatic equilibrium without overdamped elastic rebound.
+    let settle_cfg = HydrostaticSettleConfig::for_bed(H_BED, BULK_MODULUS, RHO_B, cfg.dt_sph);
+    let settle_stats = settle_sph_bed_hydrostatic_with_config(&mut parent, settle_cfg);
     let z0_bed = measure_initial_bed_top_surface(&parent, &crater_cfg);
     let m0 = measure_crater(&parent, z0_bed, &crater_cfg);
     let m_init = m0.mass_free_kg;
     println!(
-        "  SETTLED tag={} n_free={} z0={:.4}m v_max_sph={:.4}m/s n_eroded_0={}",
-        cfg.tag, m0.n_free, z0_bed, m0.v_max_sph, m0.n_eroded
+        "  SETTLED tag={} n_free={} z0={:.4}m v_max_sph={:.4}m/s n_eroded_0={} settle[damped={} verify={} damp={:.5} vmax={:.4} vrms={:.4} p_mean={:.1}]",
+        cfg.tag,
+        m0.n_free,
+        z0_bed,
+        m0.v_max_sph,
+        m0.n_eroded,
+        settle_stats.damped_steps,
+        settle_stats.verify_steps,
+        settle_cfg.effective_damp(),
+        settle_stats.max_speed,
+        settle_stats.rms_speed,
+        settle_stats.mean_pressure,
     );
 
     // 2. Pre-deposit settled bed porosity into CFD
