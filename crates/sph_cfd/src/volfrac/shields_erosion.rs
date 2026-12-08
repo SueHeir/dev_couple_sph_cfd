@@ -1115,9 +1115,11 @@ pub fn assemble_subgrid_shields_sink_global_with_dt(
         return diag;
     }
 
-    let any_ready = progress.iter().take(points.len()).any(|&xi| xi >= 1.0);
-    if !any_ready {
-        return diag;
+    if !cfg.partial_porosity_erosion {
+        let any_ready = progress.iter().take(points.len()).any(|&xi| xi >= 1.0);
+        if !any_ready {
+            return diag;
+        }
     }
 
     let g_vec = cfg.gravity;
@@ -1483,13 +1485,15 @@ pub fn assemble_subgrid_shields_sink_mpi_with_dt(
         return diag;
     }
 
-    let local_ready = local_progress
-        .iter()
-        .take(n_local)
-        .filter(|&&xi| xi >= 1.0)
-        .count();
-    if comm.all_reduce_sum_f64(local_ready as f64) <= 0.0 {
-        return diag;
+    if !cfg.partial_porosity_erosion {
+        let local_ready = local_progress
+            .iter()
+            .take(n_local)
+            .filter(|&&xi| xi >= 1.0)
+            .count();
+        if comm.all_reduce_sum_f64(local_ready as f64) <= 0.0 {
+            return diag;
+        }
     }
 
     let g_vec = cfg.gravity;
@@ -3205,5 +3209,110 @@ mod tests {
         assert_eq!(diag0.n_eroding, 0);
         assert!(forces0.iter().all(|f| *f == [0.0; 3]));
         assert!(prog0.iter().all(|&x| x == 0.0));
+    }
+
+    #[test]
+    fn rk_sink_global_partial_porosity_erosion_active_below_unit_progress() {
+        // Verify `assemble_subgrid_shields_sink_global_with_dt` does NOT early-return
+        // zero when `partial_porosity_erosion: true` and all parcels have `xi < 1.0`,
+        // preserving exact two-way Newton's 3rd law (`-F_salt` on CFD, `+F_salt` on SPH).
+        let (mesh, mut state_d, por, eos, points, pcfg) = make_slab_case(15.0);
+        let global = GlobalUniformGrid::from_serial_mesh(&mesh);
+        let cfg_discrete = SubgridShieldsConfig {
+            partial_porosity_erosion: false,
+            apply_cfd_reaction: true,
+            ..SubgridShieldsConfig::default()
+        };
+        let cfg_partial = SubgridShieldsConfig {
+            partial_porosity_erosion: true,
+            apply_cfd_reaction: true,
+            ..SubgridShieldsConfig::default()
+        };
+
+        let progress_sub = vec![0.25; points.len()];
+        let mut scratch = SubgridShieldsScratch::default();
+        let mut forces_d = Vec::new();
+        let diag_d = assemble_subgrid_shields_sink_global_with_dt(
+            &mesh,
+            &global,
+            &mut state_d,
+            &por,
+            &eos,
+            &points,
+            &progress_sub,
+            pcfg,
+            &cfg_discrete,
+            5e-6,
+            true,
+            true,
+            &mut scratch,
+            &mut forces_d,
+        );
+        assert_eq!(diag_d.n_eroding, 0);
+        assert_eq!(diag_d.n_detaching, 0);
+        assert!(forces_d.iter().all(|f| *f == [0.0; 3]));
+
+        // Both xi = 0.0 and xi = 0.25 must produce active continuous -F_salt reaction
+        // when `partial_porosity_erosion: true`.
+        for xi_init in [0.0_f64, 0.25_f64] {
+            let (mesh_p, mut state_p, por_p, eos_p, points_p, pcfg_p) = make_slab_case(15.0);
+            let global_p = GlobalUniformGrid::from_serial_mesh(&mesh_p);
+            let progress_p = vec![xi_init; points_p.len()];
+            let mut forces_p = Vec::new();
+            let diag_p = assemble_subgrid_shields_sink_global_with_dt(
+                &mesh_p,
+                &global_p,
+                &mut state_p,
+                &por_p,
+                &eos_p,
+                &points_p,
+                &progress_p,
+                pcfg_p,
+                &cfg_partial,
+                5e-6,
+                true,
+                true,
+                &mut scratch,
+                &mut forces_p,
+            );
+            assert!(
+                diag_p.n_eroding > 0,
+                "xi={xi_init}: partial_porosity_erosion RK sink must erode below xi=1"
+            );
+            assert_eq!(
+                diag_p.n_detaching, 0,
+                "xi={xi_init}: no parcel should be detaching below xi=1"
+            );
+            assert!(
+                diag_p.total_sph_force[0] > 0.0,
+                "xi={xi_init}: continuous F_salt must be positive in +x"
+            );
+            assert!(
+                diag_p.total_cfd_sink[0] < 0.0,
+                "xi={xi_init}: continuous CFD reaction -F_salt must be negative in x"
+            );
+
+            let mut rhs_mom = [0.0; 3];
+            for c in 0..mesh_p.n_cells_total() {
+                if !mesh_p.is_local_cell(c) {
+                    continue;
+                }
+                let vol = mesh_p.cell_volume(c);
+                rhs_mom[0] += vol * state_p.rhs[c].rho_u;
+                rhs_mom[1] += vol * state_p.rhs[c].rho_v;
+                rhs_mom[2] += vol * state_p.rhs[c].rho_w;
+            }
+            for d in 0..3 {
+                let err = (rhs_mom[d] + diag_p.total_sph_force[d]).abs();
+                let scale = diag_p.total_sph_force[d].abs().max(1e-12);
+                assert!(
+                    err / scale < 1e-13,
+                    "xi={xi_init} dim {d}: RK sink Newton-3rd mismatch rhs={:.6e} sph={:.6e} err={:.3e}",
+                    rhs_mom[d],
+                    diag_p.total_sph_force[d],
+                    err
+                );
+            }
+        }
     }
 }
