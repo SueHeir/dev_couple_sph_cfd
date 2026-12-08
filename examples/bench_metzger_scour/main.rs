@@ -718,7 +718,16 @@ fn main() {
 
     // 1. Settle granular SPH bed under gravity to true hydrostatic equilibrium
     //    (damped equilibration followed by undamped verification ticks) before turning on the jet.
-    settle_sph_bed_hydrostatic(&mut parent, 600, 150, 0.985);
+    //    Scale settling steps inversely with dt_sph so fine-spacing runs (e.g. sp <= 2.5 mm)
+    //    cover at least the same physical acoustic relaxation window (~24-36 ms).
+    let (settle_damped, settle_verify) = if cfg.common.dt_sph < 3.9e-5 {
+        let d_steps = ((0.036 / cfg.common.dt_sph).round() as usize).max(600);
+        let v_steps = ((0.006 / cfg.common.dt_sph).round() as usize).max(150);
+        (d_steps, v_steps)
+    } else {
+        (600, 150)
+    };
+    settle_sph_bed_hydrostatic(&mut parent, settle_damped, settle_verify, 0.985);
     let z0_bed = if crater_cfg.use_tent_kernel {
         measure_initial_bed_top_surface(&parent, &crater_cfg)
     } else {
