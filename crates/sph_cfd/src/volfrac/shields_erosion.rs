@@ -2981,9 +2981,9 @@ mod tests {
             let reg = app.get_resource_ref::<FieldRegistry>().unwrap();
             let state = reg.expect::<CfdState>("CfdState");
             let mut total_px = 0.0;
-            for c in 0..mesh.n_cells_total() {
+            for (c, u) in state.u.iter().enumerate().take(mesh.n_cells_total()) {
                 if mesh.is_local_cell(c) {
-                    total_px += mesh.cell_volume(c) * state.u[c].rho_u;
+                    total_px += mesh.cell_volume(c) * u.rho_u;
                 }
             }
             let sink = app.get_resource_ref::<SubgridShieldsSinkField>().unwrap();
