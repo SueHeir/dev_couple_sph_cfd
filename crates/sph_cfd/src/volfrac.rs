@@ -99,9 +99,11 @@ pub use setup::{
 };
 pub mod settle;
 pub use settle::{
-    damp_velocities_soa, damp_velocities_vec3, settle_sph_app_hydrostatic,
-    settle_sph_bed_hydrostatic, settle_sph_bed_hydrostatic_with_config, HydrostaticSettleConfig,
-    HydrostaticSettleStats,
+    acoustic_period, damp_velocities_soa, damp_velocities_soa_physical, damp_velocities_vec3,
+    damp_velocities_vec3_physical, dt_invariant_damp_factor, physical_damping_tau,
+    settle_sph_app_hydrostatic, settle_sph_bed_hydrostatic, settle_sph_bed_hydrostatic_for_bed,
+    settle_sph_bed_hydrostatic_physical, settle_sph_bed_hydrostatic_with_config,
+    HydrostaticDamping, HydrostaticSettleConfig, HydrostaticSettleStats,
 };
 pub mod shields_erosion;
 #[cfg(feature = "mpi-routing")]

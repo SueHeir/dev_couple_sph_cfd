@@ -1248,6 +1248,125 @@ def main():
         fig.savefig(PLOTS_DIR / "crater_half_window_and_gravity_pope_partial.png")
         plt.close(fig)
 
+    # ── Optional Plot 7: 4-gravity half-window Pope + partial erosion sweep at sp = 2.5 mm ──
+    hw25_lunar_path = OUT_DIR / "lunar_017g_half_win_pope_partial_sp2_5mm.csv"
+    hw25_mars_path = OUT_DIR / "mars_038g_half_win_pope_partial_sp2_5mm.csv"
+    hw25_earth_path = OUT_DIR / "earth_1g_half_win_pope_partial_sp2_5mm.csv"
+    hw25_hyper_path = OUT_DIR / "hyper_18g_half_win_pope_partial_sp2_5mm.csv"
+
+    if any(p.exists() for p in (hw25_lunar_path, hw25_mars_path, hw25_earth_path, hw25_hyper_path)):
+        hw25_l = load_sim_csv(hw25_lunar_path) if hw25_lunar_path.exists() else None
+        hw25_m = load_sim_csv(hw25_mars_path) if hw25_mars_path.exists() else None
+        hw25_e = load_sim_csv(hw25_earth_path) if hw25_earth_path.exists() else None
+        hw25_h = load_sim_csv(hw25_hyper_path) if hw25_hyper_path.exists() else None
+
+        sp25_summary = {}
+        if hw25_e is not None:
+            sp25_summary["earth_1g_half_win_sp2_5mm"] = eval_1g_gates_hw(hw25_e)
+
+        hw25_grav_runs = []
+        hw25_g_vals, hw25_dvdt_vals = None, None
+        if all(x is not None for x in (hw25_l, hw25_m, hw25_e, hw25_h)):
+            hw25_grav_runs = [
+                ("Lunar", 1.67, hw25_l),
+                ("Mars", 3.73, hw25_m),
+                ("Earth", 9.81, hw25_e),
+                ("Hyper", 17.66, hw25_h),
+            ]
+            sp25_summary["gate4_half_win_sp2_5mm_gravity_sweep"], hw25_g_vals, hw25_dvdt_vals = (
+                eval_gate4_sweep(hw25_grav_runs)
+            )
+            max_m_err_25 = max(
+                float(np.max(sim["mass_err"])) for _, _, sim in hw25_grav_runs
+            )
+            sp25_summary["gate6_pass"] = bool(max_m_err_25 <= 1e-12)
+            sp25_summary["max_rel_mass_err"] = max_m_err_25
+
+        results["half_window_sp2_5mm_dt_invariant_settle"] = sp25_summary
+        (HERE / "results_summary.json").write_text(json.dumps(results, indent=2) + "\n")
+
+        fig, axes = plt.subplots(2, 2, figsize=(13.6, 9.6), dpi=150)
+
+        # (a) 4-gravity crater depth at sp = 2.5 mm vs Zenodo
+        ax = axes[0, 0]
+        for lbl, g_acc, sim in hw25_grav_runs:
+            c = colors[lbl]
+            ax.plot(sim["t"], sim["d"] * 100, color=c, lw=2.3, label=f"sp=2.5 mm {lbl} ({g_acc:.2f} m/s²)")
+            ax.plot(t_common, bands[lbl]["d_mean"] * 100, "--", color=c, lw=1.3, alpha=0.75,
+                    label=f"Exp {lbl} mean")
+        ax.set_xlabel("Time t [s]")
+        ax.set_ylabel("Crater depth d [cm]")
+        ax.set_title("(a) Half-Window sp = 2.5 mm: 4-Gravity Crater Depth")
+        ax.set_xlim(0.0, 0.65)
+        ax.grid(True, alpha=0.3)
+        ax.legend(fontsize=7.3, ncol=2, loc="upper left")
+
+        # (b) 4-gravity excavated volume at sp = 2.5 mm
+        ax = axes[0, 1]
+        for lbl, g_acc, sim in hw25_grav_runs:
+            c = colors[lbl]
+            ax.plot(sim["t"], sim["v"] * 1e6, color=c, lw=2.3, label=f"sp=2.5 mm {lbl} ({g_acc:.2f} m/s²)")
+            ax.plot(t_common, bands[lbl]["v_mean"] * 1e6, "--", color=c, lw=1.3, alpha=0.75,
+                    label=f"Exp {lbl} mean")
+        ax.set_xlabel("Time t [s]")
+        ax.set_ylabel("Excavated volume V [cm³]")
+        ax.set_title("(b) Half-Window sp = 2.5 mm: 4-Gravity Excavated Volume")
+        ax.set_xlim(0.0, 0.65)
+        ax.grid(True, alpha=0.3)
+        ax.legend(fontsize=7.3, ncol=2, loc="upper left")
+
+        # (c) Hyper-g comparison: sp = 4.0 mm vs sp = 2.5 mm vs Zenodo Hyper-g
+        ax = axes[1, 0]
+        ax.fill_between(t_common, bands["Hyper"]["d_min"] * 100, bands["Hyper"]["d_max"] * 100,
+                        color="#9b5de5", alpha=0.20, label="Zenodo Hyper-g scatter")
+        ax.plot(t_common, bands["Hyper"]["d_mean"] * 100, "--", color="#5a189a", lw=1.7,
+                label="Zenodo Hyper-g mean")
+        if hw_h is not None:
+            ax.plot(hw_h["t"], hw_h["d"] * 100, "-.", color="#2a9d8f", lw=2.0,
+                    label="Half-win sp = 4.0 mm (Hyper-g)")
+        if hw25_h is not None:
+            ax.plot(hw25_h["t"], hw25_h["d"] * 100, "-", color="#d62828", lw=2.4,
+                    label="Half-win sp = 2.5 mm (Hyper-g)")
+        ax.set_xlabel("Time t [s]")
+        ax.set_ylabel("Crater depth d [cm]")
+        ax.set_title("(c) Hyper-g (17.66 m/s²) Resolution Sensitivity")
+        ax.set_xlim(0.0, 0.65)
+        ax.grid(True, alpha=0.3)
+        ax.legend(fontsize=7.8, loc="upper left")
+
+        # (d) Gate 4 log-log gravity scaling: sp = 4.0 mm vs sp = 2.5 mm vs Zenodo
+        ax = axes[1, 1]
+        exp_rates_25 = [zsum["gravities"][lbl]["dvdt_mean_m3_s"] * 1e6 for lbl, _, _ in grav_runs]
+        exp_stds_25 = [zsum["gravities"][lbl]["dvdt_std_m3_s"] * 1e6 for lbl, _, _ in grav_runs]
+        ax.errorbar(g_vals, exp_rates_25, yerr=exp_stds_25, fmt="s-", color="#1d3557", lw=2.0, ms=7,
+                    capsize=4, label=f"Zenodo 10611667 (p = {p_exp:.2f})")
+        if hw_g_vals is not None and hw_dvdt_vals is not None:
+            p_hw4 = hw_summary["gate4_half_win_gravity_sweep"]["p_sim"]
+            ax.plot(hw_g_vals, [r * 1e6 for r in hw_dvdt_vals], "o--", color="#2a9d8f", lw=2.0, ms=6,
+                    label=f"Half-win sp = 4.0 mm (p = {p_hw4:.2f})")
+        if hw25_g_vals is not None and hw25_dvdt_vals is not None:
+            p_hw25 = sp25_summary["gate4_half_win_sp2_5mm_gravity_sweep"]["p_sim"]
+            ax.plot(hw25_g_vals, [r * 1e6 for r in hw25_dvdt_vals], "D-", color="#d62828", lw=2.4, ms=7,
+                    label=f"Half-win sp = 2.5 mm (p = {p_hw25:.2f})")
+        g_ref = np.geomspace(1.4, 20.0, 50)
+        ax.plot(g_ref, exp_rates_25[2] * (g_ref / 9.81) ** (-1.0), ":", color="gray", lw=1.5,
+                label="Metzger/Stubbs theory (p = -1.0)")
+        ax.set_xscale("log")
+        ax.set_yscale("log")
+        ax.set_xlabel("Gravity g [m/s²]")
+        ax.set_ylabel("Mean volumetric erosion rate dV/dt [cm³/s]")
+        ax.set_title("(d) Gate 4: Gravity Scaling Exponent (sp = 4.0 vs 2.5 mm)")
+        ax.grid(True, which="both", alpha=0.3)
+        ax.legend(fontsize=7.6)
+
+        fig.suptitle(
+            "Metzger Scour: dt-Invariant Physical Settling & 4-Gravity Half-Window Sweep at sp = 2.5 mm",
+            fontweight="bold",
+        )
+        fig.tight_layout()
+        fig.savefig(PLOTS_DIR / "crater_half_window_sp2_5mm_gravity.png")
+        plt.close(fig)
+
     # ── Side-by-side MP4 video ──
     vid_dir = OUT_DIR / "video_earth_1g"
     if vid_dir.exists():
@@ -1270,6 +1389,10 @@ def main():
     if "half_window_and_gravity_pope_partial" in results:
         print("  half_window_and_gravity_pope_partial:")
         for k, v in results["half_window_and_gravity_pope_partial"].items():
+            print(f"    {k:36s}: {v}")
+    if "half_window_sp2_5mm_dt_invariant_settle" in results:
+        print("  half_window_sp2_5mm_dt_invariant_settle:")
+        for k, v in results["half_window_sp2_5mm_dt_invariant_settle"].items():
             print(f"    {k:36s}: {v}")
     print(f"  OVERALL                         : {'PASS' if results['overall_pass'] else 'FAIL (honest)'}")
 
