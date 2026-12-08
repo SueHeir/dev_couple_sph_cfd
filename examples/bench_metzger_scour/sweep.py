@@ -1375,10 +1375,34 @@ def main():
     # ── Optional Plot 8: Fine sp = 2.0 mm vs extended sp = 2.5 mm half-window (1-g & Hyper-g) ──
     hw20_earth_path = OUT_DIR / "earth_1g_half_win_pope_partial_sp2_0mm.csv"
     hw20_hyper_path = OUT_DIR / "hyper_18g_half_win_pope_partial_sp2_0mm.csv"
+    hw20_hyper_scale5_path = OUT_DIR / "hyper_18g_half_win_pope_partial_sp2_0mm_scale5.csv"
+    hw20_hyper_finejet_path = OUT_DIR / "hyper_18g_half_win_pope_partial_sp2_0mm_finejet.csv"
 
-    if any(p.exists() for p in (hw20_earth_path, hw20_hyper_path)):
+    def summarize_hyper(sim):
+        r_h, r2v_h = fit_vol_rate(sim["t"], sim["v"])
+        a_h, b_h, r2d_h = fit_log_crater(sim["t"], sim["d"])
+        return {
+            "t_end_s": float(sim["t"][-1]),
+            "d_max_cm": float(np.max(sim["d"]) * 100.0),
+            "d_end_cm": float(sim["d"][-1] * 100.0),
+            "w_end_cm": float(sim["w"][-1] * 100.0),
+            "v_max_cm3": float(np.max(sim["v"]) * 1e6),
+            "v_end_cm3": float(sim["v"][-1] * 1e6),
+            "eroded_max": int(np.max(sim["eroded"])),
+            "max_rel_mass_err": float(np.max(sim["mass_err"])),
+            "a_cm": float(a_h * 100.0) if np.isfinite(a_h) else float("nan"),
+            "b_inv_s": float(b_h) if np.isfinite(b_h) else float("nan"),
+            "r2_log": float(r2d_h) if np.isfinite(r2d_h) else float("nan"),
+            "dvdt_cm3_s": float(r_h * 1e6),
+            "r2_vol": float(r2v_h),
+            "gate6_pass": bool(float(np.max(sim["mass_err"])) <= 1e-12),
+        }
+
+    if any(p.exists() for p in (hw20_earth_path, hw20_hyper_path, hw20_hyper_scale5_path, hw20_hyper_finejet_path)):
         hw20_e = load_sim_csv(hw20_earth_path) if hw20_earth_path.exists() else None
         hw20_h = load_sim_csv(hw20_hyper_path) if hw20_hyper_path.exists() else None
+        hw20_h_s5 = load_sim_csv(hw20_hyper_scale5_path) if hw20_hyper_scale5_path.exists() else None
+        hw20_h_fj = load_sim_csv(hw20_hyper_finejet_path) if hw20_hyper_finejet_path.exists() else None
         hw25_e_ref = load_sim_csv(hw25_earth_path) if hw25_earth_path.exists() else None
         hw25_h_ref = load_sim_csv(hw25_hyper_path) if hw25_hyper_path.exists() else None
 
@@ -1386,26 +1410,13 @@ def main():
         if hw20_e is not None:
             sp20_summary["earth_1g_half_win_sp2_0mm"] = eval_1g_gates_hw(hw20_e)
         if hw20_h is not None:
-            r_h20, r2v_h20 = fit_vol_rate(hw20_h["t"], hw20_h["v"])
-            a_h20, b_h20, r2d_h20 = fit_log_crater(hw20_h["t"], hw20_h["d"])
-            sp20_summary["hyper_18g_half_win_sp2_0mm"] = {
-                "t_end_s": float(hw20_h["t"][-1]),
-                "d_max_cm": float(np.max(hw20_h["d"]) * 100.0),
-                "d_end_cm": float(hw20_h["d"][-1] * 100.0),
-                "w_end_cm": float(hw20_h["w"][-1] * 100.0),
-                "v_max_cm3": float(np.max(hw20_h["v"]) * 1e6),
-                "v_end_cm3": float(hw20_h["v"][-1] * 1e6),
-                "eroded_max": int(np.max(hw20_h["eroded"])),
-                "max_rel_mass_err": float(np.max(hw20_h["mass_err"])),
-                "a_cm": float(a_h20 * 100.0) if np.isfinite(a_h20) else float("nan"),
-                "b_inv_s": float(b_h20) if np.isfinite(b_h20) else float("nan"),
-                "r2_log": float(r2d_h20) if np.isfinite(r2d_h20) else float("nan"),
-                "dvdt_cm3_s": float(r_h20 * 1e6),
-                "r2_vol": float(r2v_h20),
-                "gate6_pass": bool(float(np.max(hw20_h["mass_err"])) <= 1e-12),
-            }
+            sp20_summary["hyper_18g_half_win_sp2_0mm"] = summarize_hyper(hw20_h)
+        if hw20_h_s5 is not None:
+            sp20_summary["hyper_18g_half_win_sp2_0mm_scale5"] = summarize_hyper(hw20_h_s5)
+        if hw20_h_fj is not None:
+            sp20_summary["hyper_18g_half_win_sp2_0mm_finejet"] = summarize_hyper(hw20_h_fj)
         m_errs_20 = [
-            float(np.max(s["mass_err"])) for s in (hw20_e, hw20_h) if s is not None
+            float(np.max(s["mass_err"])) for s in (hw20_e, hw20_h, hw20_h_s5, hw20_h_fj) if s is not None
         ]
         if m_errs_20:
             sp20_summary["gate6_pass"] = bool(max(m_errs_20) <= 1e-12)
@@ -1476,13 +1487,19 @@ def main():
                     label=f"sp=2.5 mm t={hw25_h_ref['t'][-1]:.2f}s (Hyper-g)")
         if hw20_h is not None:
             ax.plot(hw20_h["t"], hw20_h["d"] * 100, "-", color="#f77f00", lw=2.4,
-                    label=f"sp=2.0 mm t={hw20_h['t'][-1]:.2f}s (Hyper-g)")
+                    label=f"sp=2.0 mm base t={hw20_h['t'][-1]:.2f}s (Hyper-g)")
+        if hw20_h_s5 is not None:
+            ax.plot(hw20_h_s5["t"], hw20_h_s5["d"] * 100, "--", color="#e63946", lw=2.1,
+                    label=f"sp=2.0 mm scale=5x t={hw20_h_s5['t'][-1]:.2f}s")
+        if hw20_h_fj is not None:
+            ax.plot(hw20_h_fj["t"], hw20_h_fj["d"] * 100, "-", color="#0077b6", lw=2.2,
+                    label=f"sp=2.0 mm 40x20x44 ti=2% t={hw20_h_fj['t'][-1]:.2f}s")
         ax.set_xlabel("Time t [s]")
         ax.set_ylabel("Crater depth d [cm]")
-        ax.set_title("(c) Hyper-g (17.66 m/s²) Depth: sp = 4.0 / 2.5 / 2.0 mm")
+        ax.set_title("(c) Hyper-g (17.66 m/s²) Depth: sp = 4.0 / 2.5 / 2.0 mm & Closures")
         ax.set_xlim(0.0, 1.02)
         ax.grid(True, alpha=0.3)
-        ax.legend(fontsize=7.6, loc="upper left")
+        ax.legend(fontsize=7.3, loc="upper left")
 
         # (d) Hyper-g excavated volume: sp = 4.0 vs 2.5 vs 2.0 mm vs Zenodo
         ax = axes[1, 1]
@@ -1498,13 +1515,19 @@ def main():
                     label="sp=2.5 mm (Hyper-g)")
         if hw20_h is not None:
             ax.plot(hw20_h["t"], hw20_h["v"] * 1e6, "-", color="#f77f00", lw=2.4,
-                    label="sp=2.0 mm (Hyper-g)")
+                    label="sp=2.0 mm base (Hyper-g)")
+        if hw20_h_s5 is not None:
+            ax.plot(hw20_h_s5["t"], hw20_h_s5["v"] * 1e6, "--", color="#e63946", lw=2.1,
+                    label="sp=2.0 mm scale=5x")
+        if hw20_h_fj is not None:
+            ax.plot(hw20_h_fj["t"], hw20_h_fj["v"] * 1e6, "-", color="#0077b6", lw=2.2,
+                    label="sp=2.0 mm 40x20x44 ti=2%")
         ax.set_xlabel("Time t [s]")
         ax.set_ylabel("Excavated volume V [cm³]")
         ax.set_title("(d) Hyper-g (17.66 m/s²) Excavated Volume")
         ax.set_xlim(0.0, 1.02)
         ax.grid(True, alpha=0.3)
-        ax.legend(fontsize=7.8, loc="upper left")
+        ax.legend(fontsize=7.3, loc="upper left")
 
         fig.suptitle(
             "Metzger Scour: Half-Window Resolution & Window-Length Study (sp = 4.0 / 2.5 / 2.0 mm)",
