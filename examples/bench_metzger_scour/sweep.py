@@ -700,6 +700,7 @@ def main():
                     and np.isfinite(a_err) and a_err <= 0.35
                     and np.isfinite(b_rat) and 0.5 <= b_rat <= 2.0
                 ),
+                "gate2_r2_pass": bool(np.isfinite(r2_s) and r2_s >= 0.85),
                 "gate2_a_cm": float(a_s * 100.0) if np.isfinite(a_s) else float("nan"),
                 "gate2_b_inv_s": float(b_s) if np.isfinite(b_s) else float("nan"),
                 "gate2_r2": float(r2_s) if np.isfinite(r2_s) else float("nan"),
@@ -845,6 +846,7 @@ def main():
                     and np.isfinite(a_err) and a_err <= 0.35
                     and np.isfinite(b_rat) and 0.5 <= b_rat <= 2.0
                 ),
+                "gate2_r2_pass": bool(np.isfinite(r2_s) and r2_s >= 0.85),
                 "gate2_a_cm": float(a_s * 100.0) if np.isfinite(a_s) else float("nan"),
                 "gate2_b_inv_s": float(b_s) if np.isfinite(b_s) else float("nan"),
                 "gate2_r2": float(r2_s) if np.isfinite(r2_s) else float("nan"),
@@ -1030,6 +1032,7 @@ def main():
                     and np.isfinite(a_err) and a_err <= 0.35
                     and np.isfinite(b_rat) and 0.5 <= b_rat <= 2.0
                 ),
+                "gate2_r2_pass": bool(np.isfinite(r2_s) and r2_s >= 0.85),
                 "gate2_a_cm": float(a_s * 100.0) if np.isfinite(a_s) else float("nan"),
                 "gate2_b_inv_s": float(b_s) if np.isfinite(b_s) else float("nan"),
                 "gate2_r2": float(r2_s) if np.isfinite(r2_s) else float("nan"),
@@ -1288,6 +1291,8 @@ def main():
         fig, axes = plt.subplots(2, 2, figsize=(13.6, 9.6), dpi=150)
 
         # (a) 4-gravity crater depth at sp = 2.5 mm vs Zenodo
+        max_t_25 = max((float(sim["t"][-1]) for _, _, sim in hw25_grav_runs), default=0.6)
+        xlim_25 = min(1.05, max(0.65, max_t_25 + 0.05))
         ax = axes[0, 0]
         for lbl, g_acc, sim in hw25_grav_runs:
             c = colors[lbl]
@@ -1297,7 +1302,7 @@ def main():
         ax.set_xlabel("Time t [s]")
         ax.set_ylabel("Crater depth d [cm]")
         ax.set_title("(a) Half-Window sp = 2.5 mm: 4-Gravity Crater Depth")
-        ax.set_xlim(0.0, 0.65)
+        ax.set_xlim(0.0, xlim_25)
         ax.grid(True, alpha=0.3)
         ax.legend(fontsize=7.3, ncol=2, loc="upper left")
 
@@ -1311,7 +1316,7 @@ def main():
         ax.set_xlabel("Time t [s]")
         ax.set_ylabel("Excavated volume V [cm³]")
         ax.set_title("(b) Half-Window sp = 2.5 mm: 4-Gravity Excavated Volume")
-        ax.set_xlim(0.0, 0.65)
+        ax.set_xlim(0.0, xlim_25)
         ax.grid(True, alpha=0.3)
         ax.legend(fontsize=7.3, ncol=2, loc="upper left")
 
@@ -1330,7 +1335,7 @@ def main():
         ax.set_xlabel("Time t [s]")
         ax.set_ylabel("Crater depth d [cm]")
         ax.set_title("(c) Hyper-g (17.66 m/s²) Resolution Sensitivity")
-        ax.set_xlim(0.0, 0.65)
+        ax.set_xlim(0.0, xlim_25)
         ax.grid(True, alpha=0.3)
         ax.legend(fontsize=7.8, loc="upper left")
 
@@ -1347,7 +1352,7 @@ def main():
         if hw25_g_vals is not None and hw25_dvdt_vals is not None:
             p_hw25 = sp25_summary["gate4_half_win_sp2_5mm_gravity_sweep"]["p_sim"]
             ax.plot(hw25_g_vals, [r * 1e6 for r in hw25_dvdt_vals], "D-", color="#d62828", lw=2.4, ms=7,
-                    label=f"Half-win sp = 2.5 mm (p = {p_hw25:.2f})")
+                    label=f"Half-win sp = 2.5 mm (p = {p_hw25:.3f})")
         g_ref = np.geomspace(1.4, 20.0, 50)
         ax.plot(g_ref, exp_rates_25[2] * (g_ref / 9.81) ** (-1.0), ":", color="gray", lw=1.5,
                 label="Metzger/Stubbs theory (p = -1.0)")
@@ -1365,6 +1370,148 @@ def main():
         )
         fig.tight_layout()
         fig.savefig(PLOTS_DIR / "crater_half_window_sp2_5mm_gravity.png")
+        plt.close(fig)
+
+    # ── Optional Plot 8: Fine sp = 2.0 mm vs extended sp = 2.5 mm half-window (1-g & Hyper-g) ──
+    hw20_earth_path = OUT_DIR / "earth_1g_half_win_pope_partial_sp2_0mm.csv"
+    hw20_hyper_path = OUT_DIR / "hyper_18g_half_win_pope_partial_sp2_0mm.csv"
+
+    if any(p.exists() for p in (hw20_earth_path, hw20_hyper_path)):
+        hw20_e = load_sim_csv(hw20_earth_path) if hw20_earth_path.exists() else None
+        hw20_h = load_sim_csv(hw20_hyper_path) if hw20_hyper_path.exists() else None
+        hw25_e_ref = load_sim_csv(hw25_earth_path) if hw25_earth_path.exists() else None
+        hw25_h_ref = load_sim_csv(hw25_hyper_path) if hw25_hyper_path.exists() else None
+
+        sp20_summary = {}
+        if hw20_e is not None:
+            sp20_summary["earth_1g_half_win_sp2_0mm"] = eval_1g_gates_hw(hw20_e)
+        if hw20_h is not None:
+            r_h20, r2v_h20 = fit_vol_rate(hw20_h["t"], hw20_h["v"])
+            a_h20, b_h20, r2d_h20 = fit_log_crater(hw20_h["t"], hw20_h["d"])
+            sp20_summary["hyper_18g_half_win_sp2_0mm"] = {
+                "t_end_s": float(hw20_h["t"][-1]),
+                "d_max_cm": float(np.max(hw20_h["d"]) * 100.0),
+                "d_end_cm": float(hw20_h["d"][-1] * 100.0),
+                "w_end_cm": float(hw20_h["w"][-1] * 100.0),
+                "v_max_cm3": float(np.max(hw20_h["v"]) * 1e6),
+                "v_end_cm3": float(hw20_h["v"][-1] * 1e6),
+                "eroded_max": int(np.max(hw20_h["eroded"])),
+                "max_rel_mass_err": float(np.max(hw20_h["mass_err"])),
+                "a_cm": float(a_h20 * 100.0) if np.isfinite(a_h20) else float("nan"),
+                "b_inv_s": float(b_h20) if np.isfinite(b_h20) else float("nan"),
+                "r2_log": float(r2d_h20) if np.isfinite(r2d_h20) else float("nan"),
+                "dvdt_cm3_s": float(r_h20 * 1e6),
+                "r2_vol": float(r2v_h20),
+                "gate6_pass": bool(float(np.max(hw20_h["mass_err"])) <= 1e-12),
+            }
+        m_errs_20 = [
+            float(np.max(s["mass_err"])) for s in (hw20_e, hw20_h) if s is not None
+        ]
+        if m_errs_20:
+            sp20_summary["gate6_pass"] = bool(max(m_errs_20) <= 1e-12)
+            sp20_summary["max_rel_mass_err"] = max(m_errs_20)
+
+        results["half_window_sp2_0mm_fine"] = sp20_summary
+        (HERE / "results_summary.json").write_text(json.dumps(results, indent=2) + "\n")
+
+        fig, axes = plt.subplots(2, 2, figsize=(13.6, 9.6), dpi=150)
+
+        # (a) 1-g crater depth: sp = 4.0 vs 2.5 (t=1.0s) vs 2.0 mm vs Zenodo
+        ax = axes[0, 0]
+        ax.fill_between(t_common, bands["Earth"]["d_min"] * 100, bands["Earth"]["d_max"] * 100,
+                        color="#457b9d", alpha=0.22, label="Zenodo 1-g scatter (n=5)")
+        ax.plot(t_common, bands["Earth"]["d_mean"] * 100, "--", color="#1d3557", lw=1.8,
+                label="Zenodo 1-g mean")
+        if hw_e is not None:
+            ax.plot(hw_e["t"], hw_e["d"] * 100, "-.", color="#2a9d8f", lw=1.8,
+                    label=f"sp=4.0 mm (R²={hw_summary['earth_1g_half_win_sp4mm']['gate2_r2']:.3f})")
+        if hw25_e_ref is not None:
+            e25 = sp25_summary["earth_1g_half_win_sp2_5mm"]
+            ax.plot(hw25_e_ref["t"], hw25_e_ref["d"] * 100, "-", color="#d62828", lw=2.3,
+                    label=f"sp=2.5 mm t={e25['t_end_s']:.2f}s (R²={e25['gate2_r2']:.3f})")
+        if hw20_e is not None:
+            e20 = sp20_summary["earth_1g_half_win_sp2_0mm"]
+            ax.plot(hw20_e["t"], hw20_e["d"] * 100, "-", color="#f77f00", lw=2.4,
+                    label=f"sp=2.0 mm t={e20['t_end_s']:.2f}s (R²={e20['gate2_r2']:.3f})")
+        ax.set_xlabel("Time t [s]")
+        ax.set_ylabel("Crater depth d [cm]")
+        ax.set_title("(a) 1-g Half-Window Crater Depth: sp = 4.0 / 2.5 / 2.0 mm")
+        ax.set_xlim(0.0, 1.02)
+        ax.grid(True, alpha=0.3)
+        ax.legend(fontsize=7.6, loc="upper left")
+
+        # (b) 1-g excavated volume: sp = 4.0 vs 2.5 vs 2.0 mm vs Zenodo
+        ax = axes[0, 1]
+        ax.fill_between(t_common, bands["Earth"]["v_min"] * 1e6, bands["Earth"]["v_max"] * 1e6,
+                        color="#457b9d", alpha=0.22, label="Zenodo 1-g scatter")
+        ax.plot(t_common, bands["Earth"]["v_mean"] * 1e6, "--", color="#1d3557", lw=1.8,
+                label="Zenodo 1-g mean")
+        if hw_e is not None:
+            ax.plot(hw_e["t"], hw_e["v"] * 1e6, "-.", color="#2a9d8f", lw=1.8,
+                    label="sp=4.0 mm (1-g)")
+        if hw25_e_ref is not None:
+            ax.plot(hw25_e_ref["t"], hw25_e_ref["v"] * 1e6, "-", color="#d62828", lw=2.3,
+                    label="sp=2.5 mm (1-g)")
+        if hw20_e is not None:
+            ax.plot(hw20_e["t"], hw20_e["v"] * 1e6, "-", color="#f77f00", lw=2.4,
+                    label="sp=2.0 mm (1-g)")
+        ax.set_xlabel("Time t [s]")
+        ax.set_ylabel("Excavated volume V [cm³]")
+        ax.set_title("(b) 1-g Half-Window Excavated Volume")
+        ax.set_xlim(0.0, 1.02)
+        ax.grid(True, alpha=0.3)
+        ax.legend(fontsize=7.8, loc="upper left")
+
+        # (c) Hyper-g depth: sp = 4.0 vs 2.5 vs 2.0 mm vs Zenodo
+        ax = axes[1, 0]
+        ax.fill_between(t_common, bands["Hyper"]["d_min"] * 100, bands["Hyper"]["d_max"] * 100,
+                        color="#9b5de5", alpha=0.20, label="Zenodo Hyper-g scatter")
+        ax.plot(t_common, bands["Hyper"]["d_mean"] * 100, "--", color="#5a189a", lw=1.7,
+                label="Zenodo Hyper-g mean")
+        if hw_h is not None:
+            ax.plot(hw_h["t"], hw_h["d"] * 100, "-.", color="#2a9d8f", lw=1.8,
+                    label="sp=4.0 mm (Hyper-g)")
+        if hw25_h_ref is not None:
+            ax.plot(hw25_h_ref["t"], hw25_h_ref["d"] * 100, "-", color="#d62828", lw=2.3,
+                    label=f"sp=2.5 mm t={hw25_h_ref['t'][-1]:.2f}s (Hyper-g)")
+        if hw20_h is not None:
+            ax.plot(hw20_h["t"], hw20_h["d"] * 100, "-", color="#f77f00", lw=2.4,
+                    label=f"sp=2.0 mm t={hw20_h['t'][-1]:.2f}s (Hyper-g)")
+        ax.set_xlabel("Time t [s]")
+        ax.set_ylabel("Crater depth d [cm]")
+        ax.set_title("(c) Hyper-g (17.66 m/s²) Depth: sp = 4.0 / 2.5 / 2.0 mm")
+        ax.set_xlim(0.0, 1.02)
+        ax.grid(True, alpha=0.3)
+        ax.legend(fontsize=7.6, loc="upper left")
+
+        # (d) Hyper-g excavated volume: sp = 4.0 vs 2.5 vs 2.0 mm vs Zenodo
+        ax = axes[1, 1]
+        ax.fill_between(t_common, bands["Hyper"]["v_min"] * 1e6, bands["Hyper"]["v_max"] * 1e6,
+                        color="#9b5de5", alpha=0.20, label="Zenodo Hyper-g scatter")
+        ax.plot(t_common, bands["Hyper"]["v_mean"] * 1e6, "--", color="#5a189a", lw=1.7,
+                label="Zenodo Hyper-g mean")
+        if hw_h is not None:
+            ax.plot(hw_h["t"], hw_h["v"] * 1e6, "-.", color="#2a9d8f", lw=1.8,
+                    label="sp=4.0 mm (Hyper-g)")
+        if hw25_h_ref is not None:
+            ax.plot(hw25_h_ref["t"], hw25_h_ref["v"] * 1e6, "-", color="#d62828", lw=2.3,
+                    label="sp=2.5 mm (Hyper-g)")
+        if hw20_h is not None:
+            ax.plot(hw20_h["t"], hw20_h["v"] * 1e6, "-", color="#f77f00", lw=2.4,
+                    label="sp=2.0 mm (Hyper-g)")
+        ax.set_xlabel("Time t [s]")
+        ax.set_ylabel("Excavated volume V [cm³]")
+        ax.set_title("(d) Hyper-g (17.66 m/s²) Excavated Volume")
+        ax.set_xlim(0.0, 1.02)
+        ax.grid(True, alpha=0.3)
+        ax.legend(fontsize=7.8, loc="upper left")
+
+        fig.suptitle(
+            "Metzger Scour: Half-Window Resolution & Window-Length Study (sp = 4.0 / 2.5 / 2.0 mm)",
+            fontweight="bold",
+        )
+        fig.tight_layout()
+        fig.savefig(PLOTS_DIR / "crater_half_window_sp2_0mm_vs_sp2_5mm.png")
         plt.close(fig)
 
     # ── Side-by-side MP4 video ──
@@ -1393,6 +1540,10 @@ def main():
     if "half_window_sp2_5mm_dt_invariant_settle" in results:
         print("  half_window_sp2_5mm_dt_invariant_settle:")
         for k, v in results["half_window_sp2_5mm_dt_invariant_settle"].items():
+            print(f"    {k:36s}: {v}")
+    if "half_window_sp2_0mm_fine" in results:
+        print("  half_window_sp2_0mm_fine:")
+        for k, v in results["half_window_sp2_0mm_fine"].items():
             print(f"    {k:36s}: {v}")
     print(f"  OVERALL                         : {'PASS' if results['overall_pass'] else 'FAIL (honest)'}")
 
