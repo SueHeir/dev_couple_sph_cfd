@@ -20,6 +20,14 @@
 //!   cratering prior to footpad contact.
 //! - `mpi`: 1/2/4-rank MPI decomposition invariance gate (Gate 5, requires `--features mpi-routing`).
 //!
+//! ## Opt-In Sub-Grid Partial-Parcel Shields Erosion
+//! - Pass `--subgrid-shields` (optionally `--shields-one-way`, `--shields-rate-scale <f>`) to
+//!   enable the grain-scale Shields shear-stress erosion closure (`sph_cfd::volfrac::shields_erosion`).
+//! - Pass `--partial-porosity-erosion` (implies `--subgrid-shields`) to enable continuous
+//!   partial-parcel porosity erosion via `refresh_porosity_preserve_intrinsic_partial_erosion`
+//!   and `CraterConfig::account_partial_erosion`, removing discrete parcel-layer incubation lag
+//!   while keeping SPH mass conservation bit-exact.
+//!
 //! ## Regime & Provenance
 //! - Strictly continuum regime (`Kn_nozzle ≈ 2.5e-5`, `Kn_grain ≈ 3e-3 << 0.01`).
 //! - Inviscid volume-averaged compressible Euler (`viscous = false`; RANS SST in `dev_field_efvm`
@@ -138,6 +146,10 @@ struct RocketArgs {
     cfd_init_substeps: usize,
     x_offset: f64,
     m_lander: f64,
+    subgrid_shields: bool,
+    shields_two_way: bool,
+    partial_porosity_erosion: bool,
+    shields_rate_scale: f64,
     out_csv: Option<PathBuf>,
     video_dir: Option<PathBuf>,
     max_secs: f64,
@@ -159,6 +171,10 @@ impl Default for RocketArgs {
             cfd_init_substeps: 100,
             x_offset: 0.0,
             m_lander: M_LANDER_DEFAULT,
+            subgrid_shields: false,
+            shields_two_way: true,
+            partial_porosity_erosion: false,
+            shields_rate_scale: 1.0,
             out_csv: None,
             video_dir: None,
             max_secs: 2400.0,
@@ -202,6 +218,24 @@ fn parse_rocket_args() -> RocketArgs {
         "--m-lander" => {
             *i += 1;
             cfg.m_lander = args[*i].parse().expect("--m-lander");
+            true
+        }
+        "--subgrid-shields" => {
+            cfg.subgrid_shields = true;
+            true
+        }
+        "--shields-one-way" => {
+            cfg.shields_two_way = false;
+            true
+        }
+        "--partial-porosity-erosion" => {
+            cfg.subgrid_shields = true;
+            cfg.partial_porosity_erosion = true;
+            true
+        }
+        "--shields-rate-scale" => {
+            *i += 1;
+            cfg.shields_rate_scale = args[*i].parse().expect("--shields-rate-scale");
             true
         }
         "--video-dir" => {
@@ -338,7 +372,7 @@ fn build_sph_lander_app(cfg: &RocketArgs, x_off: f64, decomp: [i32; 3], z_pad0: 
     app
 }
 
-fn rocket_crater_config(spacing: f64, x_center: f64) -> CraterConfig {
+fn rocket_crater_config(spacing: f64, x_center: f64, account_partial_erosion: bool) -> CraterConfig {
     let col_w = (1.25 * spacing).max(0.032);
     let mut c = CraterConfig::symmetric(
         HALF_XY,
@@ -353,6 +387,7 @@ fn rocket_crater_config(spacing: f64, x_center: f64) -> CraterConfig {
     c.eroded_speed_thresh = 0.10;
     c.dep_cut_spacing_frac = 0.35;
     c.use_tent_kernel = true;
+    c.account_partial_erosion = account_partial_erosion;
     c
 }
 
@@ -545,6 +580,7 @@ fn build_cfd_app(
     shared_lander: Arc<Mutex<SharedLanderState>>,
     drag_law: GranularDragLaw,
     include_pressure_grad: bool,
+    shields_cfg: Option<SubgridShieldsConfig>,
     nozzle_t_end: f64,
     cfl: f64,
     fixed_dt: Option<f64>,
@@ -612,12 +648,19 @@ fn build_cfd_app(
                 corrupt_eps_power: false,
             },
             drag_law,
-        ))
-        .add_plugins(SolverPlugin::<UniformMesh>::new(SolverConfig {
-            cfl,
-            fixed_dt,
-            viscous: false,
-        }));
+        ));
+    if let Some(scfg) = shields_cfg {
+        if scfg.enabled && scfg.apply_cfd_reaction {
+            cfd.add_plugins(SubgridShieldsSinkPlugin::new(scfg));
+        } else if scfg.enabled && scfg.partial_porosity_erosion {
+            cfd.add_resource(SubgridShieldsSinkField::default());
+        }
+    }
+    cfd.add_plugins(SolverPlugin::<UniformMesh>::new(SolverConfig {
+        cfl,
+        fixed_dt,
+        viscous: false,
+    }));
     cfd
 }
 
@@ -680,17 +723,37 @@ fn run_landing_simulation(cfg: &RocketArgs, two_way: bool, severed: bool) {
         GranularDragLaw::DiFelice { diameter: D_GRAIN }
     };
 
+    let shields_cfg = SubgridShieldsConfig {
+        enabled: cfg.subgrid_shields && !severed,
+        grain_diameter: D_GRAIN,
+        grain_density: RHO_S,
+        bulk_density: RHO_B,
+        parcel_spacing: cfg.spacing,
+        gas_viscosity: MU_GAS,
+        gravity: [0.0, 0.0, -cfg.g_acc],
+        static_friction: MU_S,
+        rate_scale: cfg.shields_rate_scale,
+        apply_cfd_reaction: cfg.shields_two_way,
+        partial_porosity_erosion: cfg.partial_porosity_erosion,
+        ..SubgridShieldsConfig::default()
+    };
+
     let cfd = build_cfd_app(
         cfg_mesh,
         Arc::clone(&shared_lander),
         drag_law,
         !severed,
+        shields_cfg.enabled.then_some(shields_cfg),
         T_TOUCHDOWN,
         0.32,
         None,
     );
-    let sph = build_sph_lander_app(cfg, cfg.x_offset, [1, 1, 1], Z_PAD_INIT);
+    let mut sph = build_sph_lander_app(cfg, cfg.x_offset, [1, 1, 1], Z_PAD_INIT);
+    if shields_cfg.enabled {
+        register_sph_subgrid_erosion_data(&mut sph);
+    }
     let mut parent = couple_sph_cfd_volfrac(sph, cfd, RHO_S, pcfg, 0, 0);
+    let mut shields_scratch = SubgridShieldsScratch::default();
     let lander_cfg = VerticalLanderConfig::new(
         cfg.m_lander,
         cfg.g_acc,
@@ -704,7 +767,11 @@ fn run_landing_simulation(cfg: &RocketArgs, two_way: bool, severed: bool) {
     ));
 
     // 1. Settle granular SPH bed hydrostatically before engine ignition
-    let crater_cfg = rocket_crater_config(cfg.spacing, cfg.x_offset);
+    let crater_cfg = rocket_crater_config(
+        cfg.spacing,
+        cfg.x_offset,
+        shields_cfg.enabled && shields_cfg.partial_porosity_erosion,
+    );
     set_footpad_velocity(&mut parent, 0.0, -H_BED + 0.02);
     settle_sph_bed_hydrostatic(&mut parent, 600, 40, 0.94);
     let z0_bed = measure_initial_bed_top_surface(&parent, &crater_cfg);
@@ -746,9 +813,10 @@ fn run_landing_simulation(cfg: &RocketArgs, two_way: bool, severed: bool) {
     let mut two_way_engaged = false;
 
     println!(
-        "bench_rocket_landing host={} mode={} tag={} g={:.2} grid={}x{}x{} sp={:.4} x_off={:.3} two_way={} severed={} n_free={} z0={:.4}",
+        "bench_rocket_landing host={} mode={} tag={} g={:.2} grid={}x{}x{} sp={:.4} x_off={:.3} two_way={} severed={} shields={} shields_2way={} partial_por={} n_free={} z0={:.4}",
         host, cfg.mode, cfg.tag, cfg.g_acc, cfg.nx, cfg.nx, cfg.nz, cfg.spacing,
-        cfg.x_offset, two_way, severed, m0.n_free, z0_bed
+        cfg.x_offset, two_way, severed, shields_cfg.enabled, shields_cfg.apply_cfd_reaction,
+        shields_cfg.partial_porosity_erosion, m0.n_free, z0_bed
     );
 
     let mut min_rho_all = f64::INFINITY;
@@ -784,8 +852,17 @@ fn run_landing_simulation(cfg: &RocketArgs, two_way: bool, severed: bool) {
 
         // Export SPH -> CFD
         parent.run();
+        if shields_cfg.enabled
+            && (shields_cfg.apply_cfd_reaction || shields_cfg.partial_porosity_erosion)
+        {
+            sync_subgrid_shields_progress_to_cfd(&parent);
+        }
         if k > 0 {
-            refresh_porosity_preserve_intrinsic(&parent, pcfg);
+            if shields_cfg.enabled && shields_cfg.partial_porosity_erosion {
+                refresh_porosity_preserve_intrinsic_partial_erosion(&parent, pcfg);
+            } else {
+                refresh_porosity_preserve_intrinsic(&parent, pcfg);
+            }
         }
 
         // Advance CFD (initial plume establishment at k=0, then refresh per coupling step)
@@ -798,6 +875,13 @@ fn run_landing_simulation(cfg: &RocketArgs, two_way: bool, severed: bool) {
 
         // Import CFD interphase forces -> SPH
         parent.run();
+
+        // Optional sub-grid grain-scale Shields surface-erosion closure (allocation-free SoA via shields_scratch)
+        let shields_diag = if shields_cfg.enabled {
+            apply_subgrid_shields_step(&mut parent, &shields_cfg, cfg.couple_dt, &mut shields_scratch)
+        } else {
+            SubgridShieldsDiagnostics::default()
+        };
 
         // Measure diagnostics
         let m = measure_crater(&parent, z0_bed, &crater_cfg);
@@ -867,8 +951,20 @@ fn run_landing_simulation(cfg: &RocketArgs, two_way: bool, severed: bool) {
             }
         }
         if k <= 3 || k % 20 == 0 || k == n_couples {
+            let shields_str = if shields_cfg.enabled {
+                format!(
+                    " shields[surf={} ero={} det={} tau={:.2}Pa ve={:.3}m/s]",
+                    shields_diag.n_surface,
+                    shields_diag.n_eroding,
+                    shields_diag.n_detaching,
+                    shields_diag.max_tau_b,
+                    shields_diag.max_v_e,
+                )
+            } else {
+                String::new()
+            };
             println!(
-                "  k={k:3}/{n_couples} t={t_sim:5.3}s z_pad={z_pad_cur:6.3}m vz={vz_cur:6.3}m/s noz={} d={:5.2}cm R={:5.2}cm Fpad={:7.1}N Mmax={:4.2} Tmax={:6.0}K eroded={:4}/{} merr={:.1e} wall={:.1}s",
+                "  k={k:3}/{n_couples} t={t_sim:5.3}s z_pad={z_pad_cur:6.3}m vz={vz_cur:6.3}m/s noz={} d={:5.2}cm R={:5.2}cm Fpad={:7.1}N Mmax={:4.2} Tmax={:6.0}K eroded={:4}/{} merr={:.1e} wall={:.1}s{shields_str}",
                 if nozzle_active { "ON " } else { "OFF" },
                 m.depth_m * 100.0,
                 m.radius_m * 100.0,
@@ -1010,6 +1106,7 @@ fn run_budget_gate(cfg: &RocketArgs) {
         Arc::clone(&shared_lander),
         GranularDragLaw::DiFelice { diameter: D_GRAIN },
         true,
+        None,
         10.0,
         0.30,
         Some(dt_phys),
@@ -1045,7 +1142,7 @@ fn run_budget_gate(cfg: &RocketArgs) {
         bud.current_fluid = q0;
     }
 
-    let budget_crater_cfg = rocket_crater_config(sp_budget, 0.0);
+    let budget_crater_cfg = rocket_crater_config(sp_budget, 0.0, false);
     let z0_bed = measure_initial_bed_top_surface(&parent, &budget_crater_cfg);
     let m0 = measure_crater(&parent, z0_bed, &budget_crater_cfg);
 
