@@ -824,13 +824,19 @@ fn run_landing_case(cfg: &FluidizedArgs, case: LandingCase) {
     };
 
     let crater_cfg = psi_crater_config(cfg.spacing, 0.0);
-    if !prefluidized {
+    let settle_info = if !prefluidized {
         // Settle dry granular bed hydrostatically before engine ignition / descent
+        // using dt-invariant physical exponential damping sized from the bed's
+        // acoustic period T_ac = 4 * H_bed / sqrt(K / rho_c).
         set_footpad_velocity(&mut parent, 0.0, lander.z_floor_cutoff);
-        settle_sph_bed_hydrostatic(&mut parent, 600, 40, 0.94);
+        let settle_cfg = HydrostaticSettleConfig::for_bed(H_BED, BULK_MODULUS, RHO_C, cfg.dt_sph);
+        let settle_stats = settle_sph_bed_hydrostatic_with_config(&mut parent, settle_cfg);
         // Apply identical negligible thermal noise seed across Cases A/B/C
         seed_granular_temperature(&mut parent, T_NOISE_SEED);
-    }
+        Some((settle_cfg, settle_stats))
+    } else {
+        None
+    };
 
     let z0_bed = measure_initial_bed_top_surface(&parent, &crater_cfg);
     // Physical top surface of the discrete SPH bed lies half a particle spacing above the top layer's centers.
@@ -849,10 +855,28 @@ fn run_landing_case(cfg: &FluidizedArgs, case: LandingCase) {
         collisional_temp_threshold: 1.0e-8,
     };
 
-    println!(
-        "  INIT mode={} tag={} n_free={} z0={:.4}m v_max_sph={:.4}m/s prefluid={}",
-        cfg.mode, cfg.tag, m0.n_free, z0_bed, m0.v_max_sph, prefluidized
-    );
+    if let Some((settle_cfg, settle_stats)) = settle_info {
+        println!(
+            "  INIT mode={} tag={} n_free={} z0={:.4}m v_max_sph={:.4}m/s prefluid={} settle[damped={} verify={} damp={:.5} vmax={:.4} vrms={:.4} p_mean={:.1}]",
+            cfg.mode,
+            cfg.tag,
+            m0.n_free,
+            z0_bed,
+            m0.v_max_sph,
+            prefluidized,
+            settle_stats.damped_steps,
+            settle_stats.verify_steps,
+            settle_cfg.effective_damp(),
+            settle_stats.max_speed,
+            settle_stats.rms_speed,
+            settle_stats.mean_pressure,
+        );
+    } else {
+        println!(
+            "  INIT mode={} tag={} n_free={} z0={:.4}m v_max_sph={:.4}m/s prefluid={}",
+            cfg.mode, cfg.tag, m0.n_free, z0_bed, m0.v_max_sph, prefluidized
+        );
+    }
 
     if plume_enabled {
         predeposit_initial_porosity(&parent, RHO_S, pcfg);
