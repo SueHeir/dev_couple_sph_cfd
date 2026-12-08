@@ -39,7 +39,6 @@
 //!    - `--mode mpi`: 1/2/4-rank MPI decomposition invariance (`--features mpi-routing`).
 
 use std::any::TypeId;
-use std::collections::HashMap;
 use std::fs::{self, File};
 use std::io::{BufWriter, Write};
 use std::path::PathBuf;
@@ -266,411 +265,6 @@ fn parse_fluidized_args() -> FluidizedArgs {
     cfg
 }
 
-// ─── Per-Footpad Force & Pitch-Torque Resource (Sampled Before sph_freeze) ──
-
-/// Per-footpad bed reaction forces and rigid-body pitch torque sampled in the SPH sub-App
-/// right before `sph_freeze_boundary` zeroes boundary-particle forces.
-///
-/// Pad indices for the '+' layout:
-/// - `0`: `-x` pad at `(x_c - R_PAD, 0)` (**in `y = 0` plane**)
-/// - `1`: `+x` pad at `(x_c + R_PAD, 0)` (**in `y = 0` plane**)
-/// - `2`: `-y` pad at `(x_c, -R_PAD)`
-/// - `3`: `+y` pad at `(x_c, +R_PAD)`
-#[derive(Clone, Copy, Debug)]
-struct FootpadTelemetry {
-    x_cm: f64,
-    z_cm: f64,
-    z_floor_cutoff: f64,
-    pad_force: [[f64; 3]; 4],
-    pad_z_mean: [f64; 4],
-    pad_z_min: [f64; 4],
-    pad_n: [usize; 4],
-    total_force: [f64; 3],
-    torque_y: f64,
-}
-
-impl Default for FootpadTelemetry {
-    fn default() -> Self {
-        Self {
-            x_cm: 0.0,
-            z_cm: Z_PAD_INIT + H_CM_ABOVE_PAD,
-            z_floor_cutoff: -H_BED + 0.02,
-            pad_force: [[0.0; 3]; 4],
-            pad_z_mean: [0.0; 4],
-            pad_z_min: [f64::INFINITY; 4],
-            pad_n: [0; 4],
-            total_force: [0.0; 3],
-            torque_y: 0.0,
-        }
-    }
-}
-
-/// SPH `PostForce` system scheduled `.before("sph_freeze")` that samples per-footpad reaction
-/// forces and pitch torque about `(x_cm, 0, z_cm)` before `sph_freeze_boundary` zeroes
-/// `atoms.force[i]`. Allocation-free linear SoA pass.
-fn sample_footpad_forces(
-    atoms: Res<Atom>,
-    registry: Res<AtomDataRegistry>,
-    mut tel: ResMut<FootpadTelemetry>,
-) {
-    let sph = registry.expect::<SphAtom>("sample_footpad_forces");
-    let x_cm = tel.x_cm;
-    let z_cm = tel.z_cm;
-    let z_cut = tel.z_floor_cutoff;
-
-    let mut pad_f = [[0.0f64; 3]; 4];
-    let mut pad_z_sum = [0.0f64; 4];
-    let mut pad_z_min = [f64::INFINITY; 4];
-    let mut pad_n = [0usize; 4];
-    let mut tot_f = [0.0f64; 3];
-    let mut tau_y = 0.0f64;
-
-    for i in 0..atoms.nlocal() as usize {
-        if sph.is_boundary[i] <= 0.5 {
-            continue;
-        }
-        let p = atoms.pos[i];
-        if p[2] <= z_cut {
-            continue;
-        }
-        let f = atoms.force[i];
-        let rx = p[0] - x_cm;
-        let ry = p[1];
-        let rz = p[2] - z_cm;
-
-        let idx = if rx.abs() >= ry.abs() {
-            if rx < 0.0 { 0 } else { 1 }
-        } else if ry < 0.0 {
-            2
-        } else {
-            3
-        };
-        for d in 0..3 {
-            pad_f[idx][d] += f[d];
-            tot_f[d] += f[d];
-        }
-        pad_z_sum[idx] += p[2];
-        if p[2] < pad_z_min[idx] {
-            pad_z_min[idx] = p[2];
-        }
-        pad_n[idx] += 1;
-        // Right-hand pitch torque about +y axis: (r × F)_y = r_z F_x - r_x F_z
-        tau_y += rz * f[0] - rx * f[2];
-    }
-
-    for k in 0..4 {
-        tel.pad_force[k] = pad_f[k];
-        tel.pad_n[k] = pad_n[k];
-        tel.pad_z_mean[k] = if pad_n[k] > 0 {
-            pad_z_sum[k] / pad_n[k] as f64
-        } else {
-            0.0
-        };
-        tel.pad_z_min[k] = if pad_n[k] > 0 { pad_z_min[k] } else { 0.0 };
-    }
-    tel.total_force = tot_f;
-    tel.torque_y = tau_y;
-}
-
-// ─── 2-DOF Rigid-Body (Vertical + Pitch Tilt) Lander Integrator ──────────────
-
-#[derive(Clone, Copy, Debug)]
-struct RigidLander2Dof {
-    x_cm: f64,
-    z_cm: f64,
-    vx: f64,
-    vz: f64,
-    /// Pitch angle θ [rad] about +y axis (positive θ pitches +x footpad DOWN, -x footpad UP).
-    theta: f64,
-    /// Pitch angular velocity ω_y [rad/s].
-    omega_y: f64,
-    mass: f64,
-    i_yy: f64,
-    gravity: f64,
-    c_strut_z: f64,
-    c_strut_theta: f64,
-    z_pad_floor: f64,
-    z_floor_cutoff: f64,
-}
-
-impl RigidLander2Dof {
-    fn z_pad_center(&self) -> f64 {
-        self.z_cm - H_CM_ABOVE_PAD * self.theta.cos()
-    }
-
-    fn z_pad_left(&self) -> f64 {
-        self.z_pad_center() + R_PAD * self.theta.sin()
-    }
-
-    fn z_pad_right(&self) -> f64 {
-        self.z_pad_center() - R_PAD * self.theta.sin()
-    }
-
-    /// Advance planar 3-DOF (x, z, pitch θ) rigid-body state by one symplectic-Euler step `dt`.
-    fn integrate_step(&mut self, tel: &FootpadTelemetry, dt: f64) {
-        let f_x = tel.total_force[0];
-        let f_z = tel.total_force[2];
-        let tau_y = tel.torque_y;
-
-        let f_damp_z = if f_z > DEFAULT_CONTACT_FORCE_THRESHOLD {
-            self.c_strut_z * self.vz
-        } else {
-            0.0
-        };
-        let ax = f_x / self.mass;
-        let mut vx_next = self.vx + ax * dt;
-        if (self.x_cm <= -0.25 && vx_next < 0.0) || (self.x_cm >= 0.25 && vx_next > 0.0) {
-            vx_next = 0.0;
-        }
-        let az = (f_z - f_damp_z) / self.mass - self.gravity;
-        let mut vz_next = self.vz + az * dt;
-
-        let pad_in_contact = tel.pad_force[0][2] > DEFAULT_CONTACT_FORCE_THRESHOLD
-            || tel.pad_force[1][2] > DEFAULT_CONTACT_FORCE_THRESHOLD
-            || f_z > DEFAULT_CONTACT_FORCE_THRESHOLD;
-        let tau_damp_y = if pad_in_contact {
-            self.c_strut_theta * self.omega_y
-        } else {
-            0.0
-        };
-        let alpha_y = (tau_y - tau_damp_y) / self.i_yy;
-        let mut omega_next = self.omega_y + alpha_y * dt;
-
-        // Prevent footpads from penetrating below the frozen bed floor
-        let min_pad_z = self.z_pad_left().min(self.z_pad_right());
-        if min_pad_z <= self.z_pad_floor && vz_next < 0.0 {
-            vz_next = 0.0;
-        }
-        // Clamp extreme unphysical tumbling beyond 45° for numerical safety
-        if self.theta.abs() > 0.785 && self.theta.signum() == omega_next.signum() {
-            omega_next = 0.0;
-        }
-
-        self.vx = vx_next;
-        self.x_cm += vx_next * dt;
-        self.vz = vz_next;
-        self.z_cm += vz_next * dt;
-        self.omega_y = omega_next;
-        self.theta += omega_next * dt;
-    }
-}
-
-/// Set exact rigid-body velocity `(vx, 0, vz) + (0, omega_y, 0) × (r - r_cm)` on all driven
-/// footpad boundary particles in the `"sph"` sub-App, and sync `FootpadTelemetry` pivot.
-fn set_footpad_rigid_velocity(parent: &mut App, lander: &RigidLander2Dof) {
-    let cell = parent.get_mut_resource(TypeId::of::<SubApps>()).unwrap();
-    let mut gd = cell.borrow_mut();
-    let subs = gd.downcast_mut::<SubApps>().unwrap();
-    let sph_sub = subs.find(DEFAULT_SPH_SUBAPP).expect("sph sub-app");
-
-    {
-        let mut tel_c = sph_sub
-            .resource_cell(TypeId::of::<FootpadTelemetry>())
-            .unwrap()
-            .borrow_mut();
-        let tel = tel_c.downcast_mut::<FootpadTelemetry>().unwrap();
-        tel.x_cm = lander.x_cm;
-        tel.z_cm = lander.z_cm;
-        tel.z_floor_cutoff = lander.z_floor_cutoff;
-    }
-
-    let atom_c = sph_sub.resource_cell(TypeId::of::<Atom>()).unwrap().borrow();
-    let reg_c = sph_sub
-        .resource_cell(TypeId::of::<AtomDataRegistry>())
-        .unwrap()
-        .borrow();
-    let atoms = atom_c.downcast_ref::<Atom>().unwrap();
-    let reg = reg_c.downcast_ref::<AtomDataRegistry>().unwrap();
-    let mut sph = reg.expect_mut::<SphAtom>("SphAtom");
-    let n = atoms.nlocal() as usize;
-    for i in 0..n {
-        if sph.is_boundary[i] > 0.5 && atoms.pos[i][2] > lander.z_floor_cutoff {
-            let rx = atoms.pos[i][0] - lander.x_cm;
-            let rz = atoms.pos[i][2] - lander.z_cm;
-            let vx_i = lander.vx + lander.omega_y * rz;
-            let vz_i = lander.vz - lander.omega_y * rx;
-            let vz_pin = if vx_i.abs() < 1e-12 && vz_i.abs() < 1e-12 {
-                FOOTPAD_REST_SENTINEL_VZ
-            } else {
-                vz_i
-            };
-            sph.boundary_vel[i] = [vx_i, 0.0, vz_pin];
-        }
-    }
-}
-
-fn read_footpad_telemetry(parent: &App) -> FootpadTelemetry {
-    inspect_subapp_resource(parent, DEFAULT_SPH_SUBAPP, |tel: &FootpadTelemetry| *tel)
-}
-
-fn advance_sph_prescribed_rigid(
-    parent: &mut App,
-    lander: &mut RigidLander2Dof,
-    dt: f64,
-    n_steps: usize,
-) -> FootpadTelemetry {
-    let mut last = FootpadTelemetry::default();
-    for _ in 0..n_steps {
-        set_footpad_rigid_velocity(parent, lander);
-        {
-            let cell = parent.get_mut_resource(TypeId::of::<SubApps>()).unwrap();
-            let mut gd = cell.borrow_mut();
-            let subs = gd.downcast_mut::<SubApps>().unwrap();
-            subs.tick(DEFAULT_SPH_SUBAPP);
-        }
-        lander.x_cm += lander.vx * dt;
-        lander.z_cm += lander.vz * dt;
-        last = read_footpad_telemetry(parent);
-    }
-    last
-}
-
-fn advance_sph_two_way_2dof(
-    parent: &mut App,
-    lander: &mut RigidLander2Dof,
-    dt: f64,
-    n_steps: usize,
-) -> FootpadTelemetry {
-    let mut last = FootpadTelemetry::default();
-    for _ in 0..n_steps {
-        set_footpad_rigid_velocity(parent, lander);
-        {
-            let cell = parent.get_mut_resource(TypeId::of::<SubApps>()).unwrap();
-            let mut gd = cell.borrow_mut();
-            let subs = gd.downcast_mut::<SubApps>().unwrap();
-            subs.tick(DEFAULT_SPH_SUBAPP);
-        }
-        last = read_footpad_telemetry(parent);
-        lander.integrate_step(&last, dt);
-    }
-    last
-}
-
-// ─── Under-Pad Two-Branch Fluidization & y = 0 Contact Displacement Probe ───
-
-#[derive(Clone, Copy, Debug, Default)]
-struct PadBedState {
-    n_particles: usize,
-    mean_rho_ratio: f64,
-    min_rho_ratio: f64,
-    mean_temp: f64,
-    #[allow(dead_code)]
-    max_temp: f64,
-    mean_pressure: f64,
-    contact_frac: f64,
-    collisional_frac: f64,
-    mean_disp_z: f64,
-    max_disp_mag: f64,
-}
-
-/// Measure the two-branch granular state (`ρ/ρ_c`, granular temperature `T`, enduring-contact
-/// vs collisional-KT branch fraction, granular pressure) and local `y = 0` particle displacement
-/// directly underneath the `-x` (`left`) and `+x` (`right`) footpads in `|y| <= 1.5 * sp`.
-fn measure_under_pad_states(
-    parent: &App,
-    lander: &RigidLander2Dof,
-    spacing: f64,
-    init_pos: &HashMap<u64, [f64; 3]>,
-) -> (PadBedState, PadBedState) {
-    let y_slice = 1.5 * spacing;
-    let half_x = PAD_HALF_W + 1.0 * spacing;
-    let depth_probe = 0.16;
-    let x_left = lander.x_cm - R_PAD * lander.theta.cos();
-    let x_right = lander.x_cm + R_PAD * lander.theta.cos();
-    let z_left = lander.z_pad_left().min(0.0);
-    let z_right = lander.z_pad_right().min(0.0);
-
-    let mut acc = [(0usize, 0.0, f64::INFINITY, 0.0, 0.0, 0.0, 0usize, 0usize, 0.0, 0.0); 2];
-
-    inspect_subapp_resource(parent, DEFAULT_SPH_SUBAPP, |atoms: &Atom| {
-        inspect_subapp_resource(parent, DEFAULT_SPH_SUBAPP, |reg: &AtomDataRegistry| {
-            let sph = reg.expect::<SphAtom>("SphAtom");
-            for i in 0..atoms.nlocal() as usize {
-                if sph.is_boundary[i] > 0.5 {
-                    continue;
-                }
-                let p = atoms.pos[i];
-                if p[1].abs() > y_slice {
-                    continue;
-                }
-                let pads = [(0, x_left, z_left), (1, x_right, z_right)];
-                for (k, xp, zp) in pads {
-                    if (p[0] - xp).abs() <= half_x
-                        && p[2] >= (zp - depth_probe).max(-H_BED)
-                        && p[2] <= zp + 0.03
-                    {
-                        let rho_r = sph.density[i] / RHO_C;
-                        let temp = sph.temperature[i];
-                        let pres = sph.pressure[i];
-                        let a = &mut acc[k];
-                        a.0 += 1;
-                        a.1 += rho_r;
-                        if rho_r < a.2 {
-                            a.2 = rho_r;
-                        }
-                        a.3 += temp;
-                        if temp > a.4 {
-                            a.4 = temp;
-                        }
-                        a.5 += pres;
-                        if sph.density[i] >= RHO_C {
-                            a.6 += 1;
-                        } else if temp > 1.0e-8 {
-                            a.7 += 1;
-                        }
-                        if let Some(p0) = init_pos.get(&(atoms.tag[i] as u64)) {
-                            let dx = p[0] - p0[0];
-                            let dy = p[1] - p0[1];
-                            let dz = p[2] - p0[2];
-                            let mag = (dx * dx + dy * dy + dz * dz).sqrt();
-                            a.8 += dz;
-                            if mag > a.9 {
-                                a.9 = mag;
-                            }
-                        }
-                    }
-                }
-            }
-        });
-    });
-
-    let finalize = |a: (usize, f64, f64, f64, f64, f64, usize, usize, f64, f64)| -> PadBedState {
-        if a.0 == 0 {
-            return PadBedState::default();
-        }
-        let n = a.0 as f64;
-        PadBedState {
-            n_particles: a.0,
-            mean_rho_ratio: a.1 / n,
-            min_rho_ratio: a.2,
-            mean_temp: a.3 / n,
-            max_temp: a.4,
-            mean_pressure: a.5 / n,
-            contact_frac: a.6 as f64 / n,
-            collisional_frac: a.7 as f64 / n,
-            mean_disp_z: a.8 / n,
-            max_disp_mag: a.9,
-        }
-    };
-    (finalize(acc[0]), finalize(acc[1]))
-}
-
-/// Snapshot initial positions of all free SPH particles keyed by `atoms.tag[i]`.
-fn snapshot_initial_positions(parent: &App) -> HashMap<u64, [f64; 3]> {
-    let mut map = HashMap::new();
-    inspect_subapp_resource(parent, DEFAULT_SPH_SUBAPP, |atoms: &Atom| {
-        inspect_subapp_resource(parent, DEFAULT_SPH_SUBAPP, |reg: &AtomDataRegistry| {
-            let sph = reg.expect::<SphAtom>("SphAtom");
-            for i in 0..atoms.nlocal() as usize {
-                if sph.is_boundary[i] <= 0.5 {
-                    map.insert(atoms.tag[i] as u64, atoms.pos[i]);
-                }
-            }
-        });
-    });
-    map
-}
-
 /// Seed a tiny uniform granular temperature on all free particles after settling so that
 /// `kt_production_rate` activates naturally under plume-induced shear.
 fn seed_granular_temperature(parent: &mut App, t_seed: f64) {
@@ -793,7 +387,11 @@ fn build_sph_plus_lander_app(
     app.add_plugins(CorePlugins)
         .add_plugins(SphDefaultPlugins)
         .add_plugins(SphGravityPlugin);
-    app.add_resource(FootpadTelemetry::default());
+    app.add_resource(FootpadTelemetry::new(
+        0.0,
+        Z_PAD_INIT + H_CM_ABOVE_PAD,
+        -H_BED + 0.02,
+    ));
     app.add_update_system(
         sample_footpad_forces.before("sph_freeze"),
         ParticleSimScheduleSet::PostForce,
@@ -1208,8 +806,13 @@ fn run_landing_case(cfg: &FluidizedArgs, case: LandingCase) {
         gravity: cfg.g_acc,
         c_strut_z: C_STRUT_Z,
         c_strut_theta: C_STRUT_THETA,
+        contact_force_threshold: DEFAULT_CONTACT_FORCE_THRESHOLD,
+        h_cm_above_pad: H_CM_ABOVE_PAD,
+        r_pad: R_PAD,
         z_pad_floor: -H_BED + 2.0 * cfg.spacing,
         z_floor_cutoff: -H_BED + 0.02,
+        x_cm_max: 0.25,
+        theta_max: 0.785,
     };
 
     let crater_cfg = psi_crater_config(cfg.spacing, 0.0);
@@ -1226,7 +829,17 @@ fn run_landing_case(cfg: &FluidizedArgs, case: LandingCase) {
     let z_surf = z0_bed + 0.5 * cfg.spacing;
     let m0 = measure_crater(&parent, z0_bed, &crater_cfg);
     let m_init = m0.mass_free_kg;
-    let init_pos = snapshot_initial_positions(&parent);
+    let init_pos = InitialBedPositions::capture(&parent);
+    let pad_probe_cfg = PadBedProbeConfig {
+        y_slice_half: 1.5 * cfg.spacing,
+        half_x: PAD_HALF_W + 1.0 * cfg.spacing,
+        depth_probe: 0.16,
+        z_above_pad: 0.03,
+        z_bed_top: 0.0,
+        z_bed_floor: -H_BED,
+        rho_c: RHO_C,
+        collisional_temp_threshold: 1.0e-8,
+    };
 
     println!(
         "  INIT mode={} tag={} n_free={} z0={:.4}m v_max_sph={:.4}m/s prefluid={}",
@@ -1343,7 +956,7 @@ fn run_landing_case(cfg: &FluidizedArgs, case: LandingCase) {
                 n_nan: 0,
             }
         };
-        let (pad_l, pad_r) = measure_under_pad_states(&parent, &lander, cfg.spacing, &init_pos);
+        let (pad_l, pad_r) = measure_under_pad_states(&parent, &lander, &pad_probe_cfg, &init_pos);
         let rel_mass_err = (m.mass_free_kg - m_init).abs() / m_init.max(1e-30);
         let wall_s = t_wall0.elapsed().as_secs_f64();
 
