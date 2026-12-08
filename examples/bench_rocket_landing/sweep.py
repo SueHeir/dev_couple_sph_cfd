@@ -38,18 +38,8 @@ PLOTS_DIR.mkdir(parents=True, exist_ok=True)
 H_BED = 0.40
 
 
-def load_csv(path: Path):
-    if not path.exists():
-        return None
-    rows = []
-    with open(path, "r", newline="") as f:
-        reader = csv.DictReader(f)
-        for r in reader:
-            rows.append({k: float(v) for k, v in r.items()})
-    if not rows:
-        return None
-    cols = {k: np.array([r[k] for r in rows], dtype=float) for k in rows[0]}
-    return cols
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from _common import load_csv
 
 
 def load_json(path: Path):

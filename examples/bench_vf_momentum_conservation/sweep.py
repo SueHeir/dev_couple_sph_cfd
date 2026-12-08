@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """Gate 5 sweep & plot generator: bench_vf_momentum_conservation."""
-import subprocess
 import sys
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from _common import ensure_results as _ensure_results
 
 import matplotlib
 matplotlib.use("Agg")
@@ -10,21 +12,16 @@ import matplotlib.pyplot as plt
 import numpy as np
 
 HERE = Path(__file__).resolve().parent
-ROOT = HERE.parent.parent
 PLOTS = HERE / "plots"
 CSV_PATH = HERE / "results.csv"
 
 
 def ensure_results():
-    if not CSV_PATH.exists() or "--run" in sys.argv:
-        out = subprocess.check_output(
-            ["cargo", "run", "--release", "--example", "bench_vf_momentum_conservation"],
-            cwd=ROOT,
-            text=True,
-        )
-        lines = [l for l in out.splitlines() if l.startswith(("CASE,", "VERDICT,"))]
-        CSV_PATH.write_text("\n".join(lines) + "\n")
-    return CSV_PATH.read_text().splitlines()
+    return _ensure_results(
+        CSV_PATH,
+        "bench_vf_momentum_conservation",
+        ("CASE,", "VERDICT,"),
+    )
 
 
 def main():

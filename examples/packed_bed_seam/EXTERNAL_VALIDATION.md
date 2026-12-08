@@ -31,11 +31,13 @@ machine-readable, case-matched acceptance series in this repository. Neither
 source can be used to mark a simulation pass.
 
 Their identity can be independently rechecked with
-`python3 references/audit_public_records.py`. This networked audit verifies only
-that the public records still identify themselves as expected. It is a citation-
-maintenance tool, not a validation-manifest entry: it neither downloads a
-held-out observation series nor evaluates a model error, so a successful audit
-is explicitly not plume-surface predictive evidence.
+`python3 examples/packed_bed_seam/audit_public_records.py`. This networked
+citation-maintenance tool verifies only that the two public NASA PSI context
+pages still identify themselves as expected (catching a moved or replaced
+citation). It is deliberately kept outside `examples/ci_validation.py`: it does
+not retrieve experimental observations, compare a simulated observable, set a
+tolerance, or make a scientific verdict, so a successful audit is explicitly
+not plume-surface predictive evidence.
 
 ## Pre-registered comparison
 

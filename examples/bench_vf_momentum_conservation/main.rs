@@ -69,12 +69,12 @@ fn total_gas_momentum(parent: &App) -> [f64; 3] {
     inspect_subapp_resource(parent, "cfd", |mesh: &UniformMesh| {
         inspect_subapp_resource(parent, "cfd", |reg: &FieldRegistry| {
             let state = reg.expect::<CfdState>("CfdState");
-            for c in 0..mesh.n_cells_total() {
+            for (c, u) in state.u.iter().enumerate().take(mesh.n_cells_total()) {
                 if mesh.is_local_cell(c) {
                     let v = mesh.cell_volume(c);
-                    p[0] += state.u[c].rho_u * v;
-                    p[1] += state.u[c].rho_v * v;
-                    p[2] += state.u[c].rho_w * v;
+                    p[0] += u.rho_u * v;
+                    p[1] += u.rho_v * v;
+                    p[2] += u.rho_w * v;
                 }
             }
         });
@@ -206,7 +206,7 @@ fn run_momentum_case(
 
     // Give SPH particles initial non-zero velocity and pre-deposit porosity so
     // initial gas state U_ε = ε U_intr is consistent.
-    with_subapp_resource(&mut parent, "sph", |atoms: &mut Atom| {
+    with_subapp_resource(&parent, "sph", |atoms: &mut Atom| {
         for i in 0..atoms.nlocal() as usize {
             atoms.vel[i] = [-2.0, 1.5, -1.0];
         }
@@ -231,7 +231,7 @@ fn run_momentum_case(
         });
         pts
     };
-    with_subapp_resource(&mut parent, "cfd", |reg: &mut FieldRegistry| {
+    with_subapp_resource(&parent, "cfd", |reg: &mut FieldRegistry| {
         // Need mesh; deposit via inspect/mutate.
         let _ = reg;
     });
@@ -283,7 +283,7 @@ fn run_momentum_case(
             let sph = reg.expect::<SphAtom>("SphAtom");
             sph.particle_mass.clone()
         });
-        with_subapp_resource(&mut parent, "sph", |atoms: &mut Atom| {
+        with_subapp_resource(&parent, "sph", |atoms: &mut Atom| {
             for (&idx, f) in forces.0.iter().zip(forces.1.iter()) {
                 let m = masses[idx];
                 let tot = f.total();

@@ -74,7 +74,7 @@ pub const VON_KARMAN_KAPPA: f64 = 0.41;
 
 /// Grain-scale surface erosion rate law mapping excess Shields shear stress
 /// `(τ_b - τ_cr)_+` to macroscopic bed recession velocity `v_e` \[m/s\].
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum ShieldsErosionLaw {
     /// Van Rijn (1984) grain pick-up function (*J. Hydraul. Eng.* 110(10):1431–1456):
     ///
@@ -82,6 +82,7 @@ pub enum ShieldsErosionLaw {
     ///   E   = 0.00033 * ρ_s * sqrt((s - 1) g d_p) * D_*^0.3 * ((τ_b - τ_cr) / τ_cr)^1.5
     ///   v_e = E / ρ_b
     /// ```
+    #[default]
     VanRijn1984,
     /// Linear excess-shear erosion law (Partheniades 1965 / Roberts 1963 form):
     ///
@@ -92,12 +93,6 @@ pub enum ShieldsErosionLaw {
         /// Dimensionless erodibility coefficient `k_e >= 0`.
         erodibility: f64,
     },
-}
-
-impl Default for ShieldsErosionLaw {
-    fn default() -> Self {
-        Self::VanRijn1984
-    }
 }
 
 /// Configuration for the sub-grid grain-scale Shields surface-erosion closure.
@@ -1337,14 +1332,14 @@ mod tests {
 
             // Newton's 3rd law: exact momentum conservation between SPH force and CFD rhs sink.
             let mut rhs_mom = [0.0; 3];
-            for c in 0..mesh.n_cells_total() {
+            for (c, rhs) in state.rhs.iter().enumerate().take(mesh.n_cells_total()) {
                 if !mesh.is_local_cell(c) {
                     continue;
                 }
                 let vol = mesh.cell_volume(c);
-                rhs_mom[0] += vol * state.rhs[c].rho_u;
-                rhs_mom[1] += vol * state.rhs[c].rho_v;
-                rhs_mom[2] += vol * state.rhs[c].rho_w;
+                rhs_mom[0] += vol * rhs.rho_u;
+                rhs_mom[1] += vol * rhs.rho_v;
+                rhs_mom[2] += vol * rhs.rho_w;
             }
             for d in 0..3 {
                 let err = (rhs_mom[d] + diag.total_sph_force[d]).abs();

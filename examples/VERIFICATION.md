@@ -390,3 +390,17 @@ interpolation, and volume-averaged Euler operators are reused directly from
 1. SPMD communicator only (`1/2/4/8` ranks sharing a communicator); heterogeneous MPMD (`sph` ranks ≠ `cfd` ranks) splits and large-`N` (`≥ 10^5`) wall-time scaling remain untested.
 2. Gate B uses `sph_substeps = 0` (direct CFD impulse kick) to isolate exact closed-box momentum conservation; active SPH stepping (`sph_substeps = 2`) with live `comm::exchange` migration is verified separately in open-`z` Gate C over a short 120-step (`1.2 ms`) fluidization window rather than long-time cratering.
 3. Over 12,000 RK3 stages in Gate A (`ergun_bspline_re53` at 4 ranks), rank-boundary floating-point reduction order produces a `3.96e-12` relative difference vs. serial (inside the `1e-11` band, vs. exact `0.00e+00` in 40-step Gate B and `≤ 2.28e-13` in 120-step Gate C).
+
+## Addendum (2026-12-08): DIRT-layout & CI verification updates
+
+- Consolidated all workspace dependencies into root `[workspace.dependencies]`
+  with a committed `Cargo.lock`, replacing the stale sibling-path comment in
+  `Cargo.toml`.
+- Added `cargo clippy --workspace --all-targets -- -D warnings`, `cargo doc --no-deps`,
+  and `python3 examples/ci_validation.py --list` to `.github/workflows/ci.yml`
+  alongside `cargo test --workspace` and the `routed_sph_cfd` local + 3+2 MPI gate.
+- Replaced `validation/run.sh` + `validation/manifest.toml` with
+  [`ci_validation.py`](ci_validation.py). Retired the superseded surface-seam
+  prototypes (`uniform_inflow_surface_seam`, `plume_surface`, `jet_crater`;
+  see [`RETIRED_SURFACE_SEAM_PROTOTYPES.md`](RETIRED_SURFACE_SEAM_PROTOTYPES.md))
+  while retaining `packed_bed_seam` and the `routed_sph_cfd` MPI gate.

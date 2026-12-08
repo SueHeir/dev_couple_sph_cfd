@@ -782,3 +782,19 @@ migration-safe `SphSubgridErosionData` SoA column).
     round-jet over-decay (`τ_max ≈ 0.35–0.41 Pa`), and (c) lateral scour over-expansion without
     two-way CFD wall-jet momentum extraction during RK substeps.
   - Committed plot: [`crater_1g_subgrid_shields.png`](bench_metzger_scour/plots/crater_1g_subgrid_shields.png).
+
+## Addendum (2026-12-08): DIRT-layout consolidation & legacy prototype retirement
+
+- Replaced `validation/run.sh` and `validation/manifest.toml` with
+  [`ci_validation.py`](ci_validation.py) (`--suite smoke|full`, `--list`),
+  accounting for all 10 `examples/*/sweep.py` drivers (5 green no-MPI gates +
+  5 explicitly documented exclusions) plus the legacy `packed_bed_seam`
+  executable smoke run.
+- Moved `references/audit_public_records.py` into
+  [`packed_bed_seam/audit_public_records.py`](packed_bed_seam/audit_public_records.py)
+  and folded `references/README.md` into
+  [`packed_bed_seam/EXTERNAL_VALIDATION.md`](packed_bed_seam/EXTERNAL_VALIDATION.md).
+- Retired the three superseded legacy surface-seam prototypes
+  (`uniform_inflow_surface_seam`, `plume_surface`, `jet_crater`); their commit
+  SHAs and supersession rationale are preserved in
+  [`RETIRED_SURFACE_SEAM_PROTOTYPES.md`](RETIRED_SURFACE_SEAM_PROTOTYPES.md).

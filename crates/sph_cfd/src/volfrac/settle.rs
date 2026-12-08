@@ -465,7 +465,7 @@ mod tests {
         }
 
         // Matches analytic damp^steps decay to machine precision.
-        let factor = damp.powi(steps as i32);
+        let factor = damp.powi(steps);
         assert!((vx[0] - 1.5 * factor).abs() < 1e-13);
         assert!((vy[1] - 4.0 * factor).abs() < 1e-13);
         assert_eq!(vx[2], 0.0);
