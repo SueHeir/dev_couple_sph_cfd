@@ -113,7 +113,7 @@ const BULK_MODULUS: f64 = 8.0e4;
 
 /// Domain geometry [m]: full 3-D box [-HALF_XY, HALF_XY]^2 × [-H_BED, Z_CFD_HI].
 const HALF_XY: f64 = 0.60;
-const H_BED: f64 = 0.40;
+const H_BED: f64 = 0.50;
 const Z_CFD_HI: f64 = 1.32;
 /// High SPH domain ceiling [m] so all airborne Mars ejecta stay inside the domain (exact mass conservation).
 const Z_SPH_HI: f64 = 15.0;
@@ -775,7 +775,19 @@ fn run_landing_simulation(cfg: &RocketArgs, two_way: bool, severed: bool) {
         shields_cfg.enabled && shields_cfg.partial_porosity_erosion,
     );
     set_footpad_velocity(&mut parent, 0.0, -H_BED + 0.02);
-    settle_sph_bed_hydrostatic(&mut parent, 600, 40, 0.94);
+    // Higher-gravity beds (e.g. Earth 1-g on H_BED = 0.50 m) carry >2.6x hydrostatic
+    // compression and need stronger pre-ignition damping so n_eroded_0 == 0 at t = 0.
+    let (settle_steps, settle_damp_every, settle_damp_factor) = if cfg.g_acc > 5.0 {
+        (1400, 25, 0.90)
+    } else {
+        (600, 40, 0.94)
+    };
+    settle_sph_bed_hydrostatic(
+        &mut parent,
+        settle_steps,
+        settle_damp_every,
+        settle_damp_factor,
+    );
     let z0_bed = measure_initial_bed_top_surface(&parent, &crater_cfg);
     let m0 = measure_crater(&parent, z0_bed, &crater_cfg);
     let m_init = m0.mass_free_kg;
