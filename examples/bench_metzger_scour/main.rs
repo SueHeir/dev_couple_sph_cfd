@@ -68,8 +68,15 @@ const BULK_MODULUS: f64 = 5.0e4;
 
 /// Horizontal domain half-width [m] (full box = 10 cm × 10 cm, crater radius ~2.5–3.5 cm).
 const HALF_XY: f64 = 0.05;
-/// Initial granular bed depth [m] (4.8 cm; prevents floor contact during 1-g and reduced-g excavation).
+/// Nominal initial granular bed depth [m] (4.8 cm; prevents floor contact during 1-g
+/// and reduced-g excavation). Snapped to an integer multiple of `sp` via
+/// [`snapped_bed_height`] so fine spacings (e.g. `sp = 2.5 mm`, 19 layers = 4.75 cm)
+/// do not introduce a fractional-layer standing-wave bounce during settling.
 const H_BED: f64 = 0.048;
+
+fn snapped_bed_height(sp: f64) -> f64 {
+    ((H_BED / sp).round().max(1.0)) * sp
+}
 
 // ─── CLI configuration ───────────────────────────────────────────────────────
 
@@ -228,7 +235,8 @@ fn build_metzger_sph_bed_app(cfg: &MetzgerArgs) -> App {
         .to_string_lossy()
         .into_owned();
     let sp = cfg.common.spacing;
-    let floor_lo = -H_BED - 2.0 * sp;
+    let h_bed = snapped_bed_height(sp);
+    let floor_lo = -h_bed - 2.0 * sp;
     let z_dom_hi = cfg.z_dom_hi.max(H_JET + 0.02);
 
     let (y_dom_lo, y_dom_hi, y_bed_lo, y_bc, mut inserts) = if cfg.half_window {
@@ -243,7 +251,7 @@ fn build_metzger_sph_bed_app(cfg: &MetzgerArgs) -> App {
             vec![
                 SphInsertBox {
                     min: [-HALF_XY, 0.0, floor_lo],
-                    max: [HALF_XY, HALF_XY, -H_BED],
+                    max: [HALF_XY, HALF_XY, -h_bed],
                     spacing: sp,
                     frozen: true,
                     rest_density: None,
@@ -272,7 +280,7 @@ fn build_metzger_sph_bed_app(cfg: &MetzgerArgs) -> App {
             "periodic",
             vec![SphInsertBox {
                 min: [-HALF_XY, -HALF_XY, floor_lo],
-                max: [HALF_XY, HALF_XY, -H_BED],
+                max: [HALF_XY, HALF_XY, -h_bed],
                 spacing: sp,
                 frozen: true,
                 rest_density: None,
@@ -280,7 +288,7 @@ fn build_metzger_sph_bed_app(cfg: &MetzgerArgs) -> App {
         )
     };
     inserts.push(SphInsertBox {
-        min: [-HALF_XY, y_bed_lo, -H_BED],
+        min: [-HALF_XY, y_bed_lo, -h_bed],
         max: [HALF_XY, HALF_XY, 0.0],
         spacing: sp,
         frozen: false,
@@ -313,11 +321,16 @@ fn build_metzger_sph_bed_app(cfg: &MetzgerArgs) -> App {
     })
 }
 
-fn metzger_crater_config(spacing: f64, half_window: bool, partial_erosion: bool) -> CraterConfig {
+fn metzger_crater_config(
+    spacing: f64,
+    h_bed: f64,
+    half_window: bool,
+    partial_erosion: bool,
+) -> CraterConfig {
     let col_w = (1.25 * spacing).max(0.004);
     let mut c = CraterConfig::symmetric(
         HALF_XY,
-        H_BED,
+        h_bed,
         0.012,
         spacing,
         0.004,
@@ -526,13 +539,14 @@ fn main() {
         cfg.common.nx
     };
     let y_lo = if cfg.half_window { 0.0 } else { -HALF_XY };
+    let h_bed = snapped_bed_height(cfg.common.spacing);
 
     let cfg_mesh = UniformMeshConfig {
         nx: cfg.common.nx,
         ny,
         nz: cfg.common.nz,
         ng: 2,
-        bounds_lo: [-HALF_XY, y_lo, -H_BED],
+        bounds_lo: [-HALF_XY, y_lo, -h_bed],
         bounds_hi: [HALF_XY, HALF_XY, H_JET],
         ..Default::default()
     };
@@ -712,6 +726,7 @@ fn main() {
     let mut shields_scratch = SubgridShieldsScratch::default();
     let crater_cfg = metzger_crater_config(
         cfg.common.spacing,
+        h_bed,
         cfg.half_window,
         shields_cfg.enabled && shields_cfg.partial_porosity_erosion,
     );
@@ -793,10 +808,10 @@ fn main() {
         .or_else(|_| std::env::var("HOSTNAME"))
         .unwrap_or_else(|_| "unknown".to_string());
     println!(
-        "bench_metzger_scour host={} tag={} turb={:?} pope={} ti={:.3} drag={:?} pgrad={} shields={} two_way={} partial_por={} g={:.2} u_jet={:.1} grid={}x{}x{} sp={:.4} half_win={} severed={} n_free={} z0={:.5} couples={} sph/couple={}",
+        "bench_metzger_scour host={} tag={} turb={:?} pope={} ti={:.3} drag={:?} pgrad={} shields={} two_way={} partial_por={} g={:.2} u_jet={:.1} grid={}x{}x{} sp={:.4} h_bed={:.4} half_win={} severed={} n_free={} z0={:.5} couples={} sph/couple={}",
         host, cfg.common.tag, cfg.turbulence, cfg.pope_round_jet, cfg.ti, cfg.drag_law, cfg.include_pressure_grad,
         shields_cfg.enabled, shields_cfg.apply_cfd_reaction, shields_cfg.partial_porosity_erosion,
-        cfg.g_acc, cfg.u_jet, cfg.common.nx, ny, cfg.common.nz, cfg.common.spacing,
+        cfg.g_acc, cfg.u_jet, cfg.common.nx, ny, cfg.common.nz, cfg.common.spacing, h_bed,
         cfg.half_window, cfg.common.severed_drag, m0.n_free, z0_bed, n_couples, sph_per_couple
     );
 

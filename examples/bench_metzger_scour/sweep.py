@@ -979,6 +979,275 @@ def main():
         fig.savefig(PLOTS_DIR / "crater_1g_pope_and_fine_sp.png")
         plt.close(fig)
 
+    # ── Optional Plot 6: Half-window Pope + partial erosion 4-gravity sweep & snapped H_BED ──
+    hw_earth_path = OUT_DIR / "earth_1g_half_win_pope_partial.csv"
+    hw_lunar_path = OUT_DIR / "lunar_017g_half_win_pope_partial.csv"
+    hw_mars_path = OUT_DIR / "mars_038g_half_win_pope_partial.csv"
+    hw_hyper_path = OUT_DIR / "hyper_18g_half_win_pope_partial.csv"
+    hw_sp25_path = OUT_DIR / "earth_1g_half_win_pope_partial_sp2_5mm.csv"
+    ns25_snap_path = OUT_DIR / "earth_1g_pope_sp2_5mm_noshields_snapped.csv"
+    hw_ctrl_path = OUT_DIR / "ctrl_severed_half_win_pope_partial.csv"
+
+    f3d_lunar_path = OUT_DIR / "lunar_017g_pope_partial.csv"
+    f3d_mars_path = OUT_DIR / "mars_038g_pope_partial.csv"
+    f3d_hyper_path = OUT_DIR / "hyper_18g_pope_partial.csv"
+
+    if any(
+        p.exists()
+        for p in (hw_earth_path, hw_lunar_path, hw_mars_path, hw_hyper_path, hw_sp25_path, ns25_snap_path)
+    ):
+        def eval_1g_gates_hw(sim_dict):
+            t_e = np.linspace(0.25, min(1.0, float(sim_dict["t"][-1])), 16)
+            d_s = np.interp(t_e, sim_dict["t"], sim_dict["d"])
+            d_lo = np.interp(t_e, t_common, bands["Earth"]["d_min"])
+            d_hi = np.interp(t_e, t_common, bands["Earth"]["d_max"])
+            d_mu = np.interp(t_e, t_common, bands["Earth"]["d_mean"])
+            frac = float(np.mean((d_s >= d_lo) & (d_s <= d_hi)))
+            rrmse = float(np.sqrt(np.mean(((d_s - d_mu) / np.maximum(d_mu, 1e-6)) ** 2)))
+            a_s, b_s, r2_s = fit_log_crater(sim_dict["t"], sim_dict["d"])
+            dvdt_s, r2_v = fit_vol_rate(sim_dict["t"], sim_dict["v"])
+            dvdt_err = abs(dvdt_s - dvdt_exp_1g) / dvdt_exp_1g
+            a_err = abs(a_s - a_exp) / a_exp if np.isfinite(a_s) else float("nan")
+            b_rat = b_s / b_exp if np.isfinite(b_s) else float("nan")
+            early_mask = sim_dict["t"] <= 0.05
+            d_early_max = float(np.max(sim_dict["d"][early_mask]) * 100.0) if np.any(early_mask) else float("nan")
+            return {
+                "t_end_s": float(sim_dict["t"][-1]),
+                "d_max_cm": float(np.max(sim_dict["d"]) * 100.0),
+                "d_end_cm": float(sim_dict["d"][-1] * 100.0),
+                "d_early_0p05s_max_cm": d_early_max,
+                "w_max_cm": float(np.max(sim_dict["w"]) * 100.0),
+                "w_end_cm": float(sim_dict["w"][-1] * 100.0),
+                "v_max_cm3": float(np.max(sim_dict["v"]) * 1e6),
+                "v_end_cm3": float(sim_dict["v"][-1] * 1e6),
+                "eroded_max": int(np.max(sim_dict["eroded"])),
+                "max_rel_mass_err": float(np.max(sim_dict["mass_err"])),
+                "gate1_pass": bool(frac >= 0.80),
+                "gate1_frac_in_scatter": frac,
+                "gate1_rel_rmse": rrmse,
+                "gate2_pass": bool(
+                    np.isfinite(r2_s) and r2_s >= 0.85
+                    and np.isfinite(a_err) and a_err <= 0.35
+                    and np.isfinite(b_rat) and 0.5 <= b_rat <= 2.0
+                ),
+                "gate2_a_cm": float(a_s * 100.0) if np.isfinite(a_s) else float("nan"),
+                "gate2_b_inv_s": float(b_s) if np.isfinite(b_s) else float("nan"),
+                "gate2_r2": float(r2_s) if np.isfinite(r2_s) else float("nan"),
+                "gate3_pass": bool(dvdt_err <= 0.50),
+                "gate3_dvdt_cm3_s": float(dvdt_s * 1e6),
+                "gate3_rel_err": float(dvdt_err),
+                "gate3_r2_vol": float(r2_v),
+                "gate6_pass": bool(float(np.max(sim_dict["mass_err"])) <= 1e-12),
+            }
+
+        def eval_gate4_sweep(run_list):
+            g_v, r_v, d_v = [], [], []
+            t_c = min(float(r["t"][-1]) for _, _, r in run_list)
+            g_sum = {}
+            for lbl, g_acc, sim in run_list:
+                rate, r2v = fit_vol_rate(sim["t"], sim["v"])
+                a_g, b_g, r2d = fit_log_crater(sim["t"], sim["d"])
+                d_at = float(np.interp(t_c, sim["t"], sim["d"]))
+                g_v.append(g_acc)
+                r_v.append(max(rate, 1e-12))
+                d_v.append(d_at)
+                g_sum[lbl] = {
+                    "g_m_s2": g_acc,
+                    "t_end_s": float(sim["t"][-1]),
+                    "d_at_cmp_m": d_at,
+                    "d_final_m": float(sim["d"][-1]),
+                    "w_final_m": float(sim["w"][-1]),
+                    "v_final_m3": float(sim["v"][-1]),
+                    "a_m": a_g,
+                    "b_inv_s": b_g,
+                    "r2_log": r2d,
+                    "dvdt_m3_s": rate,
+                    "r2_vol": r2v,
+                    "max_mass_err": float(np.max(sim["mass_err"])),
+                }
+            p_val, _ = np.polyfit(np.log(g_v), np.log(r_v), 1)
+            m_d = all(d_v[i] > d_v[i + 1] for i in range(len(d_v) - 1))
+            m_v = all(r_v[i] > r_v[i + 1] for i in range(len(r_v) - 1))
+            p_pass = bool(-1.30 <= p_val <= -0.50)
+            return {
+                "pass": bool(p_pass and m_d and m_v),
+                "exponent_pass": p_pass,
+                "p_sim": float(p_val),
+                "p_exp": float(p_exp),
+                "mono_depth": m_d,
+                "mono_vol": m_v,
+                "t_cmp_s": t_c,
+                "gravities": g_sum,
+            }, g_v, r_v
+
+        hw_summary = {}
+        hw_e = load_sim_csv(hw_earth_path) if hw_earth_path.exists() else None
+        hw_l = load_sim_csv(hw_lunar_path) if hw_lunar_path.exists() else None
+        hw_m = load_sim_csv(hw_mars_path) if hw_mars_path.exists() else None
+        hw_h = load_sim_csv(hw_hyper_path) if hw_hyper_path.exists() else None
+        hw_25 = load_sim_csv(hw_sp25_path) if hw_sp25_path.exists() else None
+        ns25_snap = load_sim_csv(ns25_snap_path) if ns25_snap_path.exists() else None
+        hw_ctrl = load_sim_csv(hw_ctrl_path) if hw_ctrl_path.exists() else None
+        f3d_e = load_sim_csv(pope_partial_4mm_path) if pope_partial_4mm_path.exists() else None
+
+        if hw_e is not None:
+            hw_summary["earth_1g_half_win_sp4mm"] = eval_1g_gates_hw(hw_e)
+            if f3d_e is not None:
+                e_hw = hw_summary["earth_1g_half_win_sp4mm"]
+                e_3d = eval_1g_gates_hw(f3d_e)
+                hw_summary["gate3_confinement_half_vs_full_sp4mm"] = {
+                    "w_end_full_cm": e_3d["w_end_cm"],
+                    "w_end_half_cm": e_hw["w_end_cm"],
+                    "w_end_change_pct": 100.0 * (e_hw["w_end_cm"] - e_3d["w_end_cm"]) / max(e_3d["w_end_cm"], 1e-9),
+                    "w_max_full_cm": e_3d["w_max_cm"],
+                    "w_max_half_cm": e_hw["w_max_cm"],
+                    "v_end_full_cm3": e_3d["v_end_cm3"],
+                    "v_end_half_cm3": e_hw["v_end_cm3"],
+                    "v_end_change_pct": 100.0 * (e_hw["v_end_cm3"] - e_3d["v_end_cm3"]) / max(e_3d["v_end_cm3"], 1e-9),
+                    "dvdt_full_cm3_s": e_3d["gate3_dvdt_cm3_s"],
+                    "dvdt_half_cm3_s": e_hw["gate3_dvdt_cm3_s"],
+                    "dvdt_change_pct": 100.0 * (e_hw["gate3_dvdt_cm3_s"] - e_3d["gate3_dvdt_cm3_s"]) / max(e_3d["gate3_dvdt_cm3_s"], 1e-9),
+                }
+
+        hw_grav_runs = []
+        hw_g_vals, hw_dvdt_vals = None, None
+        if all(x is not None for x in (hw_l, hw_m, hw_e, hw_h)):
+            hw_grav_runs = [
+                ("Lunar", 1.67, hw_l),
+                ("Mars", 3.73, hw_m),
+                ("Earth", 9.81, hw_e),
+                ("Hyper", 17.66, hw_h),
+            ]
+            hw_summary["gate4_half_win_gravity_sweep"], hw_g_vals, hw_dvdt_vals = eval_gate4_sweep(hw_grav_runs)
+
+        f3d_l = load_sim_csv(f3d_lunar_path) if f3d_lunar_path.exists() else None
+        f3d_m = load_sim_csv(f3d_mars_path) if f3d_mars_path.exists() else None
+        f3d_h = load_sim_csv(f3d_hyper_path) if f3d_hyper_path.exists() else None
+        f3d_g_vals, f3d_dvdt_vals = None, None
+        if all(x is not None for x in (f3d_l, f3d_m, f3d_e, f3d_h)):
+            f3d_grav_runs = [
+                ("Lunar", 1.67, f3d_l),
+                ("Mars", 3.73, f3d_m),
+                ("Earth", 9.81, f3d_e),
+                ("Hyper", 17.66, f3d_h),
+            ]
+            hw_summary["gate4_full3d_gravity_sweep"], f3d_g_vals, f3d_dvdt_vals = eval_gate4_sweep(f3d_grav_runs)
+
+        if hw_25 is not None:
+            hw_summary["earth_1g_half_win_sp2_5mm_snapped"] = eval_1g_gates_hw(hw_25)
+        if ns25_snap is not None:
+            hw_summary["earth_1g_full3d_noshields_sp2_5mm_snapped"] = eval_1g_gates_hw(ns25_snap)
+        if hw_ctrl is not None:
+            hw_summary["ctrl_severed_half_win_pope_partial"] = {
+                "t_end_s": float(hw_ctrl["t"][-1]),
+                "d_max_cm": float(np.max(hw_ctrl["d"]) * 100.0),
+                "eroded_max": int(np.max(hw_ctrl["eroded"])),
+                "max_rel_mass_err": float(np.max(hw_ctrl["mass_err"])),
+                "gate6_pass": bool(float(np.max(hw_ctrl["mass_err"])) <= 1e-12),
+                "gate7_pass": bool(float(np.max(hw_ctrl["d"])) < 1e-3 and int(np.max(hw_ctrl["eroded"])) == 0),
+            }
+
+        results["half_window_and_gravity_pope_partial"] = hw_summary
+        (HERE / "results_summary.json").write_text(json.dumps(results, indent=2) + "\n")
+
+        # 2x2 summary figure
+        fig, axes = plt.subplots(2, 2, figsize=(13.6, 9.6), dpi=150)
+
+        # (a) 1-g Depth: Full 3-D vs Half-Window (4 mm & 2.5 mm snapped)
+        ax = axes[0, 0]
+        ax.fill_between(t_common, bands["Earth"]["d_min"] * 100, bands["Earth"]["d_max"] * 100,
+                        color="#457b9d", alpha=0.25, label="Zenodo 1-g scatter (n=5)")
+        ax.plot(t_common, bands["Earth"]["d_mean"] * 100, "--", color="#1d3557", lw=1.7, label="Zenodo 1-g mean")
+        if f3d_e is not None:
+            ax.plot(f3d_e["t"], f3d_e["d"] * 100, ":", color="#6c757d", lw=1.9,
+                    label="Full 3-D Pope+partial (sp=4 mm)")
+        if hw_e is not None:
+            ax.plot(hw_e["t"], hw_e["d"] * 100, "-", color="#2a9d8f", lw=2.3,
+                    label="Half-window Pope+partial (sp=4 mm)")
+        if hw_25 is not None:
+            ax.plot(hw_25["t"], hw_25["d"] * 100, "-", color="#d62828", lw=2.3,
+                    label="Half-window Pope+partial (sp=2.5 mm, H_bed=4.75 cm)")
+        if hw_ctrl is not None:
+            ax.plot(hw_ctrl["t"], hw_ctrl["d"] * 100, color="#495057", lw=1.3, label="Half-window severed control")
+        ax.set_xlabel("Time t [s]")
+        ax.set_ylabel("Crater depth d [cm]")
+        ax.set_title("(a) 1-g Depth: Full 3-D vs Half-Window & Snapped sp=2.5 mm")
+        ax.set_xlim(0.0, 1.0)
+        ax.grid(True, alpha=0.3)
+        ax.legend(fontsize=7.4, loc="upper left")
+
+        # (b) 1-g Volume & Width Confinement (Gate 3)
+        ax = axes[0, 1]
+        ax.fill_between(t_common, bands["Earth"]["v_min"] * 1e6, bands["Earth"]["v_max"] * 1e6,
+                        color="#457b9d", alpha=0.25, label="Zenodo 1-g V scatter")
+        ax.plot(t_common, bands["Earth"]["v_mean"] * 1e6, "--", color="#1d3557", lw=1.7,
+                label=f"Zenodo mean ({dvdt_exp_1g*1e6:.2f} cm³/s)")
+        if f3d_e is not None:
+            r3 = eval_1g_gates_hw(f3d_e)["gate3_dvdt_cm3_s"]
+            ax.plot(f3d_e["t"], f3d_e["v"] * 1e6, ":", color="#6c757d", lw=1.9,
+                    label=f"Full 3-D 4 mm ({r3:.2f} cm³/s)")
+        if hw_e is not None:
+            rh = hw_summary["earth_1g_half_win_sp4mm"]["gate3_dvdt_cm3_s"]
+            ax.plot(hw_e["t"], hw_e["v"] * 1e6, "-", color="#2a9d8f", lw=2.3,
+                    label=f"Half-win 4 mm ({rh:.2f} cm³/s)")
+        if hw_25 is not None:
+            r25 = hw_summary["earth_1g_half_win_sp2_5mm_snapped"]["gate3_dvdt_cm3_s"]
+            ax.plot(hw_25["t"], hw_25["v"] * 1e6, "-", color="#d62828", lw=2.3,
+                    label=f"Half-win 2.5 mm ({r25:.2f} cm³/s)")
+        ax.set_xlabel("Time t [s]")
+        ax.set_ylabel("Excavated volume V [cm³]")
+        ax.set_title("(b) Gate 3 Confinement: Excavated Volume V(t)")
+        ax.set_xlim(0.0, 1.0)
+        ax.grid(True, alpha=0.3)
+        ax.legend(fontsize=7.4, loc="upper left")
+
+        # (c) 4-gravity depth in half-window Pope + partial mode
+        ax = axes[1, 0]
+        for lbl, g_acc, sim in hw_grav_runs:
+            c = colors[lbl]
+            ax.plot(sim["t"], sim["d"] * 100, color=c, lw=2.2, label=f"HW {lbl} ({g_acc:.2f} m/s²)")
+            ax.plot(t_common, bands[lbl]["d_mean"] * 100, "--", color=c, lw=1.3, alpha=0.75,
+                    label=f"Exp {lbl} mean")
+        ax.set_xlabel("Time t [s]")
+        ax.set_ylabel("Crater depth d [cm]")
+        ax.set_title("(c) Half-Window Pope + Partial Erosion: 4-Gravity Depth")
+        ax.set_xlim(0.0, 1.0)
+        ax.grid(True, alpha=0.3)
+        ax.legend(fontsize=7.3, ncol=2, loc="upper left")
+
+        # (d) Gate 4 log-log gravity scaling exponent
+        ax = axes[1, 1]
+        exp_rates_hw = [zsum["gravities"][lbl]["dvdt_mean_m3_s"] * 1e6 for lbl, _, _ in grav_runs]
+        exp_stds_hw = [zsum["gravities"][lbl]["dvdt_std_m3_s"] * 1e6 for lbl, _, _ in grav_runs]
+        ax.errorbar(g_vals, exp_rates_hw, yerr=exp_stds_hw, fmt="s-", color="#1d3557", lw=2.0, ms=7,
+                    capsize=4, label=f"Zenodo 10611667 (p = {p_exp:.2f})")
+        if hw_g_vals is not None and hw_dvdt_vals is not None:
+            p_hw = hw_summary["gate4_half_win_gravity_sweep"]["p_sim"]
+            ax.plot(hw_g_vals, [r * 1e6 for r in hw_dvdt_vals], "o-", color="#2a9d8f", lw=2.3, ms=7,
+                    label=f"Half-win Pope+partial (p = {p_hw:.2f})")
+        if f3d_g_vals is not None and f3d_dvdt_vals is not None:
+            p_f3 = hw_summary["gate4_full3d_gravity_sweep"]["p_sim"]
+            ax.plot(f3d_g_vals, [r * 1e6 for r in f3d_dvdt_vals], "^--", color="#e76f51", lw=2.0, ms=7,
+                    label=f"Full 3-D Pope+partial (p = {p_f3:.2f})")
+        g_ref = np.geomspace(1.4, 20.0, 50)
+        ax.plot(g_ref, exp_rates_hw[2] * (g_ref / 9.81) ** (-1.0), ":", color="gray", lw=1.5,
+                label="Metzger/Stubbs theory (p = -1.0)")
+        ax.set_xscale("log")
+        ax.set_yscale("log")
+        ax.set_xlabel("Gravity g [m/s²]")
+        ax.set_ylabel("Mean volumetric erosion rate dV/dt [cm³/s]")
+        ax.set_title("(d) Gate 4: Gravity Scaling Exponent dV/dt ∝ g^p")
+        ax.grid(True, which="both", alpha=0.3)
+        ax.legend(fontsize=7.8)
+
+        fig.suptitle(
+            "Metzger Scour: Half-Window Pope (1978) + Partial-Parcel Erosion, 4-Gravity Sweep & Integer H_BED",
+            fontweight="bold",
+        )
+        fig.tight_layout()
+        fig.savefig(PLOTS_DIR / "crater_half_window_and_gravity_pope_partial.png")
+        plt.close(fig)
+
     # ── Side-by-side MP4 video ──
     vid_dir = OUT_DIR / "video_earth_1g"
     if vid_dir.exists():
@@ -998,6 +1267,10 @@ def main():
         print("  pope_and_partial_erosion_comparison:")
         for k, v in results["pope_and_partial_erosion_comparison"].items():
             print(f"    {k:32s}: {v}")
+    if "half_window_and_gravity_pope_partial" in results:
+        print("  half_window_and_gravity_pope_partial:")
+        for k, v in results["half_window_and_gravity_pope_partial"].items():
+            print(f"    {k:36s}: {v}")
     print(f"  OVERALL                         : {'PASS' if results['overall_pass'] else 'FAIL (honest)'}")
 
 
