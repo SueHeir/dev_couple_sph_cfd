@@ -807,6 +807,178 @@ def main():
         fig.savefig(PLOTS_DIR / "crater_1g_subgrid_shields.png")
         plt.close(fig)
 
+    # ── Optional Plot 5: Pope (1978) round-jet SST + continuous partial-parcel erosion & fine sp ──
+    pope_noshields_path = OUT_DIR / "earth_1g_pope.csv"
+    pope_partial_4mm_path = OUT_DIR / "earth_1g_pope_shields_partial.csv"
+    pope_partial_2p5mm_path = OUT_DIR / "earth_1g_pope_sp2_5mm.csv"
+    pope_noshields_2p5mm_path = OUT_DIR / "earth_1g_pope_sp2_5mm_noshields.csv"
+    pope_ctrl_path = OUT_DIR / "ctrl_severed_pope_partial.csv"
+    if any(p.exists() for p in (pope_noshields_path, pope_partial_4mm_path, pope_partial_2p5mm_path)):
+        def eval_1g_gates(sim_dict):
+            t_e = np.linspace(0.25, min(1.0, float(sim_dict["t"][-1])), 16)
+            d_s = np.interp(t_e, sim_dict["t"], sim_dict["d"])
+            d_lo = np.interp(t_e, t_common, bands["Earth"]["d_min"])
+            d_hi = np.interp(t_e, t_common, bands["Earth"]["d_max"])
+            d_mu = np.interp(t_e, t_common, bands["Earth"]["d_mean"])
+            frac = float(np.mean((d_s >= d_lo) & (d_s <= d_hi)))
+            rrmse = float(np.sqrt(np.mean(((d_s - d_mu) / np.maximum(d_mu, 1e-6)) ** 2)))
+            a_s, b_s, r2_s = fit_log_crater(sim_dict["t"], sim_dict["d"])
+            dvdt_s, r2_v = fit_vol_rate(sim_dict["t"], sim_dict["v"])
+            dvdt_err = abs(dvdt_s - dvdt_exp_1g) / dvdt_exp_1g
+            a_err = abs(a_s - a_exp) / a_exp if np.isfinite(a_s) else float("nan")
+            b_rat = b_s / b_exp if np.isfinite(b_s) else float("nan")
+            return {
+                "t_end_s": float(sim_dict["t"][-1]),
+                "d_max_cm": float(np.max(sim_dict["d"]) * 100.0),
+                "d_end_cm": float(sim_dict["d"][-1] * 100.0),
+                "w_max_cm": float(np.max(sim_dict["w"]) * 100.0),
+                "w_end_cm": float(sim_dict["w"][-1] * 100.0),
+                "v_max_cm3": float(np.max(sim_dict["v"]) * 1e6),
+                "v_end_cm3": float(sim_dict["v"][-1] * 1e6),
+                "eroded_max": int(np.max(sim_dict["eroded"])),
+                "max_rel_mass_err": float(np.max(sim_dict["mass_err"])),
+                "gate1_pass": bool(frac >= 0.80),
+                "gate1_frac_in_scatter": frac,
+                "gate1_rel_rmse": rrmse,
+                "gate2_pass": bool(
+                    np.isfinite(r2_s) and r2_s >= 0.85
+                    and np.isfinite(a_err) and a_err <= 0.35
+                    and np.isfinite(b_rat) and 0.5 <= b_rat <= 2.0
+                ),
+                "gate2_a_cm": float(a_s * 100.0) if np.isfinite(a_s) else float("nan"),
+                "gate2_b_inv_s": float(b_s) if np.isfinite(b_s) else float("nan"),
+                "gate2_r2": float(r2_s) if np.isfinite(r2_s) else float("nan"),
+                "gate3_pass": bool(dvdt_err <= 0.50),
+                "gate3_dvdt_cm3_s": float(dvdt_s * 1e6),
+                "gate3_rel_err": float(dvdt_err),
+                "gate3_r2_vol": float(r2_v),
+                "gate6_pass": bool(float(np.max(sim_dict["mass_err"])) <= 1e-12),
+            }
+
+        pope_summary = {}
+        p_ns = load_sim_csv(pope_noshields_path) if pope_noshields_path.exists() else None
+        p_par4 = load_sim_csv(pope_partial_4mm_path) if pope_partial_4mm_path.exists() else None
+        p_par25 = load_sim_csv(pope_partial_2p5mm_path) if pope_partial_2p5mm_path.exists() else None
+        p_ns25 = load_sim_csv(pope_noshields_2p5mm_path) if pope_noshields_2p5mm_path.exists() else None
+        p_ctrl = load_sim_csv(pope_ctrl_path) if pope_ctrl_path.exists() else None
+
+        if p_ns is not None:
+            pope_summary["pope_sst_noshields_sp4mm"] = eval_1g_gates(p_ns)
+        if p_ns25 is not None:
+            pope_summary["pope_sst_noshields_sp2_5mm"] = eval_1g_gates(p_ns25)
+        if p_par4 is not None:
+            pope_summary["pope_sst_partial_shields_sp4mm"] = eval_1g_gates(p_par4)
+        if p_par25 is not None:
+            pope_summary["pope_sst_partial_shields_sp2_5mm"] = eval_1g_gates(p_par25)
+        if p_ctrl is not None:
+            pope_summary["pope_partial_severed_control"] = {
+                "t_end_s": float(p_ctrl["t"][-1]),
+                "d_max_cm": float(np.max(p_ctrl["d"]) * 100.0),
+                "eroded_max": int(np.max(p_ctrl["eroded"])),
+                "max_rel_mass_err": float(np.max(p_ctrl["mass_err"])),
+                "gate6_pass": bool(float(np.max(p_ctrl["mass_err"])) <= 1e-12),
+                "gate7_pass": bool(float(np.max(p_ctrl["d"])) < 1e-3 and int(np.max(p_ctrl["eroded"])) == 0),
+            }
+        results["pope_and_partial_erosion_comparison"] = pope_summary
+        (HERE / "results_summary.json").write_text(json.dumps(results, indent=2) + "\n")
+
+        s2w_ref = load_sim_csv(shields_2w_path) if shields_2w_path.exists() else None
+
+        fig, axes = plt.subplots(1, 3, figsize=(15.4, 4.7), dpi=150)
+        # (a) Depth
+        ax = axes[0]
+        ax.fill_between(t_common, bands["Earth"]["d_min"] * 100, bands["Earth"]["d_max"] * 100,
+                        color="#457b9d", alpha=0.25, label="Zenodo 1-g scatter (n=5)")
+        ax.plot(t_common, bands["Earth"]["d_mean"] * 100, "--", color="#1d3557", lw=1.7, label="Zenodo 1-g mean")
+        if s2w_ref is not None:
+            ax.plot(s2w_ref["t"], s2w_ref["d"] * 100, ":", color="#6c757d", lw=1.7,
+                    label="Prior SST discrete Shields (sp=4 mm)")
+        if p_ns is not None:
+            ax.plot(p_ns["t"], p_ns["d"] * 100, "-.", color="#f77f00", lw=1.8,
+                    label="Pope SST no closure (sp=4 mm)")
+        if p_ns25 is not None:
+            ax.plot(p_ns25["t"], p_ns25["d"] * 100, "-.", color="#9b5de5", lw=1.8,
+                    label="Pope SST no closure (sp=2.5 mm)")
+        if p_par4 is not None:
+            ax.plot(p_par4["t"], p_par4["d"] * 100, "-", color="#2a9d8f", lw=2.2,
+                    label="Pope SST + partial Shields (sp=4 mm)")
+        if p_par25 is not None:
+            ax.plot(p_par25["t"], p_par25["d"] * 100, "-", color="#d62828", lw=2.3,
+                    label="Pope SST + partial Shields (sp=2.5 mm)")
+        ax.set_xlabel("Time t [s]")
+        ax.set_ylabel("Crater depth d [cm]")
+        ax.set_title("(a) 1-g Crater Depth")
+        ax.set_xlim(0.0, 1.0)
+        ax.set_ylim(0.0, 1.8)
+        ax.grid(True, alpha=0.3)
+        ax.legend(fontsize=7.0, loc="upper left")
+
+        # (b) Outer width
+        ax = axes[1]
+        ax.fill_between(t_common, bands["Earth"]["w_min"] * 100, bands["Earth"]["w_max"] * 100,
+                        color="#2a9d8f", alpha=0.25, label="Zenodo 1-g scatter (n=5)")
+        ax.plot(t_common, bands["Earth"]["w_mean"] * 100, "--", color="#1b4332", lw=1.7, label="Zenodo 1-g mean")
+        if s2w_ref is not None:
+            ax.plot(s2w_ref["t"], s2w_ref["w"] * 100, ":", color="#6c757d", lw=1.7,
+                    label="Prior discrete Shields (sp=4 mm)")
+        if p_ns is not None:
+            ax.plot(p_ns["t"], p_ns["w"] * 100, "-.", color="#f77f00", lw=1.8, label="Pope no closure (sp=4 mm)")
+        if p_ns25 is not None:
+            ax.plot(p_ns25["t"], p_ns25["w"] * 100, "-.", color="#9b5de5", lw=1.8, label="Pope no closure (sp=2.5 mm)")
+        if p_par4 is not None:
+            ax.plot(p_par4["t"], p_par4["w"] * 100, "-", color="#2a9d8f", lw=2.2,
+                    label=f"Pope partial (sp=4 mm, W_end={p_par4['w'][-1]*100:.2f} cm)")
+        if p_par25 is not None:
+            ax.plot(p_par25["t"], p_par25["w"] * 100, "-", color="#d62828", lw=2.3,
+                    label=f"Pope partial (sp=2.5 mm, W_end={p_par25['w'][-1]*100:.2f} cm)")
+        ax.set_xlabel("Time t [s]")
+        ax.set_ylabel("Crater outer width W [cm]")
+        ax.set_title("(b) 1-g Outer Scour Width")
+        ax.set_xlim(0.0, 1.0)
+        ax.grid(True, alpha=0.3)
+        ax.legend(fontsize=7.0, loc="upper left")
+
+        # (c) Volume
+        ax = axes[2]
+        ax.fill_between(t_common, bands["Earth"]["v_min"] * 1e6, bands["Earth"]["v_max"] * 1e6,
+                        color="#457b9d", alpha=0.25, label="Zenodo 1-g scatter (n=5)")
+        ax.plot(t_common, bands["Earth"]["v_mean"] * 1e6, "--", color="#1d3557", lw=1.7,
+                label=f"Zenodo mean ({dvdt_exp_1g*1e6:.2f} cm³/s)")
+        if s2w_ref is not None:
+            ax.plot(s2w_ref["t"], s2w_ref["v"] * 1e6, ":", color="#6c757d", lw=1.7,
+                    label="Prior discrete Shields (sp=4 mm)")
+        if p_ns is not None:
+            r0 = pope_summary["pope_sst_noshields_sp4mm"]["gate3_dvdt_cm3_s"]
+            ax.plot(p_ns["t"], p_ns["v"] * 1e6, "-.", color="#f77f00", lw=1.8,
+                    label=f"Pope no closure 4 mm ({r0:.2f} cm³/s)")
+        if p_ns25 is not None:
+            r05 = pope_summary["pope_sst_noshields_sp2_5mm"]["gate3_dvdt_cm3_s"]
+            ax.plot(p_ns25["t"], p_ns25["v"] * 1e6, "-.", color="#9b5de5", lw=1.8,
+                    label=f"Pope no closure 2.5 mm ({r05:.2f} cm³/s)")
+        if p_par4 is not None:
+            r4 = pope_summary["pope_sst_partial_shields_sp4mm"]["gate3_dvdt_cm3_s"]
+            ax.plot(p_par4["t"], p_par4["v"] * 1e6, "-", color="#2a9d8f", lw=2.2,
+                    label=f"Pope partial 4 mm ({r4:.2f} cm³/s)")
+        if p_par25 is not None:
+            r25 = pope_summary["pope_sst_partial_shields_sp2_5mm"]["gate3_dvdt_cm3_s"]
+            ax.plot(p_par25["t"], p_par25["v"] * 1e6, "-", color="#d62828", lw=2.3,
+                    label=f"Pope partial 2.5 mm ({r25:.2f} cm³/s)")
+        ax.set_xlabel("Time t [s]")
+        ax.set_ylabel("Excavated volume V [cm³]")
+        ax.set_title("(c) 1-g Excavated Volume")
+        ax.set_xlim(0.0, 1.0)
+        ax.set_ylim(0.0, 16.0)
+        ax.grid(True, alpha=0.3)
+        ax.legend(fontsize=7.0, loc="upper left")
+
+        fig.suptitle(
+            "Metzger 1-g: Pope (1978) Round-Jet SST + Continuous Partial-Parcel Erosion & Fine SPH Spacing",
+            fontweight="bold",
+        )
+        fig.tight_layout()
+        fig.savefig(PLOTS_DIR / "crater_1g_pope_and_fine_sp.png")
+        plt.close(fig)
+
     # ── Side-by-side MP4 video ──
     vid_dir = OUT_DIR / "video_earth_1g"
     if vid_dir.exists():
@@ -822,6 +994,10 @@ def main():
         print("  subgrid_shields_comparison      :")
         for k, v in results["subgrid_shields_comparison"].items():
             print(f"    {k:28s}: {v}")
+    if "pope_and_partial_erosion_comparison" in results:
+        print("  pope_and_partial_erosion_comparison:")
+        for k, v in results["pope_and_partial_erosion_comparison"].items():
+            print(f"    {k:32s}: {v}")
     print(f"  OVERALL                         : {'PASS' if results['overall_pass'] else 'FAIL (honest)'}")
 
 

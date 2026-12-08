@@ -160,6 +160,20 @@ pub struct SubgridShieldsConfig {
     /// Deposit exact equal-and-opposite reaction `-F_ero` into `CfdState.rhs`
     /// using the parcel's deposition stencil weights (default `true`).
     pub apply_cfd_reaction: bool,
+    /// Enable continuous partial-parcel porosity erosion:
+    ///
+    /// - Surface parcels with `0 < ξ_i < 1` deposit only their remaining intact
+    ///   bed volume `(1 - ξ_i) V_p` into `PorosityField` (via
+    ///   `refresh_porosity_preserve_intrinsic_partial_erosion`), removing the
+    ///   discrete `sp / v_e` incubation lag.
+    /// - During `0 <= ξ_i < 1`, a continuous grain-scale saltation momentum-exchange
+    ///   force `F_salt = ṁ_ero (u_salt d̂ - v_p)` with `ṁ_ero = m_p (v_e / sp)`
+    ///   acts between gas and bed, ramping smoothly into full parcel detachment
+    ///   over `ξ_i ∈ [0.85, 1.0]` instead of an all-at-once parcel-layer burst.
+    /// - `SphAtom::particle_mass` is never modified (bit-exact mass conservation).
+    ///
+    /// Default: `false` (preserves legacy discrete parcel-layer detachment).
+    pub partial_porosity_erosion: bool,
 }
 
 impl Default for SubgridShieldsConfig {
@@ -188,6 +202,7 @@ impl Default for SubgridShieldsConfig {
             max_saltation_speed: 6.0,
             detach_time_s: 0.04,
             apply_cfd_reaction: true,
+            partial_porosity_erosion: false,
         }
     }
 }
@@ -701,12 +716,20 @@ pub fn evaluate_subgrid_shields_erosion(
             continue;
         }
 
+        let v_mag = (p.vel[0] * p.vel[0] + p.vel[1] * p.vel[1] + p.vel[2] * p.vel[2]).sqrt();
+        let xi_cur = progress.get(idx).copied().unwrap_or(0.0);
+
         // Airborne dilute parcels reset erosion progress so re-deposited parcels start intact.
+        // Under continuous partial-parcel porosity erosion, a fully eroded parcel (`ξ >= 1`)
+        // whose own intact porosity dropped to 0 only resets once it has actually been swept
+        // into motion (`|v| > 0.2 m/s`), preventing stationary oscillation.
         if eps > cfg.eps_surf_max {
-            if idx < progress.len() {
-                progress[idx] = 0.0;
+            if !cfg.partial_porosity_erosion || xi_cur < 1.0 || v_mag > 0.2 {
+                if idx < progress.len() {
+                    progress[idx] = 0.0;
+                }
+                continue;
             }
-            continue;
         }
 
         // Deep interior bed parcels are shielded from surface shear.
@@ -717,15 +740,19 @@ pub fn evaluate_subgrid_shields_erosion(
         let ge_mag =
             (grad_eps[0] * grad_eps[0] + grad_eps[1] * grad_eps[1] + grad_eps[2] * grad_eps[2])
                 .sqrt();
-        if ge_mag < grad_eps_min {
-            continue;
-        }
-
-        let n_hat = [
-            grad_eps[0] / ge_mag,
-            grad_eps[1] / ge_mag,
-            grad_eps[2] / ge_mag,
-        ];
+        let n_hat = if ge_mag < grad_eps_min {
+            if cfg.partial_porosity_erosion && xi_cur >= 1.0 {
+                up_hat
+            } else {
+                continue;
+            }
+        } else {
+            [
+                grad_eps[0] / ge_mag,
+                grad_eps[1] / ge_mag,
+                grad_eps[2] / ge_mag,
+            ]
+        };
         let normal_up_cos = n_hat[0] * up_hat[0] + n_hat[1] * up_hat[1] + n_hat[2] * up_hat[2];
         if normal_up_cos < cfg.min_normal_up {
             continue;
@@ -832,11 +859,13 @@ pub fn evaluate_subgrid_shields_erosion(
             (v_e / cfg.parcel_spacing) * dt_phys
         };
 
-        if xi < 1.0 || u_t_mag <= 1e-12 {
+        if (!cfg.partial_porosity_erosion && xi < 1.0) || u_t_mag <= 1e-12 {
             continue;
         }
 
-        diag.n_detaching += 1;
+        if xi >= 1.0 {
+            diag.n_detaching += 1;
+        }
 
         let t_hat = [u_t[0] / u_t_mag, u_t[1] / u_t_mag, u_t[2] / u_t_mag];
         let dir_raw = [
@@ -861,7 +890,16 @@ pub fn evaluate_subgrid_shields_erosion(
             .min(u_t_mag);
         let v_along = p.vel[0] * d_hat[0] + p.vel[1] * d_hat[1] + p.vel[2] * d_hat[2];
         let dv_needed = (u_salt - v_along).max(0.0);
-        let f_mag = cfg.lift_weight_factor * w_p + m_p * dv_needed / cfg.detach_time_s.max(1e-6);
+        let f_mag = if cfg.partial_porosity_erosion {
+            let m_dot_ero = m_p * (v_e / cfg.parcel_spacing.max(1e-12));
+            let f_salt = m_dot_ero * dv_needed;
+            let ramp = ((xi - 0.85) / 0.15).clamp(0.0, 1.0);
+            let f_detach =
+                ramp * (cfg.lift_weight_factor * w_p + m_p * dv_needed / cfg.detach_time_s.max(1e-6));
+            f_salt + f_detach
+        } else {
+            cfg.lift_weight_factor * w_p + m_p * dv_needed / cfg.detach_time_s.max(1e-6)
+        };
 
         let f_ero = [f_mag * d_hat[0], f_mag * d_hat[1], f_mag * d_hat[2]];
         out_forces[idx] = f_ero;
@@ -914,6 +952,7 @@ fn shields_stage_weight_and_reset(scheme: StageWeightScheme, stage: RkStage) -> 
 #[allow(clippy::too_many_arguments)]
 fn compute_parcel_shields_reaction_force(
     p: &PeriPoint,
+    xi: f64,
     n_hat: [f64; 3],
     normal_up_cos: f64,
     up_hat: [f64; 3],
@@ -941,7 +980,7 @@ fn compute_parcel_shields_reaction_force(
     let u_t_mag = (u_t[0] * u_t[0] + u_t[1] * u_t[1] + u_t[2] * u_t[2]).sqrt();
 
     let tau_b = bed_shear_stress_rough_wall(rho_g, cfg.gas_viscosity, u_t_mag, z_ref, k_s);
-    let (_theta_cr, tau_cr_flat, _u_star_cr, _d_star) = shields_threshold(
+    let (_theta_cr, tau_cr_flat, _u_star_cr, d_star) = shields_threshold(
         rho_g,
         cfg.grain_density,
         g_mag,
@@ -1003,7 +1042,28 @@ fn compute_parcel_shields_reaction_force(
         .min(u_t_mag);
     let v_along = p.vel[0] * d_hat[0] + p.vel[1] * d_hat[1] + p.vel[2] * d_hat[2];
     let dv_needed = (u_salt - v_along).max(0.0);
-    let f_mag = cfg.lift_weight_factor * w_p + m_p * dv_needed / cfg.detach_time_s.max(1e-6);
+    let f_mag = if cfg.partial_porosity_erosion {
+        let v_e = grain_scale_recession_velocity(
+            cfg.law,
+            tau_b,
+            tau_cr,
+            rho_g,
+            cfg.grain_density,
+            cfg.bulk_density,
+            g_mag,
+            cfg.grain_diameter,
+            d_star,
+            cfg.rate_scale,
+        );
+        let m_dot_ero = m_p * (v_e / cfg.parcel_spacing.max(1e-12));
+        let f_salt = m_dot_ero * dv_needed;
+        let ramp = ((xi - 0.85) / 0.15).clamp(0.0, 1.0);
+        let f_detach =
+            ramp * (cfg.lift_weight_factor * w_p + m_p * dv_needed / cfg.detach_time_s.max(1e-6));
+        f_salt + f_detach
+    } else {
+        cfg.lift_weight_factor * w_p + m_p * dv_needed / cfg.detach_time_s.max(1e-6)
+    };
 
     let scale = if point_implicit && dt > 0.0 && m_g_stencil > 1e-30 {
         let u_t_stencil_along = ((u_g_stencil[0] - p.vel[0]) * t_hat[0]
@@ -1055,9 +1115,11 @@ pub fn assemble_subgrid_shields_sink_global_with_dt(
         return diag;
     }
 
-    let any_ready = progress.iter().take(points.len()).any(|&xi| xi >= 1.0);
-    if !any_ready {
-        return diag;
+    if !cfg.partial_porosity_erosion {
+        let any_ready = progress.iter().take(points.len()).any(|&xi| xi >= 1.0);
+        if !any_ready {
+            return diag;
+        }
     }
 
     let g_vec = cfg.gravity;
@@ -1094,7 +1156,7 @@ pub fn assemble_subgrid_shields_sink_global_with_dt(
 
     for (idx, p) in points.iter().enumerate() {
         let xi = progress.get(idx).copied().unwrap_or(0.0);
-        if xi < 1.0 {
+        if !cfg.partial_porosity_erosion && xi < 1.0 {
             continue;
         }
 
@@ -1173,21 +1235,30 @@ pub fn assemble_subgrid_shields_sink_global_with_dt(
             }
         }
 
-        if n_stencil == 0 || eps > cfg.eps_surf_max || eps < cfg.eps_bed_min {
+        let v_mag = (p.vel[0] * p.vel[0] + p.vel[1] * p.vel[1] + p.vel[2] * p.vel[2]).sqrt();
+        if n_stencil == 0 || eps < cfg.eps_bed_min {
+            continue;
+        }
+        if eps > cfg.eps_surf_max && (!cfg.partial_porosity_erosion || xi < 1.0 || v_mag > 0.2) {
             continue;
         }
 
         let ge_mag =
             (grad_eps[0] * grad_eps[0] + grad_eps[1] * grad_eps[1] + grad_eps[2] * grad_eps[2])
                 .sqrt();
-        if ge_mag < grad_eps_min {
-            continue;
-        }
-        let n_hat = [
-            grad_eps[0] / ge_mag,
-            grad_eps[1] / ge_mag,
-            grad_eps[2] / ge_mag,
-        ];
+        let n_hat = if ge_mag < grad_eps_min {
+            if cfg.partial_porosity_erosion && xi >= 1.0 {
+                up_hat
+            } else {
+                continue;
+            }
+        } else {
+            [
+                grad_eps[0] / ge_mag,
+                grad_eps[1] / ge_mag,
+                grad_eps[2] / ge_mag,
+            ]
+        };
         let normal_up_cos = n_hat[0] * up_hat[0] + n_hat[1] * up_hat[1] + n_hat[2] * up_hat[2];
         if normal_up_cos < cfg.min_normal_up {
             continue;
@@ -1208,6 +1279,7 @@ pub fn assemble_subgrid_shields_sink_global_with_dt(
 
         let (tau_b, tau_cr, f_opt) = compute_parcel_shields_reaction_force(
             p,
+            xi,
             n_hat,
             normal_up_cos,
             up_hat,
@@ -1236,7 +1308,9 @@ pub fn assemble_subgrid_shields_sink_global_with_dt(
         };
 
         diag.n_eroding += 1;
-        diag.n_detaching += 1;
+        if xi >= 1.0 {
+            diag.n_detaching += 1;
+        }
         out_forces[idx] = f_ero;
         diag.total_sph_force[0] += f_ero[0];
         diag.total_sph_force[1] += f_ero[1];
@@ -1411,13 +1485,15 @@ pub fn assemble_subgrid_shields_sink_mpi_with_dt(
         return diag;
     }
 
-    let local_ready = local_progress
-        .iter()
-        .take(n_local)
-        .filter(|&&xi| xi >= 1.0)
-        .count();
-    if comm.all_reduce_sum_f64(local_ready as f64) <= 0.0 {
-        return diag;
+    if !cfg.partial_porosity_erosion {
+        let local_ready = local_progress
+            .iter()
+            .take(n_local)
+            .filter(|&&xi| xi >= 1.0)
+            .count();
+        if comm.all_reduce_sum_f64(local_ready as f64) <= 0.0 {
+            return diag;
+        }
     }
 
     let g_vec = cfg.gravity;
@@ -1548,20 +1624,29 @@ pub fn assemble_subgrid_shields_sink_mpi_with_dt(
 
     for (k, p) in local_points.iter().enumerate() {
         let xi = local_progress.get(k).copied().unwrap_or(0.0);
-        if xi < 1.0 {
+        if !cfg.partial_porosity_erosion && xi < 1.0 {
             continue;
         }
+        let v_mag = (p.vel[0] * p.vel[0] + p.vel[1] * p.vel[1] + p.vel[2] * p.vel[2]).sqrt();
         let b = k * SHIELDS_GATHER_STRIDE;
         let s = &scratch.owned_reduced_soa[b..b + SHIELDS_GATHER_STRIDE];
         let eps = s[0];
-        if eps > cfg.eps_surf_max || eps < cfg.eps_bed_min {
+        if eps < cfg.eps_bed_min {
+            continue;
+        }
+        if eps > cfg.eps_surf_max && (!cfg.partial_porosity_erosion || xi < 1.0 || v_mag > 0.2) {
             continue;
         }
         let ge_mag = (s[1] * s[1] + s[2] * s[2] + s[3] * s[3]).sqrt();
-        if ge_mag < grad_eps_min {
-            continue;
-        }
-        let n_hat = [s[1] / ge_mag, s[2] / ge_mag, s[3] / ge_mag];
+        let n_hat = if ge_mag < grad_eps_min {
+            if cfg.partial_porosity_erosion && xi >= 1.0 {
+                up_hat
+            } else {
+                continue;
+            }
+        } else {
+            [s[1] / ge_mag, s[2] / ge_mag, s[3] / ge_mag]
+        };
         let normal_up_cos = n_hat[0] * up_hat[0] + n_hat[1] * up_hat[1] + n_hat[2] * up_hat[2];
         if normal_up_cos < cfg.min_normal_up {
             continue;
@@ -1708,8 +1793,10 @@ pub fn assemble_subgrid_shields_sink_mpi_with_dt(
         ];
 
         let p = &local_points[k];
+        let xi = local_progress.get(k).copied().unwrap_or(0.0);
         let (tau_b, tau_cr, f_opt) = compute_parcel_shields_reaction_force(
             p,
+            xi,
             n_hat,
             normal_up_cos,
             up_hat,
@@ -1738,7 +1825,9 @@ pub fn assemble_subgrid_shields_sink_mpi_with_dt(
         };
 
         local_n_eroding += 1;
-        local_n_detaching += 1;
+        if xi >= 1.0 {
+            local_n_detaching += 1;
+        }
         out_forces[k] = f_ero;
         local_sph_force[0] += f_ero[0];
         local_sph_force[1] += f_ero[1];
@@ -3006,6 +3095,224 @@ mod tests {
             let err = (diag_on.total_cfd_sink[d] + diag_on.total_sph_force[d]).abs();
             let scale = diag_on.total_sph_force[d].abs().max(1e-12);
             assert!(err / scale < 1e-13, "Newton 3rd law mismatch dim {d}: err={err:.3e}");
+        }
+    }
+
+    #[test]
+    fn partial_porosity_erosion_continuous_saltation_without_incubation_lag() {
+        let (mesh, mut state, por, eos, points, pcfg) = make_slab_case(15.0);
+        let cfg_discrete = SubgridShieldsConfig {
+            partial_porosity_erosion: false,
+            apply_cfd_reaction: true,
+            ..SubgridShieldsConfig::default()
+        };
+        let cfg_partial = SubgridShieldsConfig {
+            partial_porosity_erosion: true,
+            apply_cfd_reaction: true,
+            ..SubgridShieldsConfig::default()
+        };
+
+        // At xi = 0.25 (below 1.0): discrete mode has zero force (incubation lag),
+        // while partial_porosity_erosion delivers continuous saltation momentum exchange
+        // with exact Newton 3rd law reaction and gentler magnitude than full detachment.
+        let mut scratch = SubgridShieldsScratch::default();
+        let mut prog_d = vec![0.25; points.len()];
+        let mut forces_d = Vec::new();
+        let diag_d = evaluate_subgrid_shields_erosion(
+            &mesh,
+            &mut state,
+            &por,
+            &eos,
+            &points,
+            pcfg,
+            &cfg_discrete,
+            1e-3,
+            &mut prog_d,
+            &mut scratch,
+            &mut forces_d,
+        );
+        assert_eq!(diag_d.n_detaching, 0);
+        assert!(forces_d.iter().all(|f| *f == [0.0; 3]));
+
+        let (mesh_p, mut state_p, por_p, eos_p, points_p, pcfg_p) = make_slab_case(15.0);
+        let mut prog_p = vec![0.25; points_p.len()];
+        let mut forces_p = Vec::new();
+        let diag_p = evaluate_subgrid_shields_erosion(
+            &mesh_p,
+            &mut state_p,
+            &por_p,
+            &eos_p,
+            &points_p,
+            pcfg_p,
+            &cfg_partial,
+            1e-3,
+            &mut prog_p,
+            &mut scratch,
+            &mut forces_p,
+        );
+        assert!(diag_p.n_eroding > 0);
+        assert_eq!(diag_p.n_detaching, 0);
+        let fx_partial: f64 = forces_p.iter().map(|f| f[0]).sum();
+        assert!(
+            fx_partial > 0.0,
+            "partial_porosity_erosion must exert continuous saltation force for 0 < xi < 1"
+        );
+        for d in 0..3 {
+            let err = (diag_p.total_cfd_sink[d] + diag_p.total_sph_force[d]).abs();
+            let scale = diag_p.total_sph_force[d].abs().max(1e-12);
+            assert!(
+                err / scale < 1e-13,
+                "Newton 3rd law mismatch dim {d} in partial erosion: err={err:.3e}"
+            );
+        }
+
+        // Compare against full detachment at xi = 1.0: partial saltation force must be strictly gentler.
+        let (mesh_f, mut state_full, por_f, eos_f, points_f, pcfg_f) = make_slab_case(15.0);
+        let mut prog_full = vec![1.0; points_f.len()];
+        let mut forces_full = Vec::new();
+        let _diag_full = evaluate_subgrid_shields_erosion(
+            &mesh_f,
+            &mut state_full,
+            &por_f,
+            &eos_f,
+            &points_f,
+            pcfg_f,
+            &cfg_partial,
+            1e-3,
+            &mut prog_full,
+            &mut scratch,
+            &mut forces_full,
+        );
+        let fx_full: f64 = forces_full.iter().map(|f| f[0]).sum();
+        assert!(
+            fx_partial < fx_full,
+            "partial saltation force ({fx_partial:.4e}) must be gentler than full detachment ({fx_full:.4e})"
+        );
+
+        // Zero-flow negative control: exact zero force and zero progress.
+        let (mesh0, mut state0, por0, eos0, points0, pcfg0) = make_slab_case(0.0);
+        let mut prog0 = vec![0.0; points0.len()];
+        let mut forces0 = Vec::new();
+        let diag0 = evaluate_subgrid_shields_erosion(
+            &mesh0,
+            &mut state0,
+            &por0,
+            &eos0,
+            &points0,
+            pcfg0,
+            &cfg_partial,
+            1e-3,
+            &mut prog0,
+            &mut scratch,
+            &mut forces0,
+        );
+        assert_eq!(diag0.n_eroding, 0);
+        assert!(forces0.iter().all(|f| *f == [0.0; 3]));
+        assert!(prog0.iter().all(|&x| x == 0.0));
+    }
+
+    #[test]
+    fn rk_sink_global_partial_porosity_erosion_active_below_unit_progress() {
+        // Verify `assemble_subgrid_shields_sink_global_with_dt` does NOT early-return
+        // zero when `partial_porosity_erosion: true` and all parcels have `xi < 1.0`,
+        // preserving exact two-way Newton's 3rd law (`-F_salt` on CFD, `+F_salt` on SPH).
+        let (mesh, mut state_d, por, eos, points, pcfg) = make_slab_case(15.0);
+        let global = GlobalUniformGrid::from_serial_mesh(&mesh);
+        let cfg_discrete = SubgridShieldsConfig {
+            partial_porosity_erosion: false,
+            apply_cfd_reaction: true,
+            ..SubgridShieldsConfig::default()
+        };
+        let cfg_partial = SubgridShieldsConfig {
+            partial_porosity_erosion: true,
+            apply_cfd_reaction: true,
+            ..SubgridShieldsConfig::default()
+        };
+
+        let progress_sub = vec![0.25; points.len()];
+        let mut scratch = SubgridShieldsScratch::default();
+        let mut forces_d = Vec::new();
+        let diag_d = assemble_subgrid_shields_sink_global_with_dt(
+            &mesh,
+            &global,
+            &mut state_d,
+            &por,
+            &eos,
+            &points,
+            &progress_sub,
+            pcfg,
+            &cfg_discrete,
+            5e-6,
+            true,
+            true,
+            &mut scratch,
+            &mut forces_d,
+        );
+        assert_eq!(diag_d.n_eroding, 0);
+        assert_eq!(diag_d.n_detaching, 0);
+        assert!(forces_d.iter().all(|f| *f == [0.0; 3]));
+
+        // Both xi = 0.0 and xi = 0.25 must produce active continuous -F_salt reaction
+        // when `partial_porosity_erosion: true`.
+        for xi_init in [0.0_f64, 0.25_f64] {
+            let (mesh_p, mut state_p, por_p, eos_p, points_p, pcfg_p) = make_slab_case(15.0);
+            let global_p = GlobalUniformGrid::from_serial_mesh(&mesh_p);
+            let progress_p = vec![xi_init; points_p.len()];
+            let mut forces_p = Vec::new();
+            let diag_p = assemble_subgrid_shields_sink_global_with_dt(
+                &mesh_p,
+                &global_p,
+                &mut state_p,
+                &por_p,
+                &eos_p,
+                &points_p,
+                &progress_p,
+                pcfg_p,
+                &cfg_partial,
+                5e-6,
+                true,
+                true,
+                &mut scratch,
+                &mut forces_p,
+            );
+            assert!(
+                diag_p.n_eroding > 0,
+                "xi={xi_init}: partial_porosity_erosion RK sink must erode below xi=1"
+            );
+            assert_eq!(
+                diag_p.n_detaching, 0,
+                "xi={xi_init}: no parcel should be detaching below xi=1"
+            );
+            assert!(
+                diag_p.total_sph_force[0] > 0.0,
+                "xi={xi_init}: continuous F_salt must be positive in +x"
+            );
+            assert!(
+                diag_p.total_cfd_sink[0] < 0.0,
+                "xi={xi_init}: continuous CFD reaction -F_salt must be negative in x"
+            );
+
+            let mut rhs_mom = [0.0; 3];
+            for c in 0..mesh_p.n_cells_total() {
+                if !mesh_p.is_local_cell(c) {
+                    continue;
+                }
+                let vol = mesh_p.cell_volume(c);
+                rhs_mom[0] += vol * state_p.rhs[c].rho_u;
+                rhs_mom[1] += vol * state_p.rhs[c].rho_v;
+                rhs_mom[2] += vol * state_p.rhs[c].rho_w;
+            }
+            for d in 0..3 {
+                let err = (rhs_mom[d] + diag_p.total_sph_force[d]).abs();
+                let scale = diag_p.total_sph_force[d].abs().max(1e-12);
+                assert!(
+                    err / scale < 1e-13,
+                    "xi={xi_init} dim {d}: RK sink Newton-3rd mismatch rhs={:.6e} sph={:.6e} err={:.3e}",
+                    rhs_mom[d],
+                    diag_p.total_sph_force[d],
+                    err
+                );
+            }
         }
     }
 }

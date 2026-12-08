@@ -95,11 +95,13 @@ struct MetzgerArgs {
     u_jet: f64,
     half_window: bool,
     turbulence: TurbulenceMode,
+    pope_round_jet: bool,
     ti: f64,
     drag_law: DragLawKind,
     include_pressure_grad: bool,
     subgrid_shields: bool,
     shields_two_way: bool,
+    partial_porosity_erosion: bool,
     shields_rate_scale: f64,
     z_dom_hi: f64,
     video_dir: Option<PathBuf>,
@@ -116,11 +118,13 @@ impl Default for MetzgerArgs {
             u_jet: 30.0,
             half_window: false,
             turbulence: TurbulenceMode::Sst,
+            pope_round_jet: true,
             ti: 0.05,
             drag_law: DragLawKind::DiFelice,
             include_pressure_grad: true,
             subgrid_shields: false,
             shields_two_way: true,
+            partial_porosity_erosion: false,
             shields_rate_scale: 1.0,
             z_dom_hi: 0.35,
             video_dir: None,
@@ -156,6 +160,14 @@ fn parse_metzger_args() -> MetzgerArgs {
             };
             true
         }
+        "--pope-round-jet" => {
+            cfg.pope_round_jet = true;
+            true
+        }
+        "--no-pope-round-jet" => {
+            cfg.pope_round_jet = false;
+            true
+        }
         "--ti" => {
             *i += 1;
             cfg.ti = args[*i].parse().expect("--ti");
@@ -182,6 +194,10 @@ fn parse_metzger_args() -> MetzgerArgs {
         }
         "--shields-one-way" => {
             cfg.shields_two_way = false;
+            true
+        }
+        "--partial-porosity-erosion" => {
+            cfg.partial_porosity_erosion = true;
             true
         }
         "--shields-rate-scale" => {
@@ -297,7 +313,7 @@ fn build_metzger_sph_bed_app(cfg: &MetzgerArgs) -> App {
     })
 }
 
-fn metzger_crater_config(spacing: f64, half_window: bool) -> CraterConfig {
+fn metzger_crater_config(spacing: f64, half_window: bool, partial_erosion: bool) -> CraterConfig {
     let col_w = (1.25 * spacing).max(0.004);
     let mut c = CraterConfig::symmetric(
         HALF_XY,
@@ -311,6 +327,10 @@ fn metzger_crater_config(spacing: f64, half_window: bool) -> CraterConfig {
     if half_window {
         c.y_lo = 0.0;
         c.half_window = true;
+    }
+    if partial_erosion {
+        c.use_tent_kernel = true;
+        c.account_partial_erosion = true;
     }
     c
 }
@@ -578,6 +598,7 @@ fn main() {
         static_friction: MU_S,
         rate_scale: cfg.shields_rate_scale,
         apply_cfd_reaction: cfg.shields_two_way,
+        partial_porosity_erosion: cfg.partial_porosity_erosion,
         ..SubgridShieldsConfig::default()
     };
 
@@ -605,6 +626,8 @@ fn main() {
         ));
     if shields_cfg.enabled && shields_cfg.apply_cfd_reaction {
         cfd.add_plugins(SubgridShieldsSinkPlugin::new(shields_cfg));
+    } else if shields_cfg.enabled && shields_cfg.partial_porosity_erosion {
+        cfd.add_resource(SubgridShieldsSinkField::default());
     }
     cfd.add_plugins(QuasiSteadyAdvancePlugin::<UniformMesh>::new())
         .add_plugins(SolverPlugin::<UniformMesh>::new(SolverConfig {
@@ -657,6 +680,7 @@ fn main() {
             // Physical jet omega is O(2000-5000 /s), so 0.2 * U_e/D (~630 /s)
             // never clips physical jet dissipation.
             omega_min: 0.2 * omega_amb,
+            pope_round_jet: cfg.pope_round_jet,
             ..SstConfig::default()
         };
         cfd.add_plugins(
@@ -686,12 +710,29 @@ fn main() {
     let sph_per_couple = ((cfg.common.couple_dt / cfg.common.dt_sph).round() as usize).max(1);
     let mut parent = couple_sph_cfd_volfrac(sph, cfd, RHO_S, pcfg, 0, 0);
     let mut shields_scratch = SubgridShieldsScratch::default();
-    let crater_cfg = metzger_crater_config(cfg.common.spacing, cfg.half_window);
+    let crater_cfg = metzger_crater_config(
+        cfg.common.spacing,
+        cfg.half_window,
+        shields_cfg.enabled && shields_cfg.partial_porosity_erosion,
+    );
 
     // 1. Settle granular SPH bed under gravity to true hydrostatic equilibrium
     //    (damped equilibration followed by undamped verification ticks) before turning on the jet.
-    settle_sph_bed_hydrostatic(&mut parent, 600, 150, 0.985);
-    let z0_bed = measure_initial_bed_top(&parent);
+    //    Scale settling steps inversely with dt_sph so fine-spacing runs (e.g. sp <= 2.5 mm)
+    //    cover at least the same physical acoustic relaxation window (~24-36 ms).
+    let (settle_damped, settle_verify) = if cfg.common.dt_sph < 3.9e-5 {
+        let d_steps = ((0.036 / cfg.common.dt_sph).round() as usize).max(600);
+        let v_steps = ((0.006 / cfg.common.dt_sph).round() as usize).max(150);
+        (d_steps, v_steps)
+    } else {
+        (600, 150)
+    };
+    settle_sph_bed_hydrostatic(&mut parent, settle_damped, settle_verify, 0.985);
+    let z0_bed = if crater_cfg.use_tent_kernel {
+        measure_initial_bed_top_surface(&parent, &crater_cfg)
+    } else {
+        measure_initial_bed_top(&parent)
+    };
     let m0 = measure_crater(&parent, z0_bed, &crater_cfg);
     let m_init = m0.mass_free_kg;
 
@@ -752,9 +793,9 @@ fn main() {
         .or_else(|_| std::env::var("HOSTNAME"))
         .unwrap_or_else(|_| "unknown".to_string());
     println!(
-        "bench_metzger_scour host={} tag={} turb={:?} ti={:.3} drag={:?} pgrad={} shields={} two_way={} g={:.2} u_jet={:.1} grid={}x{}x{} sp={:.4} half_win={} severed={} n_free={} z0={:.5} couples={} sph/couple={}",
-        host, cfg.common.tag, cfg.turbulence, cfg.ti, cfg.drag_law, cfg.include_pressure_grad,
-        shields_cfg.enabled, shields_cfg.apply_cfd_reaction,
+        "bench_metzger_scour host={} tag={} turb={:?} pope={} ti={:.3} drag={:?} pgrad={} shields={} two_way={} partial_por={} g={:.2} u_jet={:.1} grid={}x{}x{} sp={:.4} half_win={} severed={} n_free={} z0={:.5} couples={} sph/couple={}",
+        host, cfg.common.tag, cfg.turbulence, cfg.pope_round_jet, cfg.ti, cfg.drag_law, cfg.include_pressure_grad,
+        shields_cfg.enabled, shields_cfg.apply_cfd_reaction, shields_cfg.partial_porosity_erosion,
         cfg.g_acc, cfg.u_jet, cfg.common.nx, ny, cfg.common.nz, cfg.common.spacing,
         cfg.half_window, cfg.common.severed_drag, m0.n_free, z0_bed, n_couples, sph_per_couple
     );
@@ -769,17 +810,22 @@ fn main() {
         // Export SPH -> CFD
         parent.run(); // runs Export (TickCfd=0, Import, TickSph=0)
 
+        // Sync per-parcel Shields erosion progress (ξ_i) to CfdNs before porosity
+        // refresh and RK substeps so partial-parcel porosity erosion and PostFlux
+        // two-way momentum extraction see the latest erosion state.
+        if shields_cfg.enabled && (shields_cfg.apply_cfd_reaction || shields_cfg.partial_porosity_erosion) {
+            sync_subgrid_shields_progress_to_cfd(&parent);
+        }
+
         // Preserve intrinsic gas state U_intr = U_eps / eps across the quasi-steady
         // porosity update so moving grains do not inject artificial Δp = -(Δε/ε) p_amb
         // pressure shocks into the low-permeability bed between steady refreshes.
         if k > 0 {
-            refresh_porosity_preserve_intrinsic(&parent, pcfg);
-        }
-
-        // Sync per-parcel Shields erosion progress (ξ_i) to CfdNs before RK substeps
-        // so PostFlux two-way momentum extraction sees the exact detaching parcels.
-        if shields_cfg.enabled && shields_cfg.apply_cfd_reaction {
-            sync_subgrid_shields_progress_to_cfd(&parent);
+            if shields_cfg.enabled && shields_cfg.partial_porosity_erosion {
+                refresh_porosity_preserve_intrinsic_partial_erosion(&parent, pcfg);
+            } else {
+                refresh_porosity_preserve_intrinsic(&parent, pcfg);
+            }
         }
 
         // Advance CFD to quasi-steady equilibrium for current crater geometry
