@@ -95,6 +95,7 @@ def mean_vol_rate(t, v, t_td=0.60):
 
 def evaluate_gates():
     sa = load_csv(OUT_DIR / "stage_a_med.csv")
+    sa_pe = load_csv(OUT_DIR / "stage_a_partial_erosion.csv")
     sa_1g = load_csv(OUT_DIR / "stage_a_earth1g.csv")
     cfd_c = load_csv(OUT_DIR / "stage_a_cfd_coarse.csv")
     cfd_f = load_csv(OUT_DIR / "stage_a_cfd_fine.csv")
@@ -112,6 +113,7 @@ def evaluate_gates():
     # Gate 1: Global mass/momentum/energy budgets including eroded grains & moving-IBM cover/uncover
     all_csv_runs = [
         ("stage_a_med", sa),
+        ("stage_a_partial_erosion", sa_pe),
         ("stage_a_earth1g", sa_1g),
         ("stage_a_cfd_coarse", cfd_c),
         ("stage_a_cfd_fine", cfd_f),
@@ -252,6 +254,7 @@ def evaluate_gates():
     # Gate 4: Strict positivity across all runs
     all_runs = [
         ("stage_a_med", sa),
+        ("stage_a_partial_erosion", sa_pe),
         ("stage_a_earth1g", sa_1g),
         ("stage_a_cfd_coarse", cfd_c),
         ("stage_a_cfd_fine", cfd_f),
@@ -344,6 +347,44 @@ def evaluate_gates():
             ),
         }
 
+    # Opt-in continuous partial-parcel Shields erosion (Stage A)
+    if sa_pe is not None:
+        fit_pe = fit_metzger_depth(sa_pe["t_s"], sa_pe["depth_m"])
+        d_td_pe = float(np.interp(0.60, sa_pe["t_s"], sa_pe["depth_m"]))
+        r_td_pe = float(np.interp(0.60, sa_pe["t_s"], sa_pe["radius_m"]))
+        v_td_pe = float(np.interp(0.60, sa_pe["t_s"], sa_pe["volume_m3"]))
+        mask_post_pe = sa_pe["t_s"] >= 0.60 - 1e-9
+        f_post_pe = float(np.max(sa_pe["f_pad_z_n"][mask_post_pe])) if np.any(mask_post_pe) else 0.0
+        merr_pe = float(np.max(sa_pe["rel_mass_err"]))
+        min_rho_pe = float(np.min(sa_pe["min_rho"]))
+        min_p_pe = float(np.min(sa_pe["min_p"]))
+        min_t_pe = float(np.min(sa_pe["min_t"]))
+        r2_pe_ok = fit_pe is not None and fit_pe["r2"] >= 0.85
+        summary["gates"]["partial_erosion_opt_in"] = {
+            "d_at_td_m": d_td_pe,
+            "r_at_td_m": r_td_pe,
+            "v_at_td_m3": v_td_pe,
+            "d_final_m": float(sa_pe["depth_m"][-1]),
+            "r_final_m": float(sa_pe["radius_m"][-1]),
+            "v_final_m3": float(sa_pe["volume_m3"][-1]),
+            "floor_clearance_m": float(H_BED - np.max(sa_pe["depth_m"])),
+            "metzger_fit": fit_pe,
+            "f_pad_post_td_max_n": f_post_pe,
+            "rel_mass_err": merr_pe,
+            "min_rho": min_rho_pe,
+            "min_p": min_p_pe,
+            "min_t": min_t_pe,
+            "pass": bool(
+                merr_pe <= 1e-12
+                and min_rho_pe > 0.0
+                and min_p_pe > 0.0
+                and min_t_pe > 0.0
+                and r2_pe_ok
+                and d_td_pe > 0.01
+                and f_post_pe > 0.0
+            ),
+        }
+
     # Mission-scale context (never pass/fail)
     summary["context"] = {
         "msl_goulburn_m3": 1.09e-2,
@@ -363,6 +404,7 @@ def evaluate_gates():
 
 def plot_stage_a_and_scaling(summary):
     sa = load_csv(OUT_DIR / "stage_a_med.csv")
+    sa_pe = load_csv(OUT_DIR / "stage_a_partial_erosion.csv")
     sa_1g = load_csv(OUT_DIR / "stage_a_earth1g.csv")
     if sa is None:
         return
@@ -373,6 +415,11 @@ def plot_stage_a_and_scaling(summary):
     # (0,0) Crater depth + Metzger logarithmic fit
     ax = axes[0, 0]
     ax.plot(t, sa["depth_m"] * 100, color="#1f77b4", lw=2.2, label="Stage A (Mars 3.73 m/s²)")
+    if sa_pe is not None:
+        ax.plot(
+            sa_pe["t_s"], sa_pe["depth_m"] * 100, color="#9467bd", lw=2.0, ls="-.",
+            label="Stage A + Partial-Parcel Shields",
+        )
     fit = summary["gates"]["gate2_crater_scaling"].get("metzger_fit")
     if fit is not None:
         tf = np.linspace(fit["t_onset_s"], 0.60, 120)
@@ -393,8 +440,12 @@ def plot_stage_a_and_scaling(summary):
     # (0,1) Crater radius & volume
     ax = axes[0, 1]
     ax.plot(t, sa["radius_m"] * 100, color="#ff7f0e", lw=2.2, label="Crater radius R [cm]")
+    if sa_pe is not None:
+        ax.plot(sa_pe["t_s"], sa_pe["radius_m"] * 100, color="#ff7f0e", lw=1.6, ls=":", label="R (Partial Shields)")
     ax2 = ax.twinx()
     ax2.plot(t, sa["volume_m3"] * 1e6, color="#9467bd", lw=2.0, ls="--", label="Crater volume V [cm³]")
+    if sa_pe is not None:
+        ax2.plot(sa_pe["t_s"], sa_pe["volume_m3"] * 1e6, color="#8c564b", lw=1.6, ls=":", label="V (Partial Shields)")
     ax.axvline(0.60, color="#555", ls=":", lw=1.3)
     ax.set_xlabel("Time t [s]")
     ax.set_ylabel("Crater radius R [cm]", color="#ff7f0e")

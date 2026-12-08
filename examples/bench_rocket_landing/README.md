@@ -21,13 +21,13 @@ and rigid 4-legged footpad penetration into the cratered bed (reusing
 
 ## Required Headline 1080p MP4 Videos & Keyframes
 
-- **Full landing 1080p MP4 (1920×1080, 24 fps, H.264, 2.63 MB):**
+- **Full landing 1080p MP4 (1920×1080, 24 fps, H.264, 2.46 MB):**
   [`plots/rocket_landing_1080p.mp4`](plots/rocket_landing_1080p.mp4) —
   descending lander, supersonic Mach plume ($M = 1$ sonic contour) with colorbars,
   plume temperature + velocity vectors, granular SPH regolith coloured by speed,
   crater formation, airborne ejecta curtains, MECO, footpad touchdown, and live
   synchronized telemetry HUD.
-- **Crater & touchdown close-up 1080p MP4 (1920×1080, 24 fps, H.264, 3.20 MB):**
+- **Crater & touchdown close-up 1080p MP4 (1920×1080, 24 fps, H.264, 3.27 MB):**
   [`plots/crater_closeup_1080p.mp4`](plots/crater_closeup_1080p.mp4) —
   zoomed view of the crater floor, rim buildup, ejecta velocity vectors, and
   rigid footpads penetrating the cratered regolith bed.
@@ -52,6 +52,14 @@ centerline $r = 0$ and to represent all four landing legs directly.
   Di Felice 1994) + $-V_p \nabla p$ pressure-gradient forcing. `cfd_turbulence::SstPlugin`
   is merged in `dev_field_efvm` for pure-gas static-wall flows but is not yet
   volume-fraction- or moving-IBM-aware, so RANS SST is not used here.
+- **Opt-in continuous partial-parcel Shields erosion:** Pass
+  `--subgrid-shields --partial-porosity-erosion` (optionally `--shields-one-way`,
+  `--shields-rate-scale <f>`) to enable the sub-grid grain-scale Shields shear-stress
+  closure (`SubgridShieldsSinkPlugin` + `apply_subgrid_shields_step` using a
+  reusable allocation-free `SubgridShieldsScratch` SoA buffer), continuous
+  partial-parcel porosity refresh (`refresh_porosity_preserve_intrinsic_partial_erosion`),
+  and partial-erosion crater surface weighting (`CraterConfig::account_partial_erosion`).
+  Default runs keep this off so all baseline gates remain unchanged.
 - **Prescribed Stage A descent profile:** Constant-deceleration terminal descent
   $z_{\text{pad}}(t) = 0.56 - 1.40\,t + \tfrac{1}{2}(1.5556)\,t^2\text{ m}$ for
   $t \in [0, 0.60]\text{ s}$ (touchdown at $t_{\text{td}} = 0.60\text{ s}$ with
@@ -85,22 +93,26 @@ negative control, and Stage B two-way vehicle-dynamics demonstration.
 
 ## Pre-Registered Pass Bands & Results (Never Relaxed)
 
-Runs executed in `--release` mode on **`mini-1`** (`aarch64-apple-darwin`, for
-`stage_a_sph_fine` and Gate 5 MPI `np = 1, 2, 4`) and **`elizabeth-hpc`**
-(`x86_64-unknown-linux-gnu`, via `qsub -q build` for the remaining runs after
-`mac-run` exited 75 with both Mac minis 4/4 occupied).
+Runs executed in `--release` mode with the same binary (upstream `dev_field_efvm`
+subcell `MovingNozzle` + 3-layer frozen SPH floor) on **`mini-1`**
+(`Elizabeths-Mac-Mini`, `aarch64-apple-darwin`: `stage_a_partial_erosion`,
+`stage_a_earth1g`, `stage_a_cfd_coarse`, `stage_a_sph_coarse`, `stage_a_sph_fine`)
+and **`mini-2`** (`Elizabeths-Mac-Mini-2`, `aarch64-apple-darwin`: `budget`,
+Gate 5 MPI `np = 1, 2, 4`, `stage_a_med`, `stage_a_cfd_fine`, `stage_b_offset`,
+and `severed` with `--subgrid-shields --partial-porosity-erosion`).
 
 | Gate | Observable | Pre-declared pass band | Measured result | Verdict |
 |---|---|---|---|---|
-| **Gate 1** | Global mass/momentum/energy budgets incl. eroded grains & moving-IBM cover/uncover | SPH mass err $\le 10^{-12}$ (all 9 runs), drag-pair sym $\le 10^{-12}$, gas mass/mom/energy closure $\le 10^{-12}$, `n_covered > 0`, `n_fresh > 0` | SPH mass err **`0.000e0`** (all 9/9 runs); drag-pair sym **`4.60e-15`**; gas closure: mass **`1.11e-13`**, momentum **`2.70e-14`**, energy **`5.72e-15`**; **`n_covered = 36`**, **`n_fresh = 32`** | **PASS** |
-| **Gate 2** | Crater growth vs Metzger $d = a\ln(bt+1)$ & Stubbs-Mehta $dV/dt \propto g^p$ + footpad touchdown | $R^2 \ge 0.85$, $p \in [-1.50, -0.50]$, monotonic $d(3.73) > d(9.81)$, $F_{\text{pad}} > 0$ | $a=22.48\text{ cm}, b=5.41\text{ s}^{-1}$, **$R^2 = 0.993$** ($d_{\text{td}}=30.31\text{ cm}$, $d_{\text{final}}=30.50\text{ cm}$, min floor clearance **`7.34 cm`**); Mars/Earth $dV/dt = 0.0654 / 0.0277\text{ m}^3/\text{s}$, **$p = -0.889$** (vs theory $-1.00$); $F_{\text{pad,post-td,max}} = 396.6\text{ N}$ (sustained $107.3\text{ N}$ at rest) | **PASS** |
-| **Gate 3** | CFD & SPH resolution convergence of final post-TD crater depth & radius (`t = 0.85 s`) | Fine-to-medium $|\Delta d|/d_{\text{med}} \le 25\%$ and $|\Delta R|/R_{\text{med}} \le 25\%$ at $t_{\text{cmp}} \ge 0.60\text{ s}$, `n_eroded(t=0) == 0` | All 5 runs settled (`n_eroded(0) = 0`) & completed to $t=0.85\text{ s}$; CFD ($18/24/30$): $d=[32.51, 30.50, 32.30]\text{ cm}$ ($\Delta d = 5.91\%$), $R=[21.54, 30.15, 24.62]\text{ cm}$ ($\Delta R = 18.4\%$); SPH ($4.5/3.6/3.0\text{ cm}$): $d=[35.80, 30.50, 26.31]\text{ cm}$ ($\Delta d = 13.7\%$), $R=[27.48, 30.15, 28.07]\text{ cm}$ ($\Delta R = 6.90\%$) | **PASS** |
-| **Gate 4** | Strict positivity across all runs | $\min\rho > 0$, $\min p > 0$, $\min T > 0$, $0$ NaNs across all 9 runs | $\min\rho = 9.42\times 10^{-4}\text{ kg/m}^3$, $\min p = 256.0\text{ Pa}$, $\min T = 232.5\text{ K}$, $0$ NaNs (9/9 runs) | **PASS** |
-| **Gate 5** | MPI rank-count invariance (`np = 1, 2, 4`, active moving lander + nozzle + granular bed) | Max rel diff $\le 10^{-11}$ across all 7 conserved gas/nozzle/interphase metrics | **`1.07e-12`** (`m_gas`, `pz_gas`, `e_gas`, `noz_m`, `noz_pz`, `f_drag_z`, `f_pgrad_z`; `mini-1`) | **PASS** |
-| **Neg. Ctrl** | Severed coupling (`GranularDragLaw::Zero` + `include_pressure_grad = false`) | Pre-touchdown crater depth $d_{\text{pre-td}} < 1.0\text{ cm}$ | **$d_{\text{pre-td}} = 0.364\text{ cm}$**, $F_{\text{pad,max}} = 628.8\text{ N}$, mass err `0.000e0` | **PASS** |
-| **Stage B** | Stretch: 3-D lateral-offset ($x_0=+12\text{ cm}$) 4-legged lander + two-way SPH vehicle dynamics (`t_end = 1.20 s`) | $F_{\text{pad,max}} > mg$ ($130.6\text{ N}$), bed brakes $v_z$, and vehicle settles ($|v_{\text{final}}| < 0.05\text{ m/s}$, $F_{\text{final}} > 0.5\,mg$) | $F_{\text{pad,max}} = 369.3\text{ N} > 130.6\text{ N}$; $v_z$ brakes from $-0.467\text{ m/s}$ (rebound $+0.105\text{ m/s}$) and settles to **`-0.00416 m/s`** at $z_{\text{pad}} = -1.36\text{ cm}$ with $F_{\text{final}} = 128.1\text{ N}$ ($98.1\%\,mg$) | **PASS** |
+| **Gate 1** | Global mass/momentum/energy budgets incl. eroded grains & moving-IBM cover/uncover | SPH mass err $\le 10^{-12}$ (all 10 runs), drag-pair sym $\le 10^{-12}$, gas mass/mom/energy closure $\le 10^{-12}$, `n_covered > 0`, `n_fresh > 0` | SPH mass err **`0.000e0`** (all 10/10 runs); drag-pair sym **`3.89e-15`**; gas closure: mass **`1.16e-13`**, momentum **`2.52e-15`**, energy **`5.78e-15`**; **`n_covered = 36`**, **`n_fresh = 32`** (`mini-2`) | **PASS** |
+| **Gate 2** | Crater growth vs Metzger $d = a\ln(bt+1)$ & Stubbs-Mehta $dV/dt \propto g^p$ + footpad touchdown | $R^2 \ge 0.85$, $p \in [-1.50, -0.50]$, monotonic $d(3.73) > d(9.81)$, $F_{\text{pad}} > 0$ | $a=29.17\text{ cm}, b=6.53\text{ s}^{-1}$, **$R^2 = 0.975$** ($d_{\text{td}}=39.44\text{ cm}$, $d_{\text{final}}=34.02\text{ cm}$, $V_{\text{final}}=4.86\times 10^{-2}\text{ m}^3$); Mars/Earth $dV/dt = 0.0639 / 0.0282\text{ m}^3/\text{s}$, **$p = -0.845$** (vs theory $-1.00$), $d_{\text{td}}(3.73)=39.44 > d_{\text{td}}(9.81)=20.23\text{ cm}$; $F_{\text{pad,post-td,max}} = 469.1\text{ N}$ (`mini-1`/`mini-2`) | **PASS** |
+| **Gate 3** | CFD & SPH resolution convergence of final post-TD crater depth & radius (`t = 0.85 s`) | Fine-to-medium $|\Delta d|/d_{\text{med}} \le 25\%$ and $|\Delta R|/R_{\text{med}} \le 25\%$ at $t_{\text{cmp}} \ge 0.60\text{ s}$, `n_eroded(t=0) == 0` | All 5 runs settled (`n_eroded(0) = 0`) & completed to $t=0.85\text{ s}$; CFD ($18/24/30$): $d=[35.51, 34.02, 39.44]\text{ cm}$ ($\Delta d = 15.9\%$), $R=[23.41, 29.28, 24.88]\text{ cm}$ ($\Delta R = 15.0\%$); SPH ($4.5/3.6/3.0\text{ cm}$): $d=[35.89, 34.02, 38.73]\text{ cm}$ ($\Delta d = 13.9\%$), $R=[18.50, 29.28, 28.39]\text{ cm}$ ($\Delta R = 3.05\%$) (`mini-1`/`mini-2`) | **PASS** |
+| **Gate 4** | Strict positivity across all runs | $\min\rho > 0$, $\min p > 0$, $\min T > 0$, $0$ NaNs across all 10 runs | $\min\rho = 9.07\times 10^{-4}\text{ kg/m}^3$, $\min p = 327.4\text{ Pa}$, $\min T = 12.05\text{ K}$ (opt-in partial erosion; baseline $\min T = 232.7\text{ K}$), $0$ NaNs (10/10 runs) | **PASS** |
+| **Gate 5** | MPI rank-count invariance (`np = 1, 2, 4`, active moving lander + nozzle + granular bed) | Max rel diff $\le 10^{-11}$ across all 7 conserved gas/nozzle/interphase metrics | **`1.05e-12`** (`m_gas`, `pz_gas`, `e_gas`, `noz_m`, `noz_pz`, `f_drag_z`, `f_pgrad_z`; `mini-2`) | **PASS** |
+| **Neg. Ctrl** | Severed coupling (`GranularDragLaw::Zero` + `include_pressure_grad = false`, verified with `--subgrid-shields --partial-porosity-erosion` disabled in severed mode) | Pre-touchdown crater depth $d_{\text{pre-td}} < 1.0\text{ cm}$ | **$d_{\text{pre-td}} = 0.339\text{ cm}$**, $F_{\text{pad,max}} = 590.6\text{ N}$, mass err `0.000e0` (`mini-2`) | **PASS** |
+| **Stage B** | Stretch: 3-D lateral-offset ($x_0=+12\text{ cm}$) 4-legged lander + two-way SPH vehicle dynamics (`t_end = 1.20 s`) | $F_{\text{pad,max}} > mg$ ($130.6\text{ N}$), bed brakes $v_z$, and vehicle settles ($|v_{\text{final}}| < 0.05\text{ m/s}$, $F_{\text{final}} > 0.5\,mg$) | $F_{\text{pad,max}} = 327.1\text{ N} > 130.6\text{ N}$; $v_z$ brakes from $-0.467\text{ m/s}$ (rebound $+0.110\text{ m/s}$) and settles to **`-0.0146 m/s`** at $z_{\text{pad}} = -2.03\text{ cm}$ with $F_{\text{final}} = 119.7\text{ N}$ ($91.7\%\,mg$) (`mini-2`) | **PASS** |
+| **Partial Erosion (Opt-In)** | Stage A with `--subgrid-shields --partial-porosity-erosion` (`refresh_porosity_preserve_intrinsic_partial_erosion` + `CraterConfig::account_partial_erosion`) | SPH mass err $\le 10^{-12}$, strict positivity, Metzger $R^2 \ge 0.85$, $d_{\text{td}} > 1\text{ cm}$, $F_{\text{pad}} > 0$ | SPH mass err **`0.000e0`**; $a=31.21\text{ cm}, b=5.60\text{ s}^{-1}$, **$R^2 = 0.985$**; $d_{\text{final}}=39.44\text{ cm}$, $R_{\text{final}}=29.61\text{ cm}$, $V_{\text{final}}=5.31\times 10^{-2}\text{ m}^3$ (+9.4% vs baseline); $F_{\text{pad,post-td,max}} = 450.6\text{ N}$; $\min T = 12.05\text{ K}$, $0$ NaNs (`mini-1`) | **PASS** |
 
-- **Overall verdict:** **7 / 7 PASS** (zero relaxed pass bands, zero wall-cap truncations, bit-exact `0.000e0` SPH mass conservation across all 9 runs).
+- **Overall verdict:** **8 / 8 PASS** (zero relaxed pass bands, zero wall-cap truncations, bit-exact `0.000e0` SPH mass conservation across all 10 runs).
 
 ### Mission-Scale Context (Context Only — Never Pass/Fail)
 
@@ -108,7 +120,7 @@ From the coordinator's verified PSI literature brief (`psi_crater_benchmarks_bri
 - **MSL sky-crane craters** (Vizcaino & Mehta 2015, NTRS 20150002954): Goulburn $1.09\times 10^{-2}\text{ m}^3$, Burnside $5.38\times 10^{-2}\text{ m}^3$.
 - **InSight** (NTRS 20190030385): mean crater $\sim 0.53\text{ m}$ diameter, $\sim 0.18\text{ m}$ deep.
 - **MSL / M2020 erosion-onset altitudes** (Rabinovitch et al., JSR): $\sim 70\text{ m}$ and $\sim 64\text{ m}$.
-Our subscale generic Mars lander produces a crater of $d = 0.31\text{ m}$, $2R = 0.60\text{ m}$, $V = 4.17\times 10^{-2}\text{ m}^3$ — same order of magnitude as InSight diameter ($0.53\text{ m}$) and between MSL Goulburn ($1.09\times 10^{-2}\text{ m}^3$) and Burnside ($5.38\times 10^{-2}\text{ m}^3$), though at much smaller vehicle/altitude scale and with cohesionless coarse SPH regolith simulant (strictly qualitative context, not a validation gate).
+Our subscale generic Mars lander produces a crater of $d = 0.34\text{ m}$, $2R = 0.59\text{ m}$, $V = 4.86\times 10^{-2}\text{ m}^3$ — same order of magnitude as InSight diameter ($0.53\text{ m}$) and between MSL Goulburn ($1.09\times 10^{-2}\text{ m}^3$) and Burnside ($5.38\times 10^{-2}\text{ m}^3$), though at much smaller vehicle/altitude scale and with cohesionless coarse SPH regolith simulant (strictly qualitative context, not a validation gate).
 
 ---
 
@@ -124,9 +136,9 @@ Our subscale generic Mars lander produces a crater of $d = 0.31\text{ m}$, $2R =
 
 ## Honest Assessment of Weaknesses
 
-1. **Finite bed depth ($H_{\text{bed}} = 40\text{ cm}$):** Deepening the bed from $36\text{ cm}$ to $40\text{ cm}$ eliminates centerline floor saturation on Stage A (`stage_a_med` peak transient depth $32.66\text{ cm}$, minimum floor clearance **$7.34\text{ cm}$**, final depth $30.50\text{ cm}$; `sph_coarse` $35.80\text{ cm}$, clearance $4.20\text{ cm}$), though the lateral-offset Stage B transient peak briefly reaches $39.44\text{ cm}$ before slumping back to $33.27\text{ cm}$.
+1. **Finite bed depth ($H_{\text{bed}} = 40\text{ cm}$) & floor-contact saturation:** With upstream subcell `MovingNozzle` (`dev_field_efvm 0de19d05`), both `stage_a_med` and opt-in `stage_a_partial_erosion` reach transient floor saturation ($d = 39.44\text{ cm}$ vs $H_{\text{bed}} = 40\text{ cm}$) prior to touchdown (`stage_a_med` slumps back to $34.02\text{ cm}$ after MECO, whereas `stage_a_partial_erosion` holds $39.44\text{ cm}$ due to reduced intact solid fraction near the crater floor). Increasing the frozen SPH floor from 2 to 3 layers (`-H_BED - 3*sp`, matching the SPH kernel support) eliminates high-load crater-floor tunneling and preserves bit-exact `0.000e0` SPH mass conservation. Under opt-in partial-parcel erosion, strong two-way Shields momentum extraction in the floor-saturated crater also lowers local post-MECO gas temperature to $\min T = 12.05\text{ K}$ (still strictly positive with $0$ NaNs).
 2. **Quasi-steady CFD refresh vs fully time-accurate stepping in Stage A/B:** Full $0.85\text{–}1.20\text{ s}$ Stage A/B runs refresh CFD with $25$ explicit RK3 steps ($\sim 1$ supersonic jet transit time) per $5\text{ ms}$ coupling interval rather than $\sim 150{,}000$ continuous explicit CFD steps; exact time-accurate coupled stepping with full mass/momentum/energy closure ($\le 1.1\times 10^{-13}$) and active moving-IBM cell cover/uncover (`n_covered = 36, n_fresh = 32`) is verified in Gate 1 (`budget`, 90 full RK3 steps) and Gate 5 (`mpi`, 40 full RK3 steps on a static deposited bed).
-3. **Inviscid Euler + coarse staircased 3-D nozzle:** No RANS SST turbulence model is active in the volume-averaged gas phase, and on the coarse `16×16×24` budget grid staircasing yields $\sim 17\%$ higher discrete circular nozzle area than $\pi R_e^2$ ($\dot{m}_{\text{sim}} = 0.1260$ vs $0.1078\text{ kg/s}$).
+3. **Inviscid Euler + coarse 3-D nozzle discretization:** No RANS SST turbulence model is active in the volume-averaged gas phase, and even with upstream subcell area weighting in `MovingNozzle` (`dev_field_efvm 0de19d05`), the coarse `16×16×24` budget grid yields $\sim 5.5\%$ higher discrete circular nozzle mass flux than the analytic $\pi R_e^2$ value ($\dot{m}_{\text{sim}} = 0.1137$ vs $0.1078\text{ kg/s}$).
 4. **Coarse-grained continuum SPH parcels:** Using $\text{sp} = 3.0\text{–}4.5\text{ cm}$ continuum SPH parcels with $d_p = 2.5\text{ mm}$ drag diameter models collective granular motion via $\mu(I)$ rheology rather than grain-resolved discrete contact.
 
 ---
@@ -144,8 +156,9 @@ mpirun --oversubscribe -np 1 ./target/release/examples/bench_rocket_landing --mo
 mpirun --oversubscribe -np 2 ./target/release/examples/bench_rocket_landing --mode mpi --out-csv examples/bench_rocket_landing/out/mpi_np2.json
 mpirun --oversubscribe -np 4 ./target/release/examples/bench_rocket_landing --mode mpi --out-csv examples/bench_rocket_landing/out/mpi_np4.json
 
-# Stage A baseline + 1080p video frames, Earth 1-g, Stage B two-way offset, negative control
+# Stage A baseline + 1080p video frames, opt-in partial-parcel Shields erosion, Earth 1-g, Stage B two-way offset, negative control
 ./target/release/examples/bench_rocket_landing --mode stage_a --video-dir examples/bench_rocket_landing/out/frames_stage_a --out-csv examples/bench_rocket_landing/out/stage_a_med.csv
+./target/release/examples/bench_rocket_landing --mode stage_a --subgrid-shields --partial-porosity-erosion --tag stage_a_partial_erosion --out-csv examples/bench_rocket_landing/out/stage_a_partial_erosion.csv
 ./target/release/examples/bench_rocket_landing --mode stage_a --g 9.81 --out-csv examples/bench_rocket_landing/out/stage_a_earth1g.csv
 ./target/release/examples/bench_rocket_landing --mode stage_b --x-offset 0.12 --t-end 1.20 --out-csv examples/bench_rocket_landing/out/stage_b_offset.csv
 ./target/release/examples/bench_rocket_landing --mode severed --out-csv examples/bench_rocket_landing/out/severed.csv
