@@ -311,7 +311,9 @@ fn build_sph_lander_app(cfg: &RocketArgs, x_off: f64, decomp: [i32; 3], z_pad0: 
     let dump_dir = sph_scratch_dir(&cfg.tag).to_string_lossy().into_owned();
     let sp = cfg.spacing;
     let bin = 3.5 * sp;
-    let floor_lo = -H_BED - 2.0 * sp;
+    // 3 frozen floor layers (>= SPH kernel support) prevent high-load crater-floor tunneling
+    // and guarantee exact SPH mass conservation even when craters approach -H_BED.
+    let floor_lo = -H_BED - 3.0 * sp;
 
     // 4 rigid footpads at (x_off ± PAD_OFFSET, ±PAD_OFFSET), bottom at z_pad0.
     // Give them a tiny initial sentinel velocity so `sph_freeze_boundary` identifies them

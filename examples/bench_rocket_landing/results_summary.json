@@ -4,40 +4,40 @@
       "sph_mass_err_budget": 0.0,
       "sph_mass_err_stage_a": 0.0,
       "sph_mass_err_all_runs": 0.0,
-      "drag_sym_err": 4.595156e-15,
-      "gas_mass_closure": 1.11003e-13,
-      "gas_mom_closure": 2.700024e-14,
-      "gas_energy_closure": 5.722364e-15,
+      "drag_sym_err": 3.892575e-15,
+      "gas_mass_closure": 1.161612e-13,
+      "gas_mom_closure": 2.522415e-15,
+      "gas_energy_closure": 5.778613e-15,
       "n_covered": 36,
       "n_fresh": 32,
-      "mdot_sim": 0.125988,
+      "mdot_sim": 0.113726,
       "mdot_ref": 0.107822,
-      "thrust_sim": 227.7902,
+      "thrust_sim": 204.5767,
       "thrust_ref": 161.1178,
-      "energy_sim": 271532.4113,
+      "energy_sim": 240702.8844,
       "energy_ref": 194993.024,
       "pass": true
     },
     "gate2_crater_scaling": {
-      "d_at_td_m": 0.303076,
-      "r_at_td_m": 0.257665,
-      "v_at_td_m3": 0.039215571,
-      "d_final_m": 0.305001,
-      "r_final_m": 0.301472,
-      "v_final_m3": 0.041719605,
-      "floor_clearance_m": 0.07341900000000001,
-      "dvdt_mars_m3s": 0.065359285,
+      "d_at_td_m": 0.39441,
+      "r_at_td_m": 0.224225,
+      "v_at_td_m3": 0.038329108,
+      "d_final_m": 0.340161,
+      "r_final_m": 0.292795,
+      "v_final_m3": 0.048572811,
+      "floor_clearance_m": 0.005590000000000039,
+      "dvdt_mars_m3s": 0.06388184666666667,
       "metzger_fit": {
-        "a_m": 0.2247501462215111,
-        "b_inv_s": 5.409035960454103,
-        "t_onset_s": 0.08,
-        "r2": 0.9926459169752276
+        "a_m": 0.29165920874472917,
+        "b_inv_s": 6.529788327558946,
+        "t_onset_s": 0.07,
+        "r2": 0.9752884399331955
       },
-      "f_pad_max_n": 396.5675,
-      "f_pad_post_td_max_n": 396.5675,
+      "f_pad_max_n": 469.1388,
+      "f_pad_post_td_max_n": 469.1388,
       "dvdt_earth_m3s": 0.027661358333333337,
       "d_at_td_earth_m": 0.157787,
-      "gravity_exponent_p": -0.8892123863550356,
+      "gravity_exponent_p": -0.8655676906933655,
       "pass": true
     },
     "gate3_convergence": {
@@ -46,73 +46,73 @@
       "n_eroded_t0_max": 0,
       "cfd_d_cm": [
         32.5116,
-        30.500100000000003,
+        34.0161,
         32.3021
       ],
       "cfd_r_cm": [
         21.5429,
-        30.1472,
+        29.279500000000002,
         24.6151
       ],
       "sph_d_cm": [
         35.7997,
-        30.500100000000003,
+        34.0161,
         26.309700000000003
       ],
       "sph_r_cm": [
         27.4839,
-        30.1472,
+        29.279500000000002,
         28.0681
       ],
-      "cfd_rel_diff_d": 0.05908177350238189,
-      "cfd_rel_diff_r": 0.18350294554718186,
-      "sph_rel_diff_d": 0.13738971347634923,
-      "sph_rel_diff_r": 0.06896494533489014,
+      "cfd_rel_diff_d": 0.05038790455108019,
+      "cfd_rel_diff_r": 0.15930599907785314,
+      "sph_rel_diff_d": 0.2265515447097109,
+      "sph_rel_diff_r": 0.041373657337044734,
       "pass": true
     },
     "gate4_positivity": {
-      "n_runs_checked": 9,
+      "n_runs_checked": 10,
       "min_rho": 0.000941553,
-      "min_p": 255.969,
-      "min_t": 232.49,
+      "min_p": 327.353,
+      "min_t": 12.05,
       "pass": true
     },
     "gate5_mpi_invariance": {
-      "max_rel_diff": 1.073009228214128e-12,
+      "max_rel_diff": 1.0467568901661906e-12,
       "per_metric": {
         "m_gas": {
-          "np2_rel": 2.3415345931547994e-16,
-          "np4_rel": 5.853836482886998e-16
+          "np2_rel": 0.0,
+          "np4_rel": 5.853365366666261e-16
         },
         "pz_gas": {
-          "np2_rel": 1.4289749296819963e-15,
-          "np4_rel": 4.899342616052559e-15
+          "np2_rel": 2.3418827513717956e-15,
+          "np4_rel": 1.1093128822287454e-15
         },
         "e_gas": {
-          "np2_rel": 3.227284850825774e-15,
-          "np4_rel": 4.755998727532719e-15
+          "np2_rel": 3.059192614145122e-15,
+          "np4_rel": 2.0394617427634148e-15
         },
         "noz_m": {
-          "np2_rel": 1.3869329006770757e-15,
-          "np4_rel": 6.164146225231448e-16
+          "np2_rel": 3.7442531105518455e-16,
+          "np4_rel": 5.616379665827768e-16
         },
         "noz_pz": {
-          "np2_rel": 2.5518038533988343e-15,
-          "np4_rel": 3.0986189648414414e-15
+          "np2_rel": 2.0959971896282616e-16,
+          "np4_rel": 2.0959971896282616e-16
         },
         "f_drag_z": {
-          "np2_rel": 2.203870045112458e-15,
-          "np4_rel": 1.073009228214128e-12
+          "np2_rel": 1.7954663639214247e-16,
+          "np4_rel": 1.0467568901661906e-12
         },
         "f_pgrad_z": {
-          "np2_rel": 3.486508609152257e-16,
-          "np4_rel": 4.009484900525096e-13
+          "np2_rel": 1.8268054673977784e-15,
+          "np4_rel": 3.871305252993792e-13
         }
       },
       "pass": true
     },
     "negative_control_severed": {
-      "d_pre_td_m": 0.003636,
+      "d_pre_td_m": 0.003388,
       "pass": true
     },
     "stage_b_twoway_offset": {
@@ -126,6 +126,27 @@
       "z_pad_min_m": -0.01462,
       "z_pad_final_m": -0.01363,
       "d_final_m": 0.332697,
+      "pass": true
+    },
+    "partial_erosion_opt_in": {
+      "d_at_td_m": 0.39441,
+      "r_at_td_m": 0.247457,
+      "v_at_td_m3": 0.045279517,
+      "d_final_m": 0.39441,
+      "r_final_m": 0.296079,
+      "v_final_m3": 0.053118043,
+      "floor_clearance_m": 0.005590000000000039,
+      "metzger_fit": {
+        "a_m": 0.312116179148594,
+        "b_inv_s": 5.601960054719157,
+        "t_onset_s": 0.07,
+        "r2": 0.9849737181941663
+      },
+      "f_pad_post_td_max_n": 450.6239,
+      "rel_mass_err": 0.0,
+      "min_rho": 0.00125868,
+      "min_p": 504.822,
+      "min_t": 12.05,
       "pass": true
     }
   },
