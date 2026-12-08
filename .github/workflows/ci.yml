@@ -27,6 +27,12 @@ jobs:
           ! grep -R -E '192\.168\.|ssh://git@|path = "\.\./' --include='Cargo.toml' .
       - name: Test workspace
         run: cargo test --workspace
+      - name: Clippy and rustdoc
+        run: |
+          cargo clippy --workspace --all-targets -- -D warnings
+          cargo doc --no-deps
+      - name: Check CI validation manifest
+        run: python3 examples/ci_validation.py --list
       - name: Same-binary local and 3+2 MPI example
         env:
           OMPI_MCA_rmaps_base_oversubscribe: "1"

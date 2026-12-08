@@ -347,7 +347,7 @@ fn main() {
             shields_threshold(RHO_F, RHO_S, g, D_GRAIN, MU);
         let (u_cr, r_cr) = find_critical_wall_jet(g, mu_s_nom, body);
         let ratio = r_cr.theta / theta_sw;
-        let ok = ratio >= 0.5 && ratio <= 3.5;
+        let ok = (0.5..=3.5).contains(&ratio);
         all_ok &= ok;
         log_g.push(g.ln());
         log_tau.push(r_cr.tau_b.max(1e-30).ln());

@@ -570,6 +570,7 @@ mod tests {
 
     /// Reference AoS volume-averaged viscous assembly matching the original
     /// `bench_metzger_scour` implementation verbatim.
+    #[allow(clippy::too_many_arguments)]
     fn assemble_volume_averaged_viscous_aos_reference(
         mesh: &UniformMesh,
         state: &mut CfdState,
@@ -809,11 +810,11 @@ mod tests {
             TurbulentPrandtl::AIR,
             &mut sc2,
         );
-        for c in 0..n {
-            assert!(u_state.rhs[c].rho_u.abs() < 1e-12);
-            assert!(u_state.rhs[c].rho_v.abs() < 1e-12);
-            assert!(u_state.rhs[c].rho_w.abs() < 1e-12);
-            assert!(u_state.rhs[c].rho_e.abs() < 1e-10);
+        for rhs in u_state.rhs.iter().take(n) {
+            assert!(rhs.rho_u.abs() < 1e-12);
+            assert!(rhs.rho_v.abs() < 1e-12);
+            assert!(rhs.rho_w.abs() < 1e-12);
+            assert!(rhs.rho_e.abs() < 1e-10);
         }
     }
 
@@ -952,9 +953,9 @@ mod tests {
         let n = mesh.n_cells_total();
         let mut sst = SstState::default();
         sst.resize(n);
-        for c in 0..n {
-            sst.q[c].rho_k = 42.0;
-            sst.q[c].rho_omega = 9999.0;
+        for q in sst.q.iter_mut().take(n) {
+            q.rho_k = 42.0;
+            q.rho_omega = 9999.0;
         }
 
         let k_amb = 1.0e-4;

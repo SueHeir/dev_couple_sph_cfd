@@ -87,132 +87,78 @@ const H_BED: f64 = 0.072;
 // ─── CLI configuration ───────────────────────────────────────────────────────
 
 #[derive(Clone, Debug)]
-struct RunArgs {
+struct StubbsArgs {
+    common: RunArgs,
     mdot_gs: f64,
     h_over_d: f64,
-    nx: usize,
-    nz: usize,
-    spacing: f64,
-    t_end: f64,
-    dt_sph: f64,
-    couple_dt: f64,
-    cfd_substeps: usize,
-    cfd_init_substeps: usize,
-    severed_drag: bool,
     underexpanded_check: bool,
     npr: f64,
-    out_csv: Option<PathBuf>,
     profile_csv: Option<PathBuf>,
     out_json: Option<PathBuf>,
-    max_secs: f64,
-    tag: String,
 }
 
-impl Default for RunArgs {
+impl Default for StubbsArgs {
     fn default() -> Self {
         Self {
+            common: RunArgs {
+                nx: 24,
+                nz: 32,
+                spacing: 0.008,
+                t_end: 1.0,
+                dt_sph: 6.0e-5,
+                couple_dt: 0.005,
+                cfd_substeps: 24,
+                cfd_init_substeps: 160,
+                severed_drag: false,
+                out_csv: None,
+                max_secs: 600.0,
+                tag: "mdot8p5_h55D".to_string(),
+            },
             mdot_gs: 8.5,
             h_over_d: 55.0,
-            nx: 24,
-            nz: 32,
-            spacing: 0.008,
-            t_end: 1.0,
-            dt_sph: 6.0e-5,
-            couple_dt: 0.005,
-            cfd_substeps: 24,
-            cfd_init_substeps: 160,
-            severed_drag: false,
             underexpanded_check: false,
             npr: 3.5,
-            out_csv: None,
             profile_csv: None,
             out_json: None,
-            max_secs: 600.0,
-            tag: "mdot8p5_h55D".to_string(),
         }
     }
 }
 
-fn parse_args() -> RunArgs {
-    let mut cfg = RunArgs::default();
-    let args: Vec<String> = std::env::args().collect();
-    let mut i = 1;
-    while i < args.len() {
-        match args[i].as_str() {
-            "--mdot-gs" => {
-                i += 1;
-                cfg.mdot_gs = args[i].parse().expect("--mdot-gs");
-            }
-            "--h-over-d" => {
-                i += 1;
-                cfg.h_over_d = args[i].parse().expect("--h-over-d");
-            }
-            "--nx" => {
-                i += 1;
-                cfg.nx = args[i].parse().expect("--nx");
-            }
-            "--nz" => {
-                i += 1;
-                cfg.nz = args[i].parse().expect("--nz");
-            }
-            "--spacing" => {
-                i += 1;
-                cfg.spacing = args[i].parse().expect("--spacing");
-            }
-            "--t-end" => {
-                i += 1;
-                cfg.t_end = args[i].parse().expect("--t-end");
-            }
-            "--dt-sph" => {
-                i += 1;
-                cfg.dt_sph = args[i].parse().expect("--dt-sph");
-            }
-            "--couple-dt" => {
-                i += 1;
-                cfg.couple_dt = args[i].parse().expect("--couple-dt");
-            }
-            "--cfd-substeps" => {
-                i += 1;
-                cfg.cfd_substeps = args[i].parse().expect("--cfd-substeps");
-            }
-            "--cfd-init-substeps" => {
-                i += 1;
-                cfg.cfd_init_substeps = args[i].parse().expect("--cfd-init-substeps");
-            }
-            "--severed-drag" => {
-                cfg.severed_drag = true;
-            }
-            "--underexpanded-check" => {
-                cfg.underexpanded_check = true;
-            }
-            "--npr" => {
-                i += 1;
-                cfg.npr = args[i].parse().expect("--npr");
-            }
-            "--out-csv" => {
-                i += 1;
-                cfg.out_csv = Some(PathBuf::from(&args[i]));
-            }
-            "--profile-csv" => {
-                i += 1;
-                cfg.profile_csv = Some(PathBuf::from(&args[i]));
-            }
-            "--out-json" => {
-                i += 1;
-                cfg.out_json = Some(PathBuf::from(&args[i]));
-            }
-            "--max-secs" => {
-                i += 1;
-                cfg.max_secs = args[i].parse().expect("--max-secs");
-            }
-            "--tag" => {
-                i += 1;
-                cfg.tag = args[i].clone();
-            }
-            other => panic!("Unknown argument: {other}"),
+fn parse_stubbs_args() -> StubbsArgs {
+    let mut cfg = StubbsArgs::default();
+    let defaults = cfg.common.clone();
+    cfg.common = parse_args_with(defaults, |flag, args, i| match flag {
+        "--mdot-gs" => {
+            *i += 1;
+            cfg.mdot_gs = args[*i].parse().expect("--mdot-gs");
+            true
         }
-        i += 1;
-    }
+        "--h-over-d" => {
+            *i += 1;
+            cfg.h_over_d = args[*i].parse().expect("--h-over-d");
+            true
+        }
+        "--underexpanded-check" => {
+            cfg.underexpanded_check = true;
+            true
+        }
+        "--npr" => {
+            *i += 1;
+            cfg.npr = args[*i].parse().expect("--npr");
+            true
+        }
+        "--profile-csv" => {
+            *i += 1;
+            cfg.profile_csv = Some(PathBuf::from(&args[*i]));
+            true
+        }
+        "--out-json" => {
+            *i += 1;
+            cfg.out_json = Some(PathBuf::from(&args[*i]));
+            true
+        }
+        _ => false,
+    });
     cfg
 }
 
@@ -232,14 +178,14 @@ fn underexpanded_plenum_system(
     plenum: Res<UnderexpandedPlenum>,
 ) {
     let mut state = reg.expect_mut::<CfdState>("CfdState");
-    for c in 0..mesh.n_cells_total() {
+    for (c, u) in state.u.iter_mut().enumerate().take(mesh.n_cells_total()) {
         if !mesh.is_local_cell(c) {
             continue;
         }
         let p = mesh.cell_centroid(c);
         if p[2] > plenum.z_exit {
             let r = (p[0] * p[0] + p[1] * p[1]).sqrt();
-            state.u[c] = if r < plenum.r_noz {
+            *u = if r < plenum.r_noz {
                 plenum.throat
             } else {
                 plenum.ambient
@@ -248,7 +194,7 @@ fn underexpanded_plenum_system(
     }
 }
 
-fn run_underexpanded_check(cfg: &RunArgs) {
+fn run_underexpanded_check(cfg: &StubbsArgs) {
     let t0 = Instant::now();
     let npr = cfg.npr;
     let noz = CompressibleNozzleState::from_npr(npr, D_NOZZLE, P_AMB, T_STAG);
@@ -354,12 +300,12 @@ fn run_underexpanded_check(cfg: &RunArgs) {
         let eos_res = app.get_resource_ref::<EosResource>().unwrap();
         let state = reg.expect::<CfdState>("CfdState");
         let eos_ref = eos_res.0.as_ref();
-        for c in 0..mesh.n_cells_total() {
+        for (c, u) in state.u.iter().enumerate().take(mesh.n_cells_total()) {
             if !mesh.is_local_cell(c) {
                 continue;
             }
-            let p = eos_ref.pressure(&state.u[c]);
-            let rho = state.u[c].rho;
+            let p = eos_ref.pressure(u);
+            let rho = u.rho;
             if !p.is_finite() || !rho.is_finite() || p <= 0.0 || rho <= 0.0 {
                 n_nonphys += 1;
             } else {
@@ -413,7 +359,7 @@ fn run_underexpanded_check(cfg: &RunArgs) {
     let xm_ref = c_mid * npr.sqrt();
     let rel_err = (xm_over_deff - xm_ref).abs() / xm_ref;
 
-    if let Some(p) = cfg.out_csv.as_ref() {
+    if let Some(p) = cfg.common.out_csv.as_ref() {
         if let Some(par) = p.parent() {
             let _ = fs::create_dir_all(par);
         }
@@ -447,234 +393,70 @@ fn run_underexpanded_check(cfg: &RunArgs) {
 
 // ─── SPH granular bed builder ────────────────────────────────────────────────
 
-fn build_sph_bed_app(cfg: &RunArgs, h_jet: f64) -> App {
+fn build_stubbs_sph_bed_app(cfg: &StubbsArgs, h_jet: f64) -> App {
     let dump_dir = std::env::temp_dir()
-        .join(format!("bench_stubbs_sonic_{}", cfg.tag))
+        .join(format!("bench_stubbs_sonic_{}", cfg.common.tag))
         .to_string_lossy()
         .into_owned();
-    let sp = cfg.spacing;
-    let bin = 3.5 * sp;
+    let sp = cfg.common.spacing;
     let floor_lo = -H_BED - 2.0 * sp;
     // Generous ceiling above nozzle exit so ejected grains never escape the SPH domain.
     let z_dom_hi = h_jet + 0.30;
 
-    let toml = format!(
-        "[comm]\nprocessors_x=1\nprocessors_y=1\nprocessors_z=1\n\
-         [domain]\nx_low=-{HALF_XY}\nx_high={HALF_XY}\ny_low=-{HALF_XY}\ny_high={HALF_XY}\n\
-         z_low={floor_lo}\nz_high={z_dom_hi}\n\
-         boundary_x=\"periodic\"\nboundary_y=\"periodic\"\nboundary_z=\"fixed\"\n\
-         [neighbor]\nnewton=false\nskin_fraction=1.2\nbin_size={bin}\n\
-         [gravity]\ngx=0.0\ngy=0.0\ngz=-{G_EARTH}\n\
-         [sph]\n[[sph.materials]]\nname=\"sand\"\nmu_s={MU_S}\nmu_2={MU_2}\ni0={I0_RHEO}\n\
-         rho_s={RHO_S}\nrho_c={RHO_B}\nbulk_modulus={BULK_MODULUS}\npoisson=0.3\nd={D_GRAIN}\nrestitution=0.7\n\
-         [[sph.insert]]\nmaterial=\"sand\"\nregion_min=[-{HALF_XY},-{HALF_XY},{floor_lo}]\n\
-         region_max=[{HALF_XY},{HALF_XY},-{H_BED}]\nspacing={sp}\nfrozen=true\n\
-         [[sph.insert]]\nmaterial=\"sand\"\nregion_min=[-{HALF_XY},-{HALF_XY},-{H_BED}]\n\
-         region_max=[{HALF_XY},{HALF_XY},0.0]\nspacing={sp}\nrest_density={RHO_B}\n\
-         [output]\ndir=\"{dump_dir}\"\n\
-         [[run]]\nname=\"run\"\nsteps=10000000\ndt={dt}\n",
-        dt = cfg.dt_sph,
-    );
-
-    let mut app = App::new();
-    app.add_resource(grass_io::Config::from_str(&toml));
-    app.add_resource(grass_io::Input {
-        filename: format!("stubbs_sonic_{}", cfg.tag),
-        output_dir: Some(dump_dir),
-    });
-    app.add_plugins(CorePlugins)
-        .add_plugins(SphDefaultPlugins)
-        .add_plugins(SphGravityPlugin);
-    app
+    build_sph_bed_app(&SphBedConfig {
+        domain_min: [-HALF_XY, -HALF_XY, floor_lo],
+        domain_max: [HALF_XY, HALF_XY, z_dom_hi],
+        boundary: ["periodic", "periodic", "fixed"],
+        bin_size: 3.5 * sp,
+        gravity_z: -G_EARTH,
+        material: SphBedMaterial {
+            name: "sand".to_string(),
+            mu_s: MU_S,
+            mu_2: MU_2,
+            i0: I0_RHEO,
+            rho_s: RHO_S,
+            rho_c: RHO_B,
+            bulk_modulus: BULK_MODULUS,
+            poisson: 0.3,
+            d_grain: D_GRAIN,
+            restitution: 0.7,
+        },
+        inserts: vec![
+            SphInsertBox {
+                min: [-HALF_XY, -HALF_XY, floor_lo],
+                max: [HALF_XY, HALF_XY, -H_BED],
+                spacing: sp,
+                frozen: true,
+                rest_density: None,
+            },
+            SphInsertBox {
+                min: [-HALF_XY, -HALF_XY, -H_BED],
+                max: [HALF_XY, HALF_XY, 0.0],
+                spacing: sp,
+                frozen: false,
+                rest_density: Some(RHO_B),
+            },
+        ],
+        dt: cfg.common.dt_sph,
+        run_steps: 10_000_000,
+        filename: format!("stubbs_sonic_{}", cfg.common.tag),
+        dump_dir,
+    })
 }
 
-// ─── Crater diagnostics (depth, width, volume, mass conservation) ────────────
-
-struct CraterMetrics {
-    depth_m: f64,
-    width_m: f64,
-    volume_m3: f64,
-    mass_free_kg: f64,
-    n_free: usize,
-    n_eroded: usize,
-    z_profile_x: Vec<(f64, f64)>,
-}
-
-fn measure_crater(parent: &App, spacing: f64, z0_bed: f64) -> CraterMetrics {
+fn stubbs_crater_config(spacing: f64) -> CraterConfig {
     let col_w = (1.25 * spacing).max(0.008);
-    let nx_b = ((2.0 * HALF_XY) / col_w).round() as usize;
-    let ny_b = nx_b;
-    let dz_b = spacing;
-    let nz_b = ((H_BED + 0.020) / dz_b).ceil() as usize;
-
-    let mut counts = vec![0usize; nx_b * ny_b * nz_b];
-    let mut mass_free_kg = 0.0;
-    let mut n_free = 0usize;
-    let mut n_eroded = 0usize;
-    let cell_vol = col_w * col_w * dz_b;
-    let mut v_p_sum = 0.0;
-
-    inspect_subapp_resource(parent, "sph", |atoms: &Atom| {
-        inspect_subapp_resource(parent, "sph", |reg: &AtomDataRegistry| {
-            let sph = reg.expect::<SphAtom>("SphAtom");
-            for i in 0..atoms.nlocal() as usize {
-                if sph.is_boundary[i] > 0.5 {
-                    continue;
-                }
-                let p = atoms.pos[i];
-                let v = atoms.vel[i];
-                let m = sph.particle_mass[i];
-                mass_free_kg += m;
-                v_p_sum += m / RHO_S;
-                n_free += 1;
-                let speed = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
-                if p[2] > z0_bed + spacing || speed > 0.05 {
-                    n_eroded += 1;
-                }
-                let ix = ((p[0] + HALF_XY) / col_w).floor() as isize;
-                let iy = ((p[1] + HALF_XY) / col_w).floor() as isize;
-                let iz = ((p[2] + H_BED) / dz_b).floor() as isize;
-                if ix >= 0
-                    && (ix as usize) < nx_b
-                    && iy >= 0
-                    && (iy as usize) < ny_b
-                    && iz >= 0
-                    && (iz as usize) < nz_b
-                {
-                    counts[(iy as usize * nx_b + ix as usize) * nz_b + iz as usize] += 1;
-                }
-            }
-        });
-    });
-
-    let mean_vp = if n_free > 0 {
-        v_p_sum / (n_free as f64)
-    } else {
-        spacing.powi(3) * 0.62
-    };
-    let phi_thresh = 0.18;
-
-    let mut z_bed = vec![-H_BED; nx_b * ny_b];
-    for iy in 0..ny_b {
-        for ix in 0..nx_b {
-            let base = (iy * nx_b + ix) * nz_b;
-            let mut top_z = -H_BED;
-            let mut prev_phi = 0.0;
-            for iz in 0..nz_b {
-                let phi = (counts[base + iz] as f64) * mean_vp / cell_vol;
-                if phi >= phi_thresh {
-                    top_z = -H_BED + (iz as f64 + 0.5) * dz_b;
-                    prev_phi = phi;
-                } else if iz > 0 {
-                    let denom = (prev_phi - phi).max(1e-12);
-                    let frac = ((prev_phi - phi_thresh) / denom).clamp(0.0, 1.0);
-                    top_z = -H_BED + ((iz as f64 - 0.5) + frac) * dz_b;
-                    break;
-                }
-            }
-            z_bed[iy * nx_b + ix] = top_z;
-        }
-    }
-
-    // Centerline depth (deepest column within r <= 1.5 * col_w)
-    let r_center = (1.5 * col_w).max(0.012);
-    let mut min_z_center = z0_bed;
-    for iy in 0..ny_b {
-        let cy = -HALF_XY + (iy as f64 + 0.5) * col_w;
-        for ix in 0..nx_b {
-            let cx = -HALF_XY + (ix as f64 + 0.5) * col_w;
-            if (cx * cx + cy * cy).sqrt() <= r_center {
-                min_z_center = min_z_center.min(z_bed[iy * nx_b + ix]);
-            }
-        }
-    }
-    let depth_m = (z0_bed - min_z_center).max(0.0);
-
-    // Crater volume and outer diameter where depression > max(0.15 * depth, 0.3 * spacing)
-    let dep_cut = (0.15 * depth_m).max(0.3 * spacing);
-    let mut volume_m3 = 0.0;
-    let mut r_outer = 0.0f64;
-    for iy in 0..ny_b {
-        let cy = -HALF_XY + (iy as f64 + 0.5) * col_w;
-        for ix in 0..nx_b {
-            let cx = -HALF_XY + (ix as f64 + 0.5) * col_w;
-            let dep = z0_bed - z_bed[iy * nx_b + ix];
-            if dep > dep_cut {
-                volume_m3 += dep * col_w * col_w;
-                let r = (cx * cx + cy * cy).sqrt();
-                if r > r_outer {
-                    r_outer = r;
-                }
-            }
-        }
-    }
-    let width_m = 2.0 * r_outer;
-
-    let iy0 = ny_b / 2;
-    let mut z_profile_x = Vec::with_capacity(nx_b);
-    for ix in 0..nx_b {
-        let cx = -HALF_XY + (ix as f64 + 0.5) * col_w;
-        z_profile_x.push((cx, z_bed[iy0 * nx_b + ix]));
-    }
-
-    CraterMetrics {
-        depth_m,
-        width_m,
-        volume_m3,
-        mass_free_kg,
-        n_free,
-        n_eroded,
-        z_profile_x,
-    }
-}
-
-fn settle_sph_bed_hydrostatic(
-    parent: &mut App,
-    damped_steps: usize,
-    verify_steps: usize,
-    damp: f64,
-) {
-    let cell = parent.get_mut_resource(TypeId::of::<SubApps>()).unwrap();
-    let mut gd = cell.borrow_mut();
-    let subs = gd.downcast_mut::<SubApps>().unwrap();
-    for _ in 0..damped_steps {
-        subs.tick("sph");
-        let sph_sub = subs.find("sph").expect("sph");
-        let mut atom_c = sph_sub
-            .resource_cell(TypeId::of::<Atom>())
-            .unwrap()
-            .borrow_mut();
-        let atoms = atom_c.downcast_mut::<Atom>().unwrap();
-        let n = atoms.nlocal() as usize;
-        for i in 0..n {
-            atoms.vel[i][0] *= damp;
-            atoms.vel[i][1] *= damp;
-            atoms.vel[i][2] *= damp;
-        }
-    }
-    for _ in 0..verify_steps {
-        subs.tick("sph");
-    }
-}
-
-fn measure_initial_bed_top(parent: &App) -> f64 {
-    let mut zs = Vec::new();
-    inspect_subapp_resource(parent, "sph", |atoms: &Atom| {
-        inspect_subapp_resource(parent, "sph", |reg: &AtomDataRegistry| {
-            let sph = reg.expect::<SphAtom>("SphAtom");
-            for i in 0..atoms.nlocal() as usize {
-                if sph.is_boundary[i] <= 0.5 {
-                    zs.push(atoms.pos[i][2]);
-                }
-            }
-        });
-    });
-    if zs.is_empty() {
-        return 0.0;
-    }
-    zs.sort_by(|a, b| a.partial_cmp(b).unwrap());
-    let idx = ((zs.len() as f64) * 0.98) as usize;
-    zs[idx.min(zs.len() - 1)]
+    let mut c = CraterConfig::symmetric(
+        HALF_XY,
+        H_BED,
+        0.020,
+        spacing,
+        0.008,
+        RHO_S,
+        (1.5 * col_w).max(0.012),
+    );
+    c.default_phi_fallback = 0.62;
+    c
 }
 
 fn gas_diagnostics(parent: &App) -> (f64, f64, f64, usize) {
@@ -744,7 +526,7 @@ fn max_sph_speed_and_nan(parent: &App) -> (f64, usize) {
 // ─── Main driver ─────────────────────────────────────────────────────────────
 
 fn main() {
-    let cfg = parse_args();
+    let cfg = parse_stubbs_args();
     if cfg.underexpanded_check {
         run_underexpanded_check(&cfg);
         return;
@@ -756,9 +538,9 @@ fn main() {
     let rho_amb = P_AMB / (R_AIR * T_STAG);
 
     let cfg_mesh = UniformMeshConfig {
-        nx: cfg.nx,
-        ny: cfg.nx,
-        nz: cfg.nz,
+        nx: cfg.common.nx,
+        ny: cfg.common.nx,
+        nz: cfg.common.nz,
         ng: 2,
         bounds_lo: [-HALF_XY, -HALF_XY, -H_BED],
         bounds_hi: [HALF_XY, HALF_XY, h_jet],
@@ -789,7 +571,7 @@ fn main() {
         eos.prim_to_cons(&PrimVar::new(rho_amb, 0.0, 0.0, 0.0, P_AMB, T_STAG))
     };
 
-    let drag_law = if cfg.severed_drag {
+    let drag_law = if cfg.common.severed_drag {
         GranularDragLaw::Zero
     } else {
         GranularDragLaw::DiFelice { diameter: D_GRAIN }
@@ -797,7 +579,7 @@ fn main() {
 
     let nozzle_bc = {
         let m = UniformMesh::from_config(&cfg_mesh);
-        let dx = (2.0 * HALF_XY) / (cfg.nx as f64);
+        let dx = (2.0 * HALF_XY) / (cfg.common.nx as f64);
         SonicNozzleBc::new(&m, dx, dx, SonicNozzleConfig::new(noz, R_NOZZLE))
     };
 
@@ -832,57 +614,21 @@ fn main() {
 
     cfd.add_plugins(SonicNozzlePlugin::new(nozzle_bc));
 
-    let sph = build_sph_bed_app(&cfg, h_jet);
-    let sph_per_couple = ((cfg.couple_dt / cfg.dt_sph).round() as usize).max(1);
+    let sph = build_stubbs_sph_bed_app(&cfg, h_jet);
+    let sph_per_couple = ((cfg.common.couple_dt / cfg.common.dt_sph).round() as usize).max(1);
     let mut parent = couple_sph_cfd_volfrac(sph, cfd, RHO_S, pcfg, 0, 0);
+    let crater_cfg = stubbs_crater_config(cfg.common.spacing);
 
     // 1. Hydrostatic bed settling before jet activation
     settle_sph_bed_hydrostatic(&mut parent, 500, 150, 0.985);
     let z0_bed = measure_initial_bed_top(&parent);
-    let m0 = measure_crater(&parent, cfg.spacing, z0_bed);
+    let m0 = measure_crater(&parent, z0_bed, &crater_cfg);
     let m_init = m0.mass_free_kg;
 
     // 2. Pre-deposit initial settled bed porosity and scale U_eps = eps * U_intr
-    {
-        let pts = inspect_subapp_resource(&parent, "sph", |atoms: &Atom| {
-            inspect_subapp_resource(&parent, "sph", |reg: &AtomDataRegistry| {
-                let sph = reg.expect::<SphAtom>("SphAtom");
-                let inv_rho_s = 1.0 / RHO_S;
-                let mut v = Vec::new();
-                for i in 0..atoms.nlocal() as usize {
-                    if sph.is_boundary[i] <= 0.5 {
-                        v.push(PeriPoint {
-                            id: atoms.tag[i] as u64,
-                            pos: [atoms.pos[i][0], atoms.pos[i][1], atoms.pos[i][2]],
-                            vel: [atoms.vel[i][0], atoms.vel[i][1], atoms.vel[i][2]],
-                            volume: sph.particle_mass[i] * inv_rho_s,
-                        });
-                    }
-                }
-                v
-            })
-        });
-        let subs = parent.get_resource_ref::<SubApps>().expect("SubApps");
-        let cfd_sub = subs.find("cfd").expect("cfd");
-        let mesh_c = cfd_sub
-            .resource_cell(TypeId::of::<UniformMesh>())
-            .unwrap()
-            .borrow();
-        let reg_c = cfd_sub
-            .resource_cell(TypeId::of::<FieldRegistry>())
-            .unwrap()
-            .borrow();
-        let mesh = mesh_c.downcast_ref::<UniformMesh>().unwrap();
-        let reg = reg_c.downcast_ref::<FieldRegistry>().unwrap();
-        let mut por = reg.expect_mut::<PorosityField>("PorosityField");
-        let _ = deposit_solid_fraction(mesh, &pts, &mut por, pcfg);
-        let mut state = reg.expect_mut::<CfdState>("CfdState");
-        for c in 0..mesh.n_cells_total() {
-            state.u[c] = state.u[c] * por.eps[c];
-        }
-    }
+    predeposit_initial_porosity(&parent, RHO_S, pcfg);
 
-    let mut csv_writer = cfg.out_csv.as_ref().map(|p| {
+    let mut csv_writer = cfg.common.out_csv.as_ref().map(|p| {
         if let Some(par) = p.parent() {
             let _ = fs::create_dir_all(par);
         }
@@ -899,7 +645,7 @@ fn main() {
     let qs_init_cfg = QuasiSteadyConfig {
         mode: PorousFlowAdvanceMode::QuasiSteady,
         preconditioning: LowMachPrecond::None,
-        max_substeps: cfg.cfd_init_substeps,
+        max_substeps: cfg.common.cfd_init_substeps,
         min_substeps: 24,
         check_interval: 10,
         consecutive_checks: 2,
@@ -910,25 +656,25 @@ fn main() {
         zero_porosity_rate: true,
     };
     let qs_step_cfg = QuasiSteadyConfig {
-        max_substeps: cfg.cfd_substeps,
+        max_substeps: cfg.common.cfd_substeps,
         min_substeps: 8,
         ..qs_init_cfg
     };
 
-    let n_couples = (cfg.t_end / cfg.couple_dt).ceil() as usize;
+    let n_couples = (cfg.common.t_end / cfg.common.couple_dt).ceil() as usize;
     let host = std::env::var("MAC_RUN_HOST")
         .or_else(|_| std::env::var("HOSTNAME"))
         .unwrap_or_else(|_| "unknown".to_string());
     println!(
         "bench_stubbs_sonic host={} tag={} mdot={:.2}g/s h/D={:.1} h={:.3}m M_e={:.3} u_e={:.1}m/s J={:.3}N grid={}x{}x{} sp={:.4}m n_free={} z0={:.5}m couples={} sph/couple={}",
-        host, cfg.tag, cfg.mdot_gs, cfg.h_over_d, h_jet, noz.mach_e, noz.u_e, noz.thrust_n,
-        cfg.nx, cfg.nx, cfg.nz, cfg.spacing, m0.n_free, z0_bed, n_couples, sph_per_couple
+        host, cfg.common.tag, cfg.mdot_gs, cfg.h_over_d, h_jet, noz.mach_e, noz.u_e, noz.thrust_n,
+        cfg.common.nx, cfg.common.nx, cfg.common.nz, cfg.common.spacing, m0.n_free, z0_bed, n_couples, sph_per_couple
     );
 
     let mut t_sim = 0.0;
     for k in 0..=n_couples {
-        if t_wall0.elapsed().as_secs_f64() > cfg.max_secs {
-            println!("WALL_CAP reached at t={t_sim:.4}s (cap={:.1}s)", cfg.max_secs);
+        if t_wall0.elapsed().as_secs_f64() > cfg.common.max_secs {
+            println!("WALL_CAP reached at t={t_sim:.4}s (cap={:.1}s)", cfg.common.max_secs);
             break;
         }
 
@@ -937,32 +683,7 @@ fn main() {
 
         // Preserve intrinsic gas state U_intr = U_eps / eps across porosity updates
         if k > 0 {
-            let subs = parent.get_resource_ref::<SubApps>().expect("SubApps");
-            let cfd_sub = subs.find("cfd").expect("cfd");
-            let mesh_c = cfd_sub
-                .resource_cell(TypeId::of::<UniformMesh>())
-                .unwrap()
-                .borrow();
-            let reg_c = cfd_sub
-                .resource_cell(TypeId::of::<FieldRegistry>())
-                .unwrap()
-                .borrow();
-            let pts_c = cfd_sub
-                .resource_cell(TypeId::of::<PeriPointSet>())
-                .unwrap()
-                .borrow();
-            let mesh = mesh_c.downcast_ref::<UniformMesh>().unwrap();
-            let reg = reg_c.downcast_ref::<FieldRegistry>().unwrap();
-            let pts = pts_c.downcast_ref::<PeriPointSet>().unwrap();
-            let mut por = reg.expect_mut::<PorosityField>("PorosityField");
-            let eps_old = por.eps.clone();
-            let _ = deposit_solid_fraction(mesh, &pts.points, &mut por, pcfg);
-            let mut state = reg.expect_mut::<CfdState>("CfdState");
-            for c in 0..mesh.n_cells_total() {
-                let eo = eps_old[c].clamp(pcfg.eps_min, 1.0);
-                let en = por.eps[c].clamp(pcfg.eps_min, 1.0);
-                state.u[c] = state.u[c] * (en / eo);
-            }
+            refresh_porosity_preserve_intrinsic(&parent, pcfg);
         }
 
         // Advance compressible CFD to quasi-steady state for current crater geometry
@@ -971,13 +692,13 @@ fn main() {
             let cell = parent.get_mut_resource(TypeId::of::<SubApps>()).unwrap();
             let mut gd = cell.borrow_mut();
             let subs = gd.downcast_mut::<SubApps>().unwrap();
-            advance_subapp_quasi_steady(subs, "cfd", cfg.couple_dt, qcfg)
+            advance_subapp_quasi_steady(subs, "cfd", cfg.common.couple_dt, qcfg)
         };
 
         // Import CFD forces -> SPH
         parent.run();
 
-        let m = measure_crater(&parent, cfg.spacing, z0_bed);
+        let m = measure_crater(&parent, z0_bed, &crater_cfg);
         let rel_mass_err = (m.mass_free_kg - m_init).abs() / m_init.max(1e-30);
         let (umax, mmax, min_p, cfd_nan) = gas_diagnostics(&parent);
         let (vmax_sph, sph_nan) = max_sph_speed_and_nan(&parent);
@@ -1036,10 +757,10 @@ fn main() {
                 subs.tick("sph");
             }
         }
-        t_sim += cfg.couple_dt;
+        t_sim += cfg.common.couple_dt;
     }
 
-    let m_end = measure_crater(&parent, cfg.spacing, z0_bed);
+    let m_end = measure_crater(&parent, z0_bed, &crater_cfg);
     if let Some(p) = cfg.profile_csv.as_ref() {
         if let Some(par) = p.parent() {
             let _ = fs::create_dir_all(par);
@@ -1053,7 +774,7 @@ fn main() {
     let rel_mass_err = (m_end.mass_free_kg - m_init).abs() / m_init.max(1e-30);
     println!(
         "DONE tag={} t_end={:.3}s d_final={:.3}cm W_final={:.3}cm V_final={:.2}cm3 mass_err={:.3e} wall={:.1}s",
-        cfg.tag,
+        cfg.common.tag,
         t_sim,
         m_end.depth_m * 100.0,
         m_end.width_m * 100.0,

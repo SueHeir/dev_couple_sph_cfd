@@ -67,11 +67,23 @@ pub use budget::{
     accumulate_volfrac_budget_sources, BudgetSourceTracker, VolFracBudgetPlugin,
 };
 
+pub mod crater;
+pub use crater::{
+    measure_crater, measure_initial_bed_top, measure_initial_bed_top_in,
+    measure_initial_bed_top_surface, CraterConfig, CraterMetrics,
+};
+
 pub mod nozzle;
 pub use nozzle::{
     pipe_jet_nozzle_bc_system, sonic_nozzle_bc_system, CompressibleNozzleState, PipeJetNozzleBc,
     PipeJetNozzleConfig, PipeJetNozzlePlugin, SonicNozzleBc, SonicNozzleConfig, SonicNozzlePlugin,
     GAMMA_AIR,
+};
+pub mod setup;
+pub use setup::{
+    build_sph_bed_app, parse_args, parse_args_from, parse_args_with, predeposit_initial_porosity,
+    predeposit_initial_porosity_in, refresh_porosity_preserve_intrinsic,
+    refresh_porosity_preserve_intrinsic_in, RunArgs, SphBedConfig, SphBedMaterial, SphInsertBox,
 };
 pub mod settle;
 pub use settle::{
@@ -401,6 +413,7 @@ fn stage_weight_and_reset(scheme: StageWeightScheme, stage: RkStage) -> (f64, bo
 /// equation on `[0, w_pred]` via safeguarded bisection/secant to machine
 /// tolerance.
 #[inline]
+#[allow(clippy::too_many_arguments)]
 pub fn solve_point_implicit_granular_speed(
     law: GranularDragLaw,
     eps: f64,
@@ -876,7 +889,7 @@ pub fn assemble_granular_exchange_mpi_with_dt(
     out_forces: &mut Vec<PointForce>,
 ) -> DragExchangeTotals {
     if mpi_bufs.global_grid.is_none() {
-        mpi_bufs.set_global_grid(*global);
+        mpi_bufs.set_global_grid(global.clone());
     }
     if comm.size() <= 1 {
         return assemble_granular_exchange_global_with_dt(
@@ -898,10 +911,10 @@ pub fn assemble_granular_exchange_mpi_with_dt(
         || !mpi_bufs.is_points_synced()
         || mpi_bufs.local_point_count() != local_points.len()
     {
-        mpi_bufs.configure_subdomain(mesh, *global, porosity_cfg);
+        mpi_bufs.configure_subdomain(mesh, global, porosity_cfg);
         mpi_bufs.sync_points(comm, local_points);
     } else {
-        mpi_bufs.ensure_routing_matches(mesh, *global, porosity_cfg, comm);
+        mpi_bufs.ensure_routing_matches(mesh, global, porosity_cfg, comm);
     }
 
     let local_dims = mesh.dims();
@@ -1269,6 +1282,7 @@ pub fn granular_drag_source_mpi_system(
     let por = reg.expect::<PorosityField>("PorosityField not registered");
     let global = mpi_bufs
         .global_grid
+        .clone()
         .unwrap_or_else(|| GlobalUniformGrid::from_serial_mesh(&mesh));
 
     let drag_cfg = runtime.config;

@@ -66,11 +66,11 @@ repository currently has **no passing scientific validation gate**, and rank the
 physics it implements but does not validate.
 
 For citation maintenance only, `python3
-references/audit_public_records.py` independently rechecks the identity of the
-public PSI context records named by that protocol. It is deliberately outside
-the executable validation manifest: a public landing page is not an observation
-series, and a successful retrieval is neither data validation nor a scientific
-acceptance gate.
+examples/packed_bed_seam/audit_public_records.py` independently rechecks the
+identity of the public PSI context records named by that protocol. It is
+deliberately outside `examples/ci_validation.py`: a public landing page is not
+an observation series, and a successful retrieval is neither data validation
+nor a scientific acceptance gate.
 
 The coupling system runs on the **parent** App. It obtains stable participant
 handles from `SubApps`, reads each solver's resources between child ticks, and
@@ -102,22 +102,13 @@ unmet impinging-plume acceptance claim. It demonstrates a configured local
 force hand-off, but it is not an eligibility gate for a crater or erosion
 prediction.
 
-## Recovered SPH–CFD plume examples
+## Retired legacy surface-seam prototypes
 
-Two earlier SPH–CFD plume examples originally authored by **Liz Suehr**
-(2026-07-10, `rescue/dev_soil_sph-cfd-plume-coupling` @ `c2b9a4b` and the
-companion rescued `jet_crater` snapshot) have been recovered and ported onto
-current `main` (`sph_cfd` layout, current `dev_soil_sph` and `dev_field_efvm`):
-
-- [`examples/plume_surface`](examples/plume_surface/README.md) — minimum-fluidization
-  `U_mf` gate comparing the live SPH–CFD seam against Wen & Yu (1966) and a
-  same-seam discrete DEM–CFD reference, with two executable negative controls
-  and a live dynamical fluidization sweep (`python3 examples/plume_surface/sweep.py`).
-- [`examples/jet_crater`](examples/jet_crater/README.md) — **explicitly
-  EXPLORATORY** (no external PSI validation claim) localized planar impinging-jet
-  CFD (`MusclPlugin::hllc` + RK3) coupled to a μ(I) granular SPH free surface via
-  `grass_multi` exchange ports, including a 1080p MP4 of the jet cratering the bed
-  ([`examples/jet_crater/plots/jet_crater.mp4`](examples/jet_crater/plots/jet_crater.mp4)).
+The earlier surface-seam prototypes (`uniform_inflow_surface_seam`,
+`plume_surface`, and `jet_crater`) have been retired in favor of the
+volume-fraction coupling suite below. Their Git commit SHAs and retirement
+rationale are preserved in
+[`examples/RETIRED_SURFACE_SEAM_PROTOTYPES.md`](examples/RETIRED_SURFACE_SEAM_PROTOTYPES.md).
 
 ## Volume-fraction (porous overlap) SPH ↔ CFD coupling (`sph_cfd::volfrac`)
 

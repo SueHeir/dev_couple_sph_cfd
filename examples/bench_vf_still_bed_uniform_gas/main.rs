@@ -245,7 +245,8 @@ fn main() {
         p.pos[1] = 0.01;
     }
 
-    let cases: Vec<(&str, &[PeriPoint], f64, bool, bool, GranularDragLaw, bool)> = vec![
+    type StillBedCase<'a> = (&'a str, &'a [PeriPoint], f64, bool, bool, GranularDragLaw, bool);
+    let cases: Vec<StillBedCase<'_>> = vec![
         (
             "quiescent_order1_gidaspow",
             &pts,

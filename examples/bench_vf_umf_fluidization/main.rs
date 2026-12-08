@@ -50,7 +50,8 @@ const D_GRAIN: f64 = 0.5e-3;
 const G_ACC: f64 = 9.81;
 const U_MF_PLUME_SURFACE: f64 = 0.1831;
 
-fn build_sph_bed_app(
+#[allow(clippy::too_many_arguments)]
+fn build_umf_sph_bed_app(
     lx: f64,
     ly: f64,
     z_floor_lo: f64,
@@ -65,32 +66,45 @@ fn build_sph_bed_app(
         .join(format!("bench_vf_umf_{tag}"))
         .to_string_lossy()
         .into_owned();
-    let bin = 4.0 * spacing;
-    let toml = format!(
-        "[comm]\nprocessors_x=1\nprocessors_y=1\nprocessors_z=1\n\
-         [domain]\nx_low=0.0\nx_high={lx}\ny_low=0.0\ny_high={ly}\nz_low={z_floor_lo}\nz_high={z_dom_hi}\n\
-         boundary_x=\"periodic\"\nboundary_y=\"periodic\"\nboundary_z=\"fixed\"\n\
-         [neighbor]\nnewton=false\nskin_fraction=1.2\nbin_size={bin}\n\
-         [gravity]\ngx=0.0\ngy=0.0\ngz=-{G_ACC}\n\
-         [sph]\n[[sph.materials]]\nname=\"grain\"\nmu_s=0.38\nmu_2=0.64\ni0=0.28\n\
-         rho_s={RHO_S}\nrho_c=1500.0\nbulk_modulus=3.75e6\npoisson=0.3\nd={D_GRAIN}\nrestitution=0.7\n\
-         [[sph.insert]]\nmaterial=\"grain\"\nregion_min=[0.0,0.0,{z_floor_lo}]\nregion_max=[{lx},{ly},{z_bed_lo}]\n\
-         spacing={spacing}\nfrozen=true\n\
-         [[sph.insert]]\nmaterial=\"grain\"\nregion_min=[0.0,0.0,{z_bed_lo}]\nregion_max=[{lx},{ly},{z_bed_hi}]\n\
-         spacing={spacing}\nrest_density=1500.0\n\
-         [output]\ndir=\"{dump_dir}\"\n\
-         [[run]]\nname=\"run\"\nsteps=10000000\ndt={dt}\n"
-    );
-    let mut app = App::new();
-    app.add_resource(grass_io::Config::from_str(&toml));
-    app.add_resource(grass_io::Input {
+    build_sph_bed_app(&SphBedConfig {
+        domain_min: [0.0, 0.0, z_floor_lo],
+        domain_max: [lx, ly, z_dom_hi],
+        boundary: ["periodic", "periodic", "fixed"],
+        bin_size: 4.0 * spacing,
+        gravity_z: -G_ACC,
+        material: SphBedMaterial {
+            name: "grain".to_string(),
+            mu_s: 0.38,
+            mu_2: 0.64,
+            i0: 0.28,
+            rho_s: RHO_S,
+            rho_c: 1500.0,
+            bulk_modulus: 3.75e6,
+            poisson: 0.3,
+            d_grain: D_GRAIN,
+            restitution: 0.7,
+        },
+        inserts: vec![
+            SphInsertBox {
+                min: [0.0, 0.0, z_floor_lo],
+                max: [lx, ly, z_bed_lo],
+                spacing,
+                frozen: true,
+                rest_density: None,
+            },
+            SphInsertBox {
+                min: [0.0, 0.0, z_bed_lo],
+                max: [lx, ly, z_bed_hi],
+                spacing,
+                frozen: false,
+                rest_density: Some(1500.0),
+            },
+        ],
+        dt,
+        run_steps: 10_000_000,
         filename: format!("vf_umf_{tag}"),
-        output_dir: Some(dump_dir),
-    });
-    app.add_plugins(CorePlugins)
-        .add_plugins(SphDefaultPlugins)
-        .add_plugins(SphGravityPlugin);
-    app
+        dump_dir,
+    })
 }
 
 fn extract_sph_points_from_parent(parent: &App, rho_s: f64) -> Vec<PeriPoint> {
@@ -321,7 +335,7 @@ fn run_live_dynamical_point(u_in: f64, eps_bed: f64, l_bed: f64, tag: &str) -> (
     let nz = 60usize;
     let t0 = P_OUT / (RHO_F * R_GAS);
 
-    let sph = build_sph_bed_app(lx, ly, 0.004, 0.01, 0.04, lz, 0.0015, dt, tag);
+    let sph = build_umf_sph_bed_app(lx, ly, 0.004, 0.01, 0.04, lz, 0.0015, dt, tag);
     let cfg_mesh = UniformMeshConfig {
         nx: 1,
         ny: 1,
@@ -464,7 +478,7 @@ fn run_fluidization_video(out_dir: &str, u_mf_ref: f64) {
     let (nx, ny, nz) = (15usize, 1usize, 22usize);
     let t0 = P_OUT / (RHO_F * R_GAS);
 
-    let sph = build_sph_bed_app(lx, ly, 0.0, 0.01, 0.036, lz, 0.002, dt, "video");
+    let sph = build_umf_sph_bed_app(lx, ly, 0.0, 0.01, 0.036, lz, 0.002, dt, "video");
     let cfg_mesh = UniformMeshConfig {
         nx,
         ny,
@@ -598,7 +612,7 @@ fn run_fluidization_video(out_dir: &str, u_mf_ref: f64) {
         let u_curr = u_lo + (u_hi - u_lo) * smooth;
 
         // Update ZLo inflow BC velocity (with small 2D distributor perturbation above onset).
-        with_subapp_resource(&mut parent, "cfd", |bcs_res: &mut BoundaryRegistry| {
+        with_subapp_resource(&parent, "cfd", |bcs_res: &mut BoundaryRegistry| {
             bcs_res.set(
                 BoundarySide::ZLo,
                 SubsonicInflow {
@@ -735,7 +749,7 @@ fn main() {
     // 1. Settle the exact plume_surface granular SPH bed (20 layers in z so
     //    interface smearing is <5% under Trilinear deposition).
     let spacing_umf = 0.0015;
-    let mut sph = build_sph_bed_app(
+    let mut sph = build_umf_sph_bed_app(
         0.006,
         0.006,
         0.004,

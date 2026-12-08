@@ -133,6 +133,7 @@ impl ScheduleSet for Phase {
 /// CFD sub-App `Output` phase: impose interstitial gas velocity, evaluate the
 /// MacDonald seam force (drag + pressure-gradient + buoyancy), and apply the
 /// equal-and-opposite drag momentum sink.
+#[allow(clippy::too_many_arguments)]
 pub fn coupled_seam_system(
     mesh: Res<UniformMesh>,
     reg: Res<FieldRegistry>,
@@ -152,14 +153,14 @@ pub fn coupled_seam_system(
     }
     let eps = gas.eps_bed;
     let u_g_imp = gas.u_super / eps;
-    for c in 0..mesh.n_cells_total() {
+    for (c, u) in state.u.iter_mut().enumerate().take(mesh.n_cells_total()) {
         if !mesh.is_local_cell(c) {
             continue;
         }
-        let rho = state.u[c].rho;
-        state.u[c].rho_u = 0.0;
-        state.u[c].rho_v = 0.0;
-        state.u[c].rho_w = rho * u_g_imp;
+        let rho = u.rho;
+        u.rho_u = 0.0;
+        u.rho_v = 0.0;
+        u.rho_w = rho * u_g_imp;
     }
     let mut drag_on_particle = vec![[0.0f64; 3]; parts.len()];
     for (i, p) in parts.iter().enumerate() {
@@ -186,22 +187,22 @@ pub fn coupled_seam_system(
     }
 
     let mut m0 = [0.0f64; 3];
-    for c in 0..mesh.n_cells_total() {
+    for (c, u) in state.u.iter().enumerate().take(mesh.n_cells_total()) {
         if mesh.is_local_cell(c) {
             let v = mesh.cell_volume(c);
-            m0[0] += state.u[c].rho_u * v;
-            m0[1] += state.u[c].rho_v * v;
-            m0[2] += state.u[c].rho_w * v;
+            m0[0] += u.rho_u * v;
+            m0[1] += u.rho_v * v;
+            m0[2] += u.rho_w * v;
         }
     }
     coupling::apply_momentum_sink(&*mesh, &mut state, parts, &drag_on_particle, gas.dt);
     let mut m1 = [0.0f64; 3];
-    for c in 0..mesh.n_cells_total() {
+    for (c, u) in state.u.iter().enumerate().take(mesh.n_cells_total()) {
         if mesh.is_local_cell(c) {
             let v = mesh.cell_volume(c);
-            m1[0] += state.u[c].rho_u * v;
-            m1[1] += state.u[c].rho_v * v;
-            m1[2] += state.u[c].rho_w * v;
+            m1[0] += u.rho_u * v;
+            m1[1] += u.rho_v * v;
+            m1[2] += u.rho_w * v;
         }
     }
     let (mut dn, mut sc) = (0.0f64, 0.0f64);
