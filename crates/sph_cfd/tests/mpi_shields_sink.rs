@@ -209,12 +209,12 @@ fn mpi_postflux_shields_sink_conserves_momentum_and_reports_invariance_hash() {
         let reg = app.get_resource_ref::<FieldRegistry>().unwrap();
         let state = reg.expect::<CfdState>("CfdState");
         let mut p = [0.0f64; 3];
-        for c in 0..mesh.n_cells_total() {
+        for (c, u) in state.u.iter().enumerate().take(mesh.n_cells_total()) {
             if mesh.is_local_cell(c) {
                 let v = mesh.cell_volume(c);
-                p[0] += v * state.u[c].rho_u;
-                p[1] += v * state.u[c].rho_v;
-                p[2] += v * state.u[c].rho_w;
+                p[0] += v * u.rho_u;
+                p[1] += v * u.rho_v;
+                p[2] += v * u.rho_w;
             }
         }
         let sink = app.get_resource_ref::<SubgridShieldsSinkField>().unwrap();

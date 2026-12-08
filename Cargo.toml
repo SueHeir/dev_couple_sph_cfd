@@ -90,25 +90,24 @@ path = "examples/bench_psi_fluidized_landing/main.rs"
 sph_cfd  = { path = "crates/sph_cfd" }
 peri_cfd = { git = "https://github.com/SueHeir/dev_couple_peri_cfd.git", branch = "main" }
 
-cfd_boundary   = { git = "https://github.com/SueHeir/dev_field_efvm.git", branch = "main" }
-cfd_eos        = { git = "https://github.com/SueHeir/dev_field_efvm.git", branch = "main" }
-cfd_ibm        = { git = "https://github.com/SueHeir/dev_field_efvm.git", branch = "main" }
-cfd_riemann    = { git = "https://github.com/SueHeir/dev_field_efvm.git", branch = "main" }
-cfd_solver     = { git = "https://github.com/SueHeir/dev_field_efvm.git", branch = "main" }
-cfd_state      = { git = "https://github.com/SueHeir/dev_field_efvm.git", branch = "main" }
-cfd_turbulence = { git = "https://github.com/SueHeir/dev_field_efvm.git", branch = "main" }
+cfd_boundary   = { package = "field_efvm_boundary",   git = "https://github.com/SueHeir/dev_field_efvm.git", branch = "main" }
+cfd_eos        = { package = "field_efvm_eos",        git = "https://github.com/SueHeir/dev_field_efvm.git", branch = "main" }
+cfd_ibm        = { package = "field_efvm_ibm",        git = "https://github.com/SueHeir/dev_field_efvm.git", branch = "main" }
+cfd_riemann    = { package = "field_efvm_riemann",    git = "https://github.com/SueHeir/dev_field_efvm.git", branch = "main" }
+cfd_solver     = { package = "field_efvm_solver",     git = "https://github.com/SueHeir/dev_field_efvm.git", branch = "main" }
+cfd_state      = { package = "field_efvm_state",      git = "https://github.com/SueHeir/dev_field_efvm.git", branch = "main" }
+cfd_turbulence = { package = "field_efvm_turbulence", git = "https://github.com/SueHeir/dev_field_efvm.git", branch = "main" }
 
-# Pinned to the Wave 0 cleaned dev_soil_sph commit (367c9cf) until upstream
-# dev_field_efvm & dev_couple_peri_cfd also migrate to rev-pinned grass/soil/field
-# and the `soil_sph_core` crate rename (047fc00).
-sph_core        = { git = "https://github.com/SueHeir/dev_soil_sph.git", rev = "367c9cf667c9ac0bb2c447798c8e75fa00cd1b0c" }
-soil_core       = { git = "https://github.com/SueHeir/soil.git", branch = "main", default-features = false, features = ["precision-double"] }
-field_core      = { git = "https://github.com/SueHeir/field.git", branch = "main" }
-grass_app       = { git = "https://github.com/SueHeir/grass.git", branch = "main" }
-grass_io        = { git = "https://github.com/SueHeir/grass.git", branch = "main" }
-grass_mpi       = { git = "https://github.com/SueHeir/grass.git", branch = "main" }
-grass_multi     = { git = "https://github.com/SueHeir/grass.git", branch = "main" }
-grass_scheduler = { git = "https://github.com/SueHeir/grass.git", branch = "main" }
+# Shared substrates + framework (single source, matching dev_soil_sph,
+# dev_field_efvm, and dev_couple_peri_cfd).
+sph_core        = { package = "soil_sph_core", git = "https://github.com/SueHeir/dev_soil_sph.git", branch = "main" }
+soil_core       = { git = "https://github.com/SueHeir/soil.git", rev = "7316cc8bd9f1ad3573a7ac89b972689e46bd0bc0", default-features = false, features = ["precision-double"] }
+field_core      = { git = "https://github.com/SueHeir/field.git", rev = "5c26fda8478ada20ab5886fe33b02f2cd82faca5" }
+grass_app       = { git = "https://github.com/SueHeir/grass.git", rev = "3e00781a357a0793c17dcadc61d418b4c849785e" }
+grass_io        = { git = "https://github.com/SueHeir/grass.git", rev = "3e00781a357a0793c17dcadc61d418b4c849785e" }
+grass_mpi       = { git = "https://github.com/SueHeir/grass.git", rev = "3e00781a357a0793c17dcadc61d418b4c849785e" }
+grass_multi     = { git = "https://github.com/SueHeir/grass.git", rev = "3e00781a357a0793c17dcadc61d418b4c849785e" }
+grass_scheduler = { git = "https://github.com/SueHeir/grass.git", rev = "3e00781a357a0793c17dcadc61d418b4c849785e" }
 
 serde = { version = "1", features = ["derive"] }
 
