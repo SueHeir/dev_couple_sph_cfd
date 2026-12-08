@@ -76,6 +76,12 @@ DOCUMENTED_EXCLUSIONS: dict[str, str] = {
         "multi-case 3-D compressible sonic-nozzle crater campaign; too heavy "
         "for stock PR CI"
     ),
+    "examples/bench_psi_fluidized_landing/sweep.py": (
+        "multi-case 3-D PSI fluidized-regolith landing & bearing campaign "
+        "(Cases A/B/C/D + CFD/SPH ladder + MPI + 1080p MP4) with documented "
+        "honest FAIL on medium-grid CFD staircasing/symmetry ratios in "
+        "examples/VALIDATION.md; too heavy for stock PR CI"
+    ),
 }
 
 

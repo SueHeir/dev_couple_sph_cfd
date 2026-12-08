@@ -1,0 +1,1 @@
+{"host":"Elizabeths-Mac-Mini-2","steps":80,"dt":5.000000e-6,"sph_mass_err":0.000000e0,"drag_sym_err":3.634605e-15,"gas_mass_closure":1.072818e-13,"gas_mom_closure":9.474941e-15,"gas_energy_closure":2.325606e-15,"n_covered":24,"n_fresh":24,"min_rho":4.759687e-3,"min_p":693.4267,"min_t":234.5225,"max_mach":2.0248,"n_nan":0,"pass":true}
