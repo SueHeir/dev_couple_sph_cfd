@@ -983,13 +983,13 @@ Follow-up half-window runs in [`examples/bench_metzger_scour/`](bench_metzger_sc
 - **Invariance (`mpi_invariance.sh`, `Elizabeths-Mac-Mini-2`, `aarch64-apple-darwin`, `sp = 4.0 mm`, `t <= 0.05 s`):**
   - `np = 2/4/8` vs `np = 1`: width, mass and `n_eroded` match (`n_eroded` is off by one at one `np = 2` row). Depth differs by at most `0.99 mm` (a single-parcel jump), volume by at most `0.045 cm³`, `u_max` by at most `3.5e-5` relative.
   - The negative control differs by `3.55 mm` depth, `8.74 mm` width, `0.28 cm³` and `6` eroded parcels.
-  - **Not bit-exact.** Euler and laminar `np = 4` controls (x86_64) also diverge by one parcel layer in depth by `0.01–0.02 s`.
+  - **Not bit-exact.** Euler and laminar `np = 4` controls (x86_64) also diverge by one parcel layer in depth by `0.01–0.02 s`. Re-running the same `np = 4` case is deterministic (12 identical rows).
 - **Long horizon vs serial `sp = 2.0 mm` (reference: serial runs on `main`):**
   - Earth: the fixed `np = 4` run differs by -6.9% in depth and -2.2% in volume at `0.515 s`, with a mean volume difference of `1.6%`. Before the fix: +32.0% / +41.3% / `26.4%`.
   - Hyper-g: depth differs by -0.8% at `0.410 s`, against +119.4% before the fix. The volume comparison is confounded by a `t = 0` crater-metric offset.
 - **Withdrawn:** the earlier 4-rank results on this branch (Earth "FULL Gate 2 PASS", `d_end = 1.236 cm`; Hyper-g `d_end = 0.479 cm`) were made with the defect, so they are withdrawn.
 - **Re-runs (4 ranks, `32×16×36`, `30,000` free parcels, bands unchanged):**
-  - Earth 1-g (`Elizabeths-Mac-Mini-2`, `2138 s` wall) reaches `t = 0.650 s`; the local mac-run wrapper was interrupted at t = 0.650 s, so the remainder is WITHHELD: `d = 0.686 cm`, `V = 5.71 cm³`. Gate 1 **FAIL**. Gate 2: `R² = 0.940`, `a = 0.201 cm`, `b = 51.8 /s`, **FAIL**. Gate 3 **FAIL**. Gate 6 **PASS**.
+  - Earth 1-g (`Elizabeths-Mac-Mini-2`, `2138 s` wall) reaches `t = 0.650 s`; WITHHELD past 0.650 s because the local mac-run wrapper was interrupted there, and a relaunch on the shared mini-2 (load up to 66) could not get further within the 3 h budget: `d = 0.686 cm`, `V = 5.71 cm³`. Gate 1 **FAIL**. Gate 2: `R² = 0.940`, `a = 0.201 cm`, `b = 51.8 /s`, **FAIL**. Gate 3 **FAIL**. Gate 6 **PASS**.
   - Hyper-g (`Elizabeths-Mac-Mini`, `3652 s` wall) reaches `t = 1.000 s`: `d = 0.311 cm`, `V = 1.45 cm³`, `dV/dt = 0.69 cm³/s`. Gate 6 **PASS**.
 - **Weak points:**
   - No pre-registered invariance band.
