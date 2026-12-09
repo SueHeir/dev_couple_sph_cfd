@@ -1,0 +1,13 @@
+Darwin Elizabeths-Mac-Mini.local arm64
+rustc 1.100.1 (20ddd0171 2026-11-25)
+mpirun (Open MPI) 5.0.11
+MAC_RUN_HOST=Elizabeths-Mac-Mini
+build_rc=0
+mpi_shields_positivity_guard np=1 rc=0
+mpi_shields_positivity_guard np=2 rc=0
+mpi_shields_positivity_guard np=4 rc=0
+mpi_shields_positivity_guard np=8 rc=0
+mpi_shields_sink np=1 rc=0
+mpi_shields_sink np=2 rc=0
+mpi_shields_sink np=4 rc=0
+mpi_shields_sink np=8 rc=0
