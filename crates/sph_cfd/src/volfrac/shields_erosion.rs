@@ -245,10 +245,10 @@ pub struct SubgridShieldsScratch {
     /// Per-cell collective positivity-guard scale (MPI path).
     #[cfg(feature = "mpi-routing")]
     cell_scale: Vec<f64>,
-    /// Routed per-rank `(flag, alpha)` slot pairs for the guard min-reduction.
+    /// Routed per-copy partial stencil minima `alpha` for the guard min-reduction.
     #[cfg(feature = "mpi-routing")]
     alpha_partial: Vec<f64>,
-    /// Owner-side reduced `(flag, alpha)` slot pairs for the guard.
+    /// Owner-side min-reduced `alpha` per owned parcel for the guard.
     #[cfg(feature = "mpi-routing")]
     alpha_owned: Vec<f64>,
 }
@@ -2133,16 +2133,13 @@ pub fn assemble_subgrid_shields_sink_mpi_with_dt(
         let n_clamped = comm.all_reduce_sum_f64(local_n_clamped as f64).round() as usize;
         diag.n_guard_clamped_cells = n_clamped;
         if n_clamped > 0 {
-            // Sparse reverse min-reduction of per-rank stencil minima. The
-            // routing layer only offers deterministic sums, so each rank
-            // writes `(1.0, alpha_local)` into its own slot pair of a
-            // `2 * n_ranks` stride; all other slots are zero, so the sum is
-            // exact and the owner recovers every contribution bit-for-bit.
-            let n_ranks = comm.size().max(1) as usize;
-            let my_rank = comm.rank().max(0) as usize;
-            let a_stride = 2 * n_ranks;
+            // Sparse reverse min-reduction of per-rank stencil minima: each
+            // routed copy carries this rank's partial `min cell_scale` over the
+            // stencil cells it owns, and the owner receives the min over all
+            // copies (`MpiCouplingBuffers::reverse_reduce_min_f64`, exact and
+            // bit-identical under any decomposition; `+inf` if no copy).
             scratch.alpha_partial.clear();
-            scratch.alpha_partial.resize(n_routed * a_stride, 0.0);
+            scratch.alpha_partial.resize(n_routed, 1.0);
             for (idx, p) in mpi_bufs.routed_points().iter().enumerate() {
                 let mut alpha_local = 1.0f64;
                 if local_any_clamped {
@@ -2191,17 +2188,15 @@ pub fn assemble_subgrid_shields_sink_mpi_with_dt(
                         }
                     }
                 }
-                let b = idx * a_stride + 2 * my_rank;
-                scratch.alpha_partial[b] = 1.0;
-                scratch.alpha_partial[b + 1] = alpha_local;
+                scratch.alpha_partial[idx] = alpha_local;
             }
             scratch.alpha_owned.clear();
-            scratch.alpha_owned.resize(n_local * a_stride, 0.0);
-            mpi_bufs.reverse_reduce_f64(
+            scratch.alpha_owned.resize(n_local, 1.0);
+            mpi_bufs.reverse_reduce_min_f64(
                 comm,
-                a_stride,
-                &scratch.alpha_partial[..n_routed * a_stride],
-                &mut scratch.alpha_owned[..n_local * a_stride],
+                1,
+                &scratch.alpha_partial[..n_routed],
+                &mut scratch.alpha_owned[..n_local],
             );
 
             local_sph_force = [0.0; 3];
@@ -2210,13 +2205,7 @@ pub fn assemble_subgrid_shields_sink_mpi_with_dt(
                 if f[0] == 0.0 && f[1] == 0.0 && f[2] == 0.0 {
                     continue;
                 }
-                let b = k * a_stride;
-                let mut alpha = 1.0f64;
-                for r in 0..n_ranks {
-                    if scratch.alpha_owned[b + 2 * r] > 0.5 {
-                        alpha = alpha.min(scratch.alpha_owned[b + 2 * r + 1]);
-                    }
-                }
+                let alpha = 1.0f64.min(scratch.alpha_owned[k]);
                 let f_scaled = [alpha * f[0], alpha * f[1], alpha * f[2]];
                 out_forces[k] = f_scaled;
                 local_sph_force[0] += f_scaled[0];
