@@ -174,6 +174,25 @@ pub struct SubgridShieldsConfig {
     ///
     /// Default: `false` (preserves legacy discrete parcel-layer detachment).
     pub partial_porosity_erosion: bool,
+    /// When `partial_porosity_erosion` is `true`, decouple fully eroded
+    /// (`ξ_i >= 1`) top-layer parcels from the `-F_detach` momentum sink so
+    /// pinned top-layer parcels (`|v| <= 0.2 m/s`, intact volume `= 0`) do not
+    /// choke the near-bed wall jet over newly exposed un-eroded lower layers
+    /// (`ξ_j < 1`).
+    ///
+    /// Specifically, when both `partial_porosity_erosion` and
+    /// `decouple_pinned_detach_sink` are `true`:
+    /// - Actively eroding parcels (`0 <= ξ_i < 1`) exchange only the physical
+    ///   grain-scale saltation momentum rate `F_salt = ṁ_ero (u_salt d̂ - v_p)`
+    ///   with exact equal-and-opposite `-F_salt` deposited into `CfdState.rhs`
+    ///   (preserving exact Newton's 3rd law and `∫_0^1 F_salt dt = m_p Δv`).
+    /// - Fully eroded parcels (`ξ_i >= 1`) whose intact porosity volume is
+    ///   already zero exert zero Shields force and zero CFD momentum sink
+    ///   (resetting `ξ_i -> 0` only once swept into dilute airborne motion
+    ///   `ε > eps_surf_max && |v| > 0.2 m/s`).
+    ///
+    /// Default: `false` (preserves prior `F_salt + F_detach` behavior).
+    pub decouple_pinned_detach_sink: bool,
 }
 
 impl Default for SubgridShieldsConfig {
@@ -203,6 +222,7 @@ impl Default for SubgridShieldsConfig {
             detach_time_s: 0.04,
             apply_cfd_reaction: true,
             partial_porosity_erosion: false,
+            decouple_pinned_detach_sink: false,
         }
     }
 }
@@ -665,6 +685,7 @@ pub fn evaluate_subgrid_shields_erosion(
     compute_porosity_gradient(mesh, porosity, &mut scratch.grad_eps);
 
     let mut min_tau_cr = f64::INFINITY;
+    let decouple_detach = cfg.partial_porosity_erosion && cfg.decouple_pinned_detach_sink;
 
     for (idx, p) in points.iter().enumerate() {
         let sx = axis_stencil(
@@ -743,6 +764,14 @@ pub fn evaluate_subgrid_shields_erosion(
             if idx < progress.len() {
                 progress[idx] = 0.0;
             }
+            continue;
+        }
+
+        // Decoupled pinned-detach sink: once a parcel's intact sub-grid thickness
+        // is fully eroded (`ξ_i >= 1`), it must not continue injecting `-F_detach`
+        // (or double-counted `-F_salt`) into the coarse wall-jet cell over newly
+        // exposed lower layers (`ξ_j < 1`).
+        if decouple_detach && xi_cur >= 1.0 {
             continue;
         }
 
@@ -877,7 +906,7 @@ pub fn evaluate_subgrid_shields_erosion(
             continue;
         }
 
-        if xi >= 1.0 {
+        if !decouple_detach && xi >= 1.0 {
             diag.n_detaching += 1;
         }
 
@@ -907,10 +936,15 @@ pub fn evaluate_subgrid_shields_erosion(
         let f_mag = if cfg.partial_porosity_erosion {
             let m_dot_ero = m_p * (v_e / cfg.parcel_spacing.max(1e-12));
             let f_salt = m_dot_ero * dv_needed;
-            let ramp = ((xi - 0.85) / 0.15).clamp(0.0, 1.0);
-            let f_detach =
-                ramp * (cfg.lift_weight_factor * w_p + m_p * dv_needed / cfg.detach_time_s.max(1e-6));
-            f_salt + f_detach
+            if cfg.decouple_pinned_detach_sink {
+                f_salt
+            } else {
+                let ramp = ((xi - 0.85) / 0.15).clamp(0.0, 1.0);
+                let f_detach = ramp
+                    * (cfg.lift_weight_factor * w_p
+                        + m_p * dv_needed / cfg.detach_time_s.max(1e-6));
+                f_salt + f_detach
+            }
         } else {
             cfg.lift_weight_factor * w_p + m_p * dv_needed / cfg.detach_time_s.max(1e-6)
         };
@@ -1032,6 +1066,9 @@ fn compute_parcel_shields_reaction_force(
     if tau_b <= tau_cr || u_t_mag <= 1e-12 {
         return (tau_b, tau_cr, None);
     }
+    if cfg.partial_porosity_erosion && cfg.decouple_pinned_detach_sink && xi >= 1.0 {
+        return (tau_b, tau_cr, None);
+    }
 
     let t_hat = [u_t[0] / u_t_mag, u_t[1] / u_t_mag, u_t[2] / u_t_mag];
     let dir_raw = [
@@ -1071,10 +1108,14 @@ fn compute_parcel_shields_reaction_force(
         );
         let m_dot_ero = m_p * (v_e / cfg.parcel_spacing.max(1e-12));
         let f_salt = m_dot_ero * dv_needed;
-        let ramp = ((xi - 0.85) / 0.15).clamp(0.0, 1.0);
-        let f_detach =
-            ramp * (cfg.lift_weight_factor * w_p + m_p * dv_needed / cfg.detach_time_s.max(1e-6));
-        f_salt + f_detach
+        if cfg.decouple_pinned_detach_sink {
+            f_salt
+        } else {
+            let ramp = ((xi - 0.85) / 0.15).clamp(0.0, 1.0);
+            let f_detach = ramp
+                * (cfg.lift_weight_factor * w_p + m_p * dv_needed / cfg.detach_time_s.max(1e-6));
+            f_salt + f_detach
+        }
     } else {
         cfg.lift_weight_factor * w_p + m_p * dv_needed / cfg.detach_time_s.max(1e-6)
     };
@@ -1167,10 +1208,11 @@ pub fn assemble_subgrid_shields_sink_global_with_dt(
 
     let use_pi = point_implicit && dt > 0.0;
     let mut min_tau_cr = f64::INFINITY;
+    let decouple_detach = cfg.partial_porosity_erosion && cfg.decouple_pinned_detach_sink;
 
     for (idx, p) in points.iter().enumerate() {
         let xi = progress.get(idx).copied().unwrap_or(0.0);
-        if !cfg.partial_porosity_erosion && xi < 1.0 {
+        if (!cfg.partial_porosity_erosion && xi < 1.0) || (decouple_detach && xi >= 1.0) {
             continue;
         }
 
@@ -1322,7 +1364,7 @@ pub fn assemble_subgrid_shields_sink_global_with_dt(
         };
 
         diag.n_eroding += 1;
-        if xi >= 1.0 {
+        if !decouple_detach && xi >= 1.0 {
             diag.n_detaching += 1;
         }
         out_forces[idx] = f_ero;
@@ -1845,9 +1887,11 @@ pub fn assemble_subgrid_shields_sink_mpi_with_dt(
     scratch.cand_normals.clear();
     scratch.cand_ref_points.clear();
 
+    let decouple_detach = cfg.partial_porosity_erosion && cfg.decouple_pinned_detach_sink;
+
     for (k, p) in local_points.iter().enumerate() {
         let xi = local_progress.get(k).copied().unwrap_or(0.0);
-        if !cfg.partial_porosity_erosion && xi < 1.0 {
+        if (!cfg.partial_porosity_erosion && xi < 1.0) || (decouple_detach && xi >= 1.0) {
             continue;
         }
         let v_mag = (p.vel[0] * p.vel[0] + p.vel[1] * p.vel[1] + p.vel[2] * p.vel[2]).sqrt();
@@ -3635,6 +3679,238 @@ mod tests {
                     rhs_mom[d],
                     diag_p.total_sph_force[d],
                     err
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn decouple_pinned_detach_sink_frees_lower_layer_and_preserves_newton3_and_zero_alloc() {
+        // Construct a 3-D bed slab where the top layer (iz = 5, z = -0.002) is
+        // already fully eroded (`xi = 1.0`, intact porosity volume = 0) and pinned
+        // (`|v| = 0`), exposing the un-eroded second layer (iz = 4, z = -0.006, `xi = 0.25`).
+        let (mesh, _, _, eos, points, pcfg) = make_slab_case(15.0);
+        let global = GlobalUniformGrid::from_serial_mesh(&mesh);
+
+        let progress_mixed: Vec<f64> = points
+            .iter()
+            .map(|p| {
+                if p.pos[2] > -0.004 {
+                    1.0
+                } else if p.pos[2] > -0.008 {
+                    0.25
+                } else {
+                    0.0
+                }
+            })
+            .collect();
+
+        // Deposit partial-erosion porosity (top layer contributes 0 intact volume).
+        let scaled_pts: Vec<PeriPoint> = points
+            .iter()
+            .zip(progress_mixed.iter())
+            .map(|(p, &xi)| PeriPoint {
+                volume: p.volume * (1.0 - xi).clamp(0.0, 1.0),
+                ..*p
+            })
+            .collect();
+        let n_cells = mesh.n_cells_total();
+        let mut por = PorosityField {
+            eps: vec![1.0; n_cells],
+            ..PorosityField::default()
+        };
+        let _ = deposit_solid_fraction(&mesh, &scaled_pts, &mut por, pcfg);
+        let [nx, ny, nz] = mesh.dims();
+        let ng = mesh.n_ghost();
+        for iz in 0..nz {
+            for iy in 0..ny {
+                for g in 0..ng {
+                    let c_lo = mesh.idx_raw(g, iy + ng, iz + ng);
+                    let c_src_lo = mesh.idx_raw(nx + g, iy + ng, iz + ng);
+                    por.eps[c_lo] = por.eps[c_src_lo];
+                    let c_hi = mesh.idx_raw(nx + ng + g, iy + ng, iz + ng);
+                    let c_src_hi = mesh.idx_raw(ng + g, iy + ng, iz + ng);
+                    por.eps[c_hi] = por.eps[c_src_hi];
+                }
+            }
+        }
+        for iz in 0..nz {
+            for ix in 0..(nx + 2 * ng) {
+                for g in 0..ng {
+                    let c_lo = mesh.idx_raw(ix, g, iz + ng);
+                    let c_src_lo = mesh.idx_raw(ix, ny + g, iz + ng);
+                    por.eps[c_lo] = por.eps[c_src_lo];
+                    let c_hi = mesh.idx_raw(ix, ny + ng + g, iz + ng);
+                    let c_src_hi = mesh.idx_raw(ix, ng + g, iz + ng);
+                    por.eps[c_hi] = por.eps[c_src_hi];
+                }
+            }
+        }
+        for iy in 0..(ny + 2 * ng) {
+            for ix in 0..(nx + 2 * ng) {
+                let c_bot = mesh.idx_raw(ix, iy, ng);
+                let c_top = mesh.idx_raw(ix, iy, nz + ng - 1);
+                for g in 0..ng {
+                    let c_lo = mesh.idx_raw(ix, iy, g);
+                    por.eps[c_lo] = por.eps[c_bot];
+                    let c_hi = mesh.idx_raw(ix, iy, nz + ng + g);
+                    por.eps[c_hi] = por.eps[c_top];
+                }
+            }
+        }
+
+        let make_state = || {
+            let mut st = CfdState {
+                u: vec![cfd_state::ConsVar::default(); n_cells],
+                rhs: vec![cfd_state::ConsVar::default(); n_cells],
+                ..CfdState::default()
+            };
+            let u_intr = eos.prim_to_cons(&PrimVar::new(1.205, 15.0, 0.0, 0.0, 101_325.0, 293.0));
+            for c in 0..n_cells {
+                st.u[c] = u_intr * por.eps[c];
+            }
+            st
+        };
+
+        let cfg_coupled = SubgridShieldsConfig {
+            partial_porosity_erosion: true,
+            decouple_pinned_detach_sink: false,
+            apply_cfd_reaction: true,
+            ..SubgridShieldsConfig::default()
+        };
+        let cfg_decoupled = SubgridShieldsConfig {
+            partial_porosity_erosion: true,
+            decouple_pinned_detach_sink: true,
+            apply_cfd_reaction: true,
+            ..SubgridShieldsConfig::default()
+        };
+
+        let mut scratch = SubgridShieldsScratch::default();
+        let mut state_c = make_state();
+        let mut forces_c = Vec::new();
+        let diag_c = assemble_subgrid_shields_sink_global_with_dt(
+            &mesh,
+            &global,
+            &mut state_c,
+            &por,
+            &eos,
+            &points,
+            &progress_mixed,
+            pcfg,
+            &cfg_coupled,
+            5e-6,
+            true,
+            true,
+            &mut scratch,
+            &mut forces_c,
+        );
+
+        let mut state_d = make_state();
+        let mut forces_d = Vec::new();
+        let diag_d = assemble_subgrid_shields_sink_global_with_dt(
+            &mesh,
+            &global,
+            &mut state_d,
+            &por,
+            &eos,
+            &points,
+            &progress_mixed,
+            pcfg,
+            &cfg_decoupled,
+            5e-6,
+            true,
+            true,
+            &mut scratch,
+            &mut forces_d,
+        );
+
+        // 1. Coupled mode has pinned top-layer detaching sink; decoupled mode eliminates it.
+        assert!(diag_c.n_detaching > 0);
+        assert_eq!(diag_d.n_detaching, 0);
+        assert!(
+            diag_d.n_eroding > 0,
+            "newly exposed second layer must erode under decoupled sink"
+        );
+        assert!(
+            diag_d.total_cfd_sink[0].abs() < 0.50 * diag_c.total_cfd_sink[0].abs(),
+            "decoupling pinned -F_detach must strongly reduce spurious wall-jet sink: decoupled={:.4e} coupled={:.4e}",
+            diag_d.total_cfd_sink[0],
+            diag_c.total_cfd_sink[0]
+        );
+
+        // 2. Every pinned top-layer parcel (xi >= 1) receives exact zero force;
+        //    exposed second-layer parcels (xi = 0.25) receive positive +x F_salt.
+        let mut second_layer_active = 0usize;
+        for (idx, p) in points.iter().enumerate() {
+            if p.pos[2] > -0.004 {
+                assert_eq!(
+                    forces_d[idx], [0.0; 3],
+                    "pinned top-layer parcel {idx} must have exact zero decoupled force"
+                );
+            } else if p.pos[2] > -0.008 && forces_d[idx][0] > 0.0 {
+                second_layer_active += 1;
+            }
+        }
+        assert!(
+            second_layer_active > 0,
+            "un-eroded second layer must receive active continuous saltation force"
+        );
+
+        // 3. Exact Newton's 3rd law (< 1e-13) on the decoupled RK sink.
+        let mut rhs_mom = [0.0; 3];
+        for (c, rhs) in state_d.rhs.iter().enumerate().take(n_cells) {
+            if !mesh.is_local_cell(c) {
+                continue;
+            }
+            let vol = mesh.cell_volume(c);
+            rhs_mom[0] += vol * rhs.rho_u;
+            rhs_mom[1] += vol * rhs.rho_v;
+            rhs_mom[2] += vol * rhs.rho_w;
+        }
+        for d in 0..3 {
+            let err = (rhs_mom[d] + diag_d.total_sph_force[d]).abs();
+            let scale = diag_d.total_sph_force[d].abs().max(1e-12);
+            assert!(
+                err / scale < 1e-13,
+                "decoupled RK sink Newton-3rd mismatch dim {d}: err={err:.3e}"
+            );
+        }
+
+        // 4. Progress update: pinned top-layer parcels stay at xi = 1.0 (no reset/oscillation),
+        //    while exposed second-layer parcels advance progress, with zero scratch reallocations.
+        let cap_grad = scratch.grad_eps.capacity();
+        let cap_sink = scratch.sink_rhs_buf.capacity();
+        let mut state_eval = make_state();
+        let mut prog_eval = progress_mixed.clone();
+        let mut forces_eval = Vec::with_capacity(points.len());
+        let diag_eval = evaluate_subgrid_shields_erosion(
+            &mesh,
+            &mut state_eval,
+            &por,
+            &eos,
+            &points,
+            pcfg,
+            &cfg_decoupled,
+            0.005,
+            &mut prog_eval,
+            &mut scratch,
+            &mut forces_eval,
+        );
+        assert_eq!(diag_eval.n_detaching, 0);
+        assert!(diag_eval.n_eroding > 0);
+        assert_eq!(scratch.grad_eps.capacity(), cap_grad);
+        assert_eq!(scratch.sink_rhs_buf.capacity(), cap_sink);
+        for (idx, p) in points.iter().enumerate() {
+            if p.pos[2] > -0.004 {
+                assert_eq!(
+                    prog_eval[idx], 1.0,
+                    "pinned top-layer parcel must keep xi=1.0 without stationary oscillation"
+                );
+                assert_eq!(forces_eval[idx], [0.0; 3]);
+            } else if p.pos[2] > -0.008 {
+                assert!(
+                    prog_eval[idx] > 0.25,
+                    "exposed second-layer parcel must advance erosion progress"
                 );
             }
         }
