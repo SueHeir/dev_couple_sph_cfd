@@ -1,0 +1,38 @@
+Comm: processors 1 1 1
+Domain: -0.05 0.05 -0.008 0.058 -0.056 0.35
+Domain: boundary p f f
+Neighbor: skin_fraction=1.2 bin_size=0.014 rebuild=displacement newton=off distance_kernel=Scalar
+Run: 10000000 steps
+dev_soil_sph: inserted 14300 local particles
+Neighbor: ghost_cutoff=0.0146 (pair_cutoff=0.0125 + buffer=0.0021)
+Neighbor: bins 13x8x34 (with ghost layers), 13 forward stencil cells
+
+Step         Atoms        Ke           Neighbors    Walltime     Stepps      
+-----------------------------------------------------------------------------
+0            14300        6.583117e-9  1026700      0.1942       0.0         
+100          14300        9.248365e-5  1026700      11.4639      8.7         
+200          14300        9.064236e-5  1026700      11.5365      8.7         
+300          14300        3.770172e-5  1026700      11.6435      8.6         
+400          14300        2.114658e-5  1026700      11.6457      8.6         
+500          14300        1.598687e-5  1026700      11.6070      8.6         
+600          14300        1.387654e-5  1026700      11.7743      8.5         
+700          14300        1.243453e-5  1026700      11.8473      8.4         
+800          14300        1.041136e-5  1026700      10.0348      10.0        
+900          14300        8.373123e-6  1026700      6.8582       14.6        
+1000         14300        6.704332e-6  1026700      6.9682       14.4        
+1100         14300        5.539713e-6  1026700      6.8940       14.5        
+1200         14300        4.738669e-6  1026700      6.8412       14.6        
+1300         14300        5.216637e-6  1026700      6.8409       14.6        
+1400         14300        1.261684e-5  1026700      6.9037       14.5        
+bench_metzger_scour host=unknown ranks=1 decomp=1x1x1 halo=Full26 tag=x86_euler_np1 turb=Euler pope=true ti=0.050 drag=DiFelice pgrad=true shields=true two_way=true partial_por=true decouple_detach=false rate_scale=1.00 g=9.81 u_jet=30.0 grid=32x16x36 sp=0.0040 h_bed=0.0480 half_win=true severed=false n_free=3600 z0=-0.00040 settle[damped=1284 verify=214 damp=0.99269 vmax=0.0371 vrms=0.0104 p_mean=211.5] couples=4 sph/couple=125
+  k=   0/4 t= 0.000s d= 0.00cm W= 0.00cm V=  0.00cm3 eroded=   0/3600 umax= 35.1m/s w_bed=34.5m/s p_stag=  861Pa mut/mu=    0 vsph= 0.04m/s qs_steps=600 mass_err=0.00e0 wall=192.1s shields[surf=2056 ero=26 det=0 tau_max=1.07Pa tau_cr=0.03Pa ve=0.240m/s F=8.1mN sink=8.1mN]
+1500         14300        1.998809e-5  1038450      56.1839      1.8         
+1600         14300        6.886857e-5  1038450      6.8560       14.6        
+  k=   1/4 t= 0.005s d= 0.00cm W= 0.00cm V=  0.00cm3 eroded=  39/3600 umax= 35.1m/s w_bed=34.5m/s p_stag=  634Pa mut/mu=    0 vsph= 0.45m/s qs_steps=20 mass_err=0.00e0 wall=202.4s shields[surf=1993 ero=33 det=0 tau_max=0.96Pa tau_cr=0.03Pa ve=0.097m/s F=3.7mN sink=3.7mN]
+1700         14300        1.245302e-4  1040928      8.5234       11.7        
+  k=   2/4 t= 0.010s d= 0.55cm W= 1.58cm V=  0.46cm3 eroded=  52/3600 umax= 35.3m/s w_bed=34.6m/s p_stag=  556Pa mut/mu=    0 vsph= 0.57m/s qs_steps=20 mass_err=0.00e0 wall=212.7s shields[surf=2037 ero=28 det=0 tau_max=0.90Pa tau_cr=0.03Pa ve=0.013m/s F=1.0mN sink=1.0mN]
+1800         14300        1.702177e-4  1041630      8.5786       11.7        
+  k=   3/4 t= 0.015s d= 0.58cm W= 2.12cm V=  1.77cm3 eroded=  56/3600 umax= 35.5m/s w_bed=34.8m/s p_stag=  548Pa mut/mu=    0 vsph= 0.66m/s qs_steps=20 mass_err=0.00e0 wall=223.0s shields[surf=2015 ero=28 det=0 tau_max=1.09Pa tau_cr=0.03Pa ve=0.014m/s F=0.8mN sink=0.8mN]
+1900         14300        2.319742e-4  1042002      8.6565       11.6        
+  k=   4/4 t= 0.020s d= 0.86cm W= 2.55cm V=  2.53cm3 eroded=  62/3600 umax= 35.3m/s w_bed=34.8m/s p_stag=  569Pa mut/mu=    0 vsph= 0.93m/s qs_steps=20 mass_err=0.00e0 wall=233.3s shields[surf=2010 ero=10 det=0 tau_max=0.67Pa tau_cr=0.03Pa ve=0.003m/s F=0.2mN sink=0.2mN]
+DONE ranks=1 tag=x86_euler_np1 t_end=0.020s d_final=0.860cm W_final=2.550cm V_final=2.529cm3 mass_err=0.000e0 wall=233.3s

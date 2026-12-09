@@ -1,0 +1,68 @@
+[elizabeth-hpc][[41773,1],0][../../../../../../opal/mca/btl/tcp/btl_tcp_proc.c:266:mca_btl_tcp_proc_create_interface_graph] Unable to find reachable pairing between local and remote interfaces
+[elizabeth-hpc][[41773,1],3][../../../../../../opal/mca/btl/tcp/btl_tcp_proc.c:266:mca_btl_tcp_proc_create_interface_graph] Unable to find reachable pairing between local and remote interfaces
+[elizabeth-hpc][[41773,1],0][../../../../../../opal/mca/btl/tcp/btl_tcp_proc.c:266:mca_btl_tcp_proc_create_interface_graph] [elizabeth-hpc][[41773,1],2][../../../../../../opal/mca/btl/tcp/btl_tcp_proc.c:266:mca_btl_tcp_proc_create_interface_graph] Unable to find reachable pairing between local and remote interfaces
+[elizabeth-hpc][[41773,1],1][../../../../../../opal/mca/btl/tcp/btl_tcp_proc.c:266:mca_btl_tcp_proc_create_interface_graph] Unable to find reachable pairing between local and remote interfaces
+Unable to find reachable pairing between local and remote interfaces
+[elizabeth-hpc][[41773,1],2][../../../../../../opal/mca/btl/tcp/btl_tcp_proc.c:266:mca_btl_tcp_proc_create_interface_graph] Unable to find reachable pairing between local and remote interfaces
+[elizabeth-hpc][[41773,1],1][../../../../../../opal/mca/btl/tcp/btl_tcp_proc.c:266:mca_btl_tcp_proc_create_interface_graph] Unable to find reachable pairing between local and remote interfaces
+[elizabeth-hpc][[41773,1],3][../../../../../../opal/mca/btl/tcp/btl_tcp_proc.c:266:mca_btl_tcp_proc_create_interface_graph] Unable to find reachable pairing between local and remote interfaces
+[elizabeth-hpc][[41773,1],2][../../../../../../opal/mca/btl/tcp/btl_tcp_proc.c:266:mca_btl_tcp_proc_create_interface_graph] Unable to find reachable pairing between local and remote interfaces
+[elizabeth-hpc][[41773,1],3][../../../../../../opal/mca/btl/tcp/btl_tcp_proc.c:266:mca_btl_tcp_proc_create_interface_graph] Unable to find reachable pairing between local and remote interfaces
+[elizabeth-hpc][[41773,1],2][../../../../../../opal/mca/btl/tcp/btl_tcp_proc.c:266:mca_btl_tcp_proc_create_interface_graph] Unable to find reachable pairing between local and remote interfaces
+[elizabeth-hpc][[41773,1],0][../../../../../../opal/mca/btl/tcp/btl_tcp_proc.c:266:mca_btl_tcp_proc_create_interface_graph] Unable to find reachable pairing between local and remote interfaces
+[elizabeth-hpc][[41773,1],1][../../../../../../opal/mca/btl/tcp/btl_tcp_proc.c:266:mca_btl_tcp_proc_create_interface_graph] Unable to find reachable pairing between local and remote interfaces
+[elizabeth-hpc][[41773,1],3][../../../../../../opal/mca/btl/tcp/btl_tcp_proc.c:266:mca_btl_tcp_proc_create_interface_graph] Unable to find reachable pairing between local and remote interfaces
+[elizabeth-hpc][[41773,1],2][../../../../../../opal/mca/btl/tcp/btl_tcp_proc.c:266:mca_btl_tcp_proc_create_interface_graph] Unable to find reachable pairing between local and remote interfaces
+[elizabeth-hpc][[41773,1],0][../../../../../../opal/mca/btl/tcp/btl_tcp_proc.c:266:mca_btl_tcp_proc_create_interface_graph] Unable to find reachable pairing between local and remote interfaces
+[elizabeth-hpc][[41773,1],3][../../../../../../opal/mca/btl/tcp/btl_tcp_proc.c:266:mca_btl_tcp_proc_create_interface_graph] Unable to find reachable pairing between local and remote interfaces
+[elizabeth-hpc][[41773,1],2][../../../../../../opal/mca/btl/tcp/btl_tcp_proc.c:266:mca_btl_tcp_proc_create_interface_graph] Unable to find reachable pairing between local and remote interfaces
+[elizabeth-hpc][[41773,1],1][../../../../../../opal/mca/btl/tcp/btl_tcp_proc.c:266:mca_btl_tcp_proc_create_interface_graph] Unable to find reachable pairing between local and remote interfaces
+[elizabeth-hpc][[41773,1],0][../../../../../../opal/mca/btl/tcp/btl_tcp_proc.c:266:mca_btl_tcp_proc_create_interface_graph] Unable to find reachable pairing between local and remote interfaces
+[elizabeth-hpc][[41773,1],3][../../../../../../opal/mca/btl/tcp/btl_tcp_proc.c:266:mca_btl_tcp_proc_create_interface_graph] Unable to find reachable pairing between local and remote interfaces
+[elizabeth-hpc][[41773,1],0][../../../../../../opal/mca/btl/tcp/btl_tcp_proc.c:266:mca_btl_tcp_proc_create_interface_graph] Unable to find reachable pairing between local and remote interfaces
+[elizabeth-hpc][[41773,1],1][../../../../../../opal/mca/btl/tcp/btl_tcp_proc.c:266:mca_btl_tcp_proc_create_interface_graph] Unable to find reachable pairing between local and remote interfaces
+[elizabeth-hpc][[41773,1],1][../../../../../../opal/mca/btl/tcp/btl_tcp_proc.c:266:mca_btl_tcp_proc_create_interface_graph] Unable to find reachable pairing between local and remote interfaces
+Comm: processors 2 2 1
+Domain: -0.05 0.05 -0.008 0.058 -0.056 0.35
+Domain: boundary p f f
+Neighbor: skin_fraction=1.2 bin_size=0.014 rebuild=displacement newton=off distance_kernel=Scalar
+Run: 10000000 steps
+Run: 10000000 steps
+Run: 10000000 steps
+Run: 10000000 steps
+dev_soil_sph: inserted 3432 local particles
+dev_soil_sph: inserted 3718 local particles
+dev_soil_sph: inserted 3718 local particles
+dev_soil_sph: inserted 3432 local particles
+Neighbor: ghost_cutoff=0.0146 (pair_cutoff=0.0125 + buffer=0.0021)
+Neighbor: bins 7x6x34 (with ghost layers), 13 forward stencil cells
+
+Step         Atoms        Ke           Neighbors    Walltime     Stepps      
+-----------------------------------------------------------------------------
+0            14300        6.583117e-9  1026700      0.0613       0.0         
+100          14300        9.248365e-5  1026700      2.9457       33.9        
+200          14300        9.064236e-5  1026700      2.9628       33.8        
+300          14300        3.770172e-5  1026700      3.0261       33.0        
+400          14300        2.114658e-5  1026700      3.0395       32.9        
+500          14300        1.598687e-5  1026700      2.9880       33.5        
+600          14300        1.387654e-5  1026700      3.0300       33.0        
+700          14300        1.243453e-5  1026700      3.0054       33.3        
+800          14300        1.041136e-5  1026700      3.0054       33.3        
+900          14300        8.373123e-6  1026700      3.0031       33.3        
+1000         14300        6.704332e-6  1034950      3.0378       32.9        
+1100         14300        5.539713e-6  1034950      3.0377       32.9        
+1200         14300        4.738669e-6  1034950      2.9897       33.4        
+1300         14300        5.216637e-6  1034950      3.0182       33.1        
+1400         14300        1.261684e-5  1034950      3.0295       33.0        
+bench_metzger_scour host=unknown ranks=4 decomp=2x2x1 halo=Full26 tag=x86_euler_np4 turb=Euler pope=true ti=0.050 drag=DiFelice pgrad=true shields=true two_way=true partial_por=true decouple_detach=false rate_scale=1.00 g=9.81 u_jet=30.0 grid=32x16x36 sp=0.0040 h_bed=0.0480 half_win=true severed=false n_free=3600 z0=-0.00040 settle[damped=1284 verify=214 damp=0.99269 vmax=0.0371 vrms=0.0104 p_mean=211.5] couples=4 sph/couple=125
+  k=   0/4 t= 0.000s d= 0.00cm W= 0.00cm V=  0.00cm3 eroded=   0/3600 umax= 35.1m/s w_bed=34.5m/s p_stag=  861Pa mut/mu=    0 vsph= 0.04m/s qs_steps=600 mass_err=0.00e0 wall=68.8s shields[surf=2056 ero=26 det=0 tau_max=1.07Pa tau_cr=0.03Pa ve=0.240m/s F=8.1mN sink=8.1mN]
+1500         14300        1.998809e-5  1034950      26.6258      3.8         
+1600         14300        6.886857e-5  1034950      2.7771       36.0        
+  k=   1/4 t= 0.005s d= 0.00cm W= 0.00cm V=  0.00cm3 eroded=  39/3600 umax= 35.1m/s w_bed=34.5m/s p_stag=  634Pa mut/mu=    0 vsph= 0.45m/s qs_steps=20 mass_err=0.00e0 wall=73.1s shields[surf=1993 ero=33 det=0 tau_max=0.96Pa tau_cr=0.03Pa ve=0.097m/s F=3.7mN sink=3.7mN]
+1700         14300        1.245302e-4  1040916      3.6556       27.4        
+  k=   2/4 t= 0.010s d= 0.54cm W= 1.58cm V=  0.46cm3 eroded=  52/3600 umax= 35.3m/s w_bed=34.6m/s p_stag=  556Pa mut/mu=    0 vsph= 0.57m/s qs_steps=20 mass_err=0.00e0 wall=77.5s shields[surf=2037 ero=28 det=0 tau_max=0.90Pa tau_cr=0.03Pa ve=0.013m/s F=1.0mN sink=1.0mN]
+1800         14300        1.702177e-4  1041636      3.6341       27.5        
+  k=   3/4 t= 0.015s d= 0.58cm W= 2.12cm V=  1.74cm3 eroded=  56/3600 umax= 35.5m/s w_bed=34.8m/s p_stag=  548Pa mut/mu=    0 vsph= 0.66m/s qs_steps=20 mass_err=0.00e0 wall=81.9s shields[surf=2015 ero=28 det=0 tau_max=1.09Pa tau_cr=0.03Pa ve=0.014m/s F=0.8mN sink=0.8mN]
+1900         14300        2.319742e-4  1041986      3.7306       26.8        
+  k=   4/4 t= 0.020s d= 0.78cm W= 2.55cm V=  2.52cm3 eroded=  62/3600 umax= 35.3m/s w_bed=34.8m/s p_stag=  569Pa mut/mu=    0 vsph= 0.93m/s qs_steps=20 mass_err=0.00e0 wall=86.3s shields[surf=2010 ero=10 det=0 tau_max=0.67Pa tau_cr=0.03Pa ve=0.003m/s F=0.2mN sink=0.2mN]
+DONE ranks=4 tag=x86_euler_np4 t_end=0.020s d_final=0.778cm W_final=2.550cm V_final=2.522cm3 mass_err=0.000e0 wall=86.3s

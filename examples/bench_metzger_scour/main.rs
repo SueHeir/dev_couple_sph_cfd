@@ -114,8 +114,9 @@ struct MetzgerArgs {
     z_dom_hi: f64,
     video_dir: Option<PathBuf>,
     /// CFD mesh halo topology. `Full26` (default) also exchanges the edge and
-    /// corner ghosts that a 2-D/3-D rank split creates; `FaceOnly` is kept only
-    /// as the negative control for the MPI invariance check (`--halo-face-only`).
+    /// corner ghosts that a 2-D/3-D rank split creates; `FaceOnly`
+    /// (`--halo-face-only`) is kept as a comparison case for the MPI invariance
+    /// check (it was bit-identical to `Full26` there).
     halo_topology: HaloTopology,
     /// Negative control (`--sst-ghost-bc-on-rank-faces`): keep the physical SST
     /// BC on rank-internal sides, so `sst_prepare_system` overwrites the
@@ -674,10 +675,10 @@ fn main() {
     let global = GlobalUniformGrid::from_mesh_config(&cfg_mesh);
 
     let mut cfd = App::new();
-    // Equivalent to `FieldDefaultPlugins`, but with a Full26 halo: the trilinear
-    // porosity/drag deposition, MUSCL and SST gradient stencils read diagonal
-    // (edge/corner) ghosts, which the face-only default never refreshes under a
-    // 2x2x1 split (measured: 5.1e-4 rel u_max drift vs serial at 4 ranks).
+    // Equivalent to `FieldDefaultPlugins`, but with a Full26 halo so the
+    // edge/corner ghosts of a 2x2x1 / 2x2x2 split are refreshed for any stencil
+    // that reads them. On the mpi_invariance.sh case FaceOnly and Full26 gave
+    // bit-identical np = 4 CSVs, so this is a precaution, not a measured fix.
     cfd.add_plugins(CommPlugin)
         .add_plugins(FieldRegistryPlugin)
         .add_plugins(UniformMeshPlugin::new(cfg_mesh).with_halo_topology(cfg.halo_topology))
