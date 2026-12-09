@@ -420,24 +420,26 @@ fn stage_weight_and_reset(scheme: StageWeightScheme, stage: RkStage) -> (f64, bo
 }
 
 /// Solve the scalar point-implicit drag balance for a general monotone
-/// [`GranularDragLaw`]:
+/// [`GranularDragLaw`] with an explicit effective solid volume fraction
+/// `phi_eff`:
 ///
 /// ```text
-///   (m_g_pred + dt * β(w*)) * w* = m_g_pred * w_pred,
+///   (m_g_pred + dt * phi_eff * (β/φ)(ε, w*)) * w* = m_g_pred * w_pred,
 /// ```
 ///
 /// returning the post-drag relative speed `w* ∈ [0, w_pred]`.
 ///
-/// For `Ergun` and `MacDonald`, delegates directly to
-/// [`peri_cfd::drag::point_implicit_darcy_forchheimer`]. For nonlinear closures
-/// (`WenYu`, `Gidaspow`, `DiFelice`), solves the strictly monotone scalar
-/// equation on `[0, w_pred]` via safeguarded bisection/secant to machine
-/// tolerance.
+/// Passing `phi_eff = (1 - ε).max(φ_drag)` where `φ_drag = Σ_p w_{p,c} V_p / V_c`
+/// is the actual drag-producing parcel solid fraction in the cell ensures
+/// point-implicit stability even when `PorosityField` omits eroded/lofted
+/// parcels (`ε = 1.0`, `1 - ε = 0`) under partial-porosity erosion or clamps
+/// `ε` at `eps_min`.
 #[inline]
 #[allow(clippy::too_many_arguments)]
-pub fn solve_point_implicit_granular_speed(
+pub fn solve_point_implicit_granular_speed_with_phi(
     law: GranularDragLaw,
     eps: f64,
+    phi_eff: f64,
     rho: f64,
     mu: f64,
     m_g_pred: f64,
@@ -445,10 +447,12 @@ pub fn solve_point_implicit_granular_speed(
     dt: f64,
     corrupt_eps_power: bool,
 ) -> f64 {
-    if w_pred <= 0.0 || dt <= 0.0 || matches!(law, GranularDragLaw::Zero) {
+    if w_pred <= 0.0 || dt <= 0.0 || phi_eff <= 0.0 || matches!(law, GranularDragLaw::Zero) {
         return w_pred;
     }
-    if !corrupt_eps_power {
+    let eps_c = eps.clamp(1e-6, 1.0);
+    let phi_por = 1.0 - eps_c;
+    if !corrupt_eps_power && (phi_eff - phi_por).abs() <= 1e-12 {
         match law {
             GranularDragLaw::Ergun { diameter } => {
                 let pi = point_implicit_darcy_forchheimer(
@@ -490,20 +494,20 @@ pub fn solve_point_implicit_granular_speed(
         }
     }
 
-    let eps_c = eps.clamp(1e-6, 1.0);
     let scale_err = if corrupt_eps_power { 1.0 / eps_c } else { 1.0 };
     let m = m_g_pred.max(1e-30);
     let rhs = m * w_pred;
 
-    // g(w) = (m + dt * beta(w)) * w - m * w_pred is strictly increasing on [0, w_pred]
-    // with g(0) = -m * w_pred < 0 and g(w_pred) = dt * beta(w_pred) * w_pred >= 0.
+    // g(w) = (m + dt * phi_eff * beta_over_phi(w)) * w - m * w_pred is strictly
+    // increasing on [0, w_pred] with g(0) = -m * w_pred < 0 and g(w_pred) >= 0.
     let eval = |w: f64| -> f64 {
-        let beta = law.beta(eps_c, rho, mu, w) * scale_err;
+        let beta = phi_eff * law.beta_over_phi(eps_c, rho, mu, w) * scale_err;
         (m + dt * beta) * w - rhs
     };
 
     let (mut lo, mut hi) = (0.0, w_pred);
-    let mut w = w_pred / (1.0 + dt * law.beta(eps_c, rho, mu, w_pred) * scale_err / m);
+    let beta0 = phi_eff * law.beta_over_phi(eps_c, rho, mu, w_pred) * scale_err;
+    let mut w = w_pred / (1.0 + dt * beta0 / m);
     for _ in 0..40 {
         let f = eval(w);
         if f.abs() <= 1e-13 * rhs {
@@ -518,7 +522,7 @@ pub fn solve_point_implicit_granular_speed(
             return 0.5 * (lo + hi);
         }
         // Fixed-point / secant step clamped inside (lo, hi).
-        let beta_w = law.beta(eps_c, rho, mu, w) * scale_err;
+        let beta_w = phi_eff * law.beta_over_phi(eps_c, rho, mu, w) * scale_err;
         let w_fp = rhs / (m + dt * beta_w);
         w = if w_fp > lo && w_fp < hi {
             0.5 * (w_fp + 0.5 * (lo + hi))
@@ -527,6 +531,40 @@ pub fn solve_point_implicit_granular_speed(
         };
     }
     0.5 * (lo + hi)
+}
+
+/// Solve the scalar point-implicit drag balance for a general monotone
+/// [`GranularDragLaw`]:
+///
+/// ```text
+///   (m_g_pred + dt * β(w*)) * w* = m_g_pred * w_pred,
+/// ```
+///
+/// returning the post-drag relative speed `w* ∈ [0, w_pred]`.
+#[inline]
+#[allow(clippy::too_many_arguments)]
+pub fn solve_point_implicit_granular_speed(
+    law: GranularDragLaw,
+    eps: f64,
+    rho: f64,
+    mu: f64,
+    m_g_pred: f64,
+    w_pred: f64,
+    dt: f64,
+    corrupt_eps_power: bool,
+) -> f64 {
+    let phi_eff = 1.0 - eps.clamp(1e-6, 1.0);
+    solve_point_implicit_granular_speed_with_phi(
+        law,
+        eps,
+        phi_eff,
+        rho,
+        mu,
+        m_g_pred,
+        w_pred,
+        dt,
+        corrupt_eps_power,
+    )
 }
 
 /// Evaluate granular drag + `-V_p ∇p` on each SPH particle on a serial
@@ -590,6 +628,68 @@ pub fn assemble_granular_exchange_global_with_dt(
         Vec::new()
     };
 
+    // Actual cell-level drag solid volume fraction `φ_drag[c] = Σ_p w_{p,c} V_p / V_c`
+    // so point-implicit stabilization stays strictly contractive even when
+    // `PorosityField` omits eroded/lofted parcels (partial-porosity erosion,
+    // where `1 - ε_c = 0` in free gas) or clamps `ε` at `eps_min`.
+    let phi_drag = if use_point_implicit {
+        let mut buf = vec![0.0f64; state.rhs.len()];
+        for p in points {
+            if p.volume <= 0.0 {
+                continue;
+            }
+            let sx = axis_stencil(
+                p.pos[0],
+                global.bounds_lo[0],
+                global.bounds_hi[0],
+                global.dims[0],
+                porosity_cfg.wrap.periodic[0],
+                porosity_cfg.kernel,
+            );
+            let sy = axis_stencil(
+                p.pos[1],
+                global.bounds_lo[1],
+                global.bounds_hi[1],
+                global.dims[1],
+                porosity_cfg.wrap.periodic[1],
+                porosity_cfg.kernel,
+            );
+            let sz = axis_stencil(
+                p.pos[2],
+                global.bounds_lo[2],
+                global.bounds_hi[2],
+                global.dims[2],
+                porosity_cfg.wrap.periodic[2],
+                porosity_cfg.kernel,
+            );
+            for &(gi, wx) in sx.as_slice() {
+                if gi < offset[0] || gi >= offset[0] + local_dims[0] {
+                    continue;
+                }
+                let li = gi - offset[0];
+                for &(gj, wy) in sy.as_slice() {
+                    if gj < offset[1] || gj >= offset[1] + local_dims[1] {
+                        continue;
+                    }
+                    let lj = gj - offset[1];
+                    let wxy = wx * wy;
+                    for &(gk, wz) in sz.as_slice() {
+                        if gk < offset[2] || gk >= offset[2] + local_dims[2] {
+                            continue;
+                        }
+                        let lk = gk - offset[2];
+                        let w = wxy * wz;
+                        let c = mesh.idx_raw(li + ng, lj + ng, lk + ng);
+                        buf[c] += w * p.volume / mesh.cell_volume(c);
+                    }
+                }
+            }
+        }
+        buf
+    } else {
+        Vec::new()
+    };
+
     out_forces.clear();
     out_forces.reserve(points.len());
 
@@ -625,6 +725,7 @@ pub fn assemble_granular_exchange_global_with_dt(
         let mut u_g = [0.0; 3];
         let mut m_g_pred = 0.0;
         let mut u_g_pred = [0.0; 3];
+        let mut phi_actual = 0.0;
         let mut eps = 0.0;
         let mut grad_p = [0.0; 3];
         let mut stencil_cells = [(0usize, 0.0f64); 27];
@@ -669,6 +770,7 @@ pub fn assemble_granular_exchange_global_with_dt(
                         u_g_pred[0] += w * (state.u[c].rho_u + dt * state.rhs[c].rho_u) * inv_m;
                         u_g_pred[1] += w * (state.u[c].rho_v + dt * state.rhs[c].rho_v) * inv_m;
                         u_g_pred[2] += w * (state.u[c].rho_w + dt * state.rhs[c].rho_w) * inv_m;
+                        phi_actual += w * phi_drag[c];
                     }
 
                     stencil_cells[n_stencil] = (c, w);
@@ -703,9 +805,11 @@ pub fn assemble_granular_exchange_global_with_dt(
             if w_pred == 0.0 || matches!(law, GranularDragLaw::Zero) {
                 [0.0; 3]
             } else {
-                let w_new = solve_point_implicit_granular_speed(
+                let phi_eff = (1.0 - eps_c).max(phi_actual);
+                let w_new = solve_point_implicit_granular_speed_with_phi(
                     law,
                     eps_c,
+                    phi_eff,
                     rho,
                     drag_cfg.viscosity,
                     m_g_pred,
@@ -848,7 +952,7 @@ pub fn granular_drag_source_system(
 // ─── MPI-distributed granular drag exchange (`feature = "mpi-routing"`) ─────
 
 #[cfg(feature = "mpi-routing")]
-const GRANULAR_GATHER_STRIDE: usize = 12;
+const GRANULAR_GATHER_STRIDE: usize = 13;
 #[cfg(feature = "mpi-routing")]
 const GRANULAR_SCATTER_STRIDE: usize = 4;
 
@@ -870,6 +974,7 @@ pub struct GranularExchangeScratch {
     owned_closure_flat: Vec<f64>,
     routed_closure_flat: Vec<f64>,
     drag_rhs_scratch: Vec<[f64; 4]>,
+    phi_drag_scratch: Vec<f64>,
     stage_forces_scratch: Vec<PointForce>,
 }
 
@@ -944,6 +1049,64 @@ pub fn assemble_granular_exchange_mpi_with_dt(
     let use_point_implicit = drag_cfg.integration == DragIntegration::PointImplicit && dt > 0.0;
     let n_routed = mpi_bufs.routed_point_count();
 
+    // Pass 0 (point-implicit): deposit actual cell-level drag solid volume fraction
+    // `φ_drag[c] = Σ_p w_{p,c} V_p / V_c` across all routed parcels overlapping this rank.
+    if use_point_implicit {
+        scratch.phi_drag_scratch.resize(state.rhs.len(), 0.0);
+        scratch.phi_drag_scratch.fill(0.0);
+        for p in mpi_bufs.routed_points() {
+            if p.volume <= 0.0 {
+                continue;
+            }
+            let sx = axis_stencil(
+                p.pos[0],
+                global.bounds_lo[0],
+                global.bounds_hi[0],
+                global.dims[0],
+                porosity_cfg.wrap.periodic[0],
+                porosity_cfg.kernel,
+            );
+            let sy = axis_stencil(
+                p.pos[1],
+                global.bounds_lo[1],
+                global.bounds_hi[1],
+                global.dims[1],
+                porosity_cfg.wrap.periodic[1],
+                porosity_cfg.kernel,
+            );
+            let sz = axis_stencil(
+                p.pos[2],
+                global.bounds_lo[2],
+                global.bounds_hi[2],
+                global.dims[2],
+                porosity_cfg.wrap.periodic[2],
+                porosity_cfg.kernel,
+            );
+            for &(gi, wx) in sx.as_slice() {
+                if gi < offset[0] || gi >= offset[0] + local_dims[0] {
+                    continue;
+                }
+                let li = gi - offset[0];
+                for &(gj, wy) in sy.as_slice() {
+                    if gj < offset[1] || gj >= offset[1] + local_dims[1] {
+                        continue;
+                    }
+                    let lj = gj - offset[1];
+                    let wxy = wx * wy;
+                    for &(gk, wz) in sz.as_slice() {
+                        if gk < offset[2] || gk >= offset[2] + local_dims[2] {
+                            continue;
+                        }
+                        let lk = gk - offset[2];
+                        let w = wxy * wz;
+                        let c = mesh.idx_raw(li + ng, lj + ng, lk + ng);
+                        scratch.phi_drag_scratch[c] += w * p.volume / mesh.cell_volume(c);
+                    }
+                }
+            }
+        }
+    }
+
     // Pass 1: CFD local weighted stencil gather over routed points only.
     scratch
         .partial_soa
@@ -1016,6 +1179,7 @@ pub fn assemble_granular_exchange_mpi_with_dt(
                         acc[9] += w * (state.u[c].rho_u + dt * state.rhs[c].rho_u) * inv_m;
                         acc[10] += w * (state.u[c].rho_v + dt * state.rhs[c].rho_v) * inv_m;
                         acc[11] += w * (state.u[c].rho_w + dt * state.rhs[c].rho_w) * inv_m;
+                        acc[12] += w * scratch.phi_drag_scratch[c];
                     }
                 }
             }
@@ -1079,9 +1243,11 @@ pub fn assemble_granular_exchange_mpi_with_dt(
             if w_pred == 0.0 || matches!(law, GranularDragLaw::Zero) {
                 [0.0; 3]
             } else {
-                let w_new = solve_point_implicit_granular_speed(
+                let phi_eff = (1.0 - eps_c).max(s[12]);
+                let w_new = solve_point_implicit_granular_speed_with_phi(
                     law,
                     eps_c,
+                    phi_eff,
                     rho,
                     drag_cfg.viscosity,
                     m_g_pred,
@@ -1873,5 +2039,118 @@ mod tests {
                 / scale;
             assert!(err < 1e-14, "momentum mismatch for {law:?}: {err:.3e}");
         }
+    }
+
+    #[test]
+    fn lofted_parcels_partial_porosity_point_implicit_no_overshoot() {
+        // Reproduces the deep-crater partial-porosity-erosion edge case:
+        // lofted/eroded parcels (xi = 1.0) deposit zero intact solid volume into
+        // `PorosityField` (so `eps = 1.0`, `1 - eps = 0.0` in the gas plume),
+        // yet still exchange full drag `p.volume * beta_over_phi * u_rel` on a
+        // Weiss-Smith pseudo-timestep `dt ~ 3.5e-5 s`. Without accounting for
+        // actual parcel solid volume fraction `phi_drag = sum(w V_p / V_c)` in
+        // the point-implicit solver, `beta(eps=1) = 0` collapses to explicit
+        // drag and overshoots/reverses the gas velocity (driving negative
+        // pressure / NaN under RK3 + Weiss-Smith preconditioning).
+        let dx = 0.003125;
+        let dz = 0.003436;
+        let cfg = UniformMeshConfig {
+            nx: 4,
+            ny: 4,
+            nz: 4,
+            ng: 1,
+            bounds_lo: [0.0, 0.0, 0.0],
+            bounds_hi: [4.0 * dx, 4.0 * dx, 4.0 * dz],
+            x_edges: None,
+            y_edges: None,
+            z_edges: None,
+        };
+        let mesh = UniformMesh::from_config(&cfg);
+        let eos = IdealGas::air();
+        let n_cells = mesh.n_cells_total();
+        let u0 = eos.prim_to_cons(&PrimVar::new(1.2, 30.0, 0.0, 0.0, 101_325.0, 293.0));
+        let mut state = CfdState {
+            u: vec![u0; n_cells],
+            u0: vec![u0; n_cells],
+            rhs: vec![cfd_state::ConsVar::ZERO; n_cells],
+        };
+        // Pure gas porosity (eps = 1.0) as produced by partial-porosity erosion
+        // when all parcels in the cell have xi = 1.0.
+        let por = PorosityField {
+            eps: vec![1.0; n_cells],
+            phi: vec![0.0; n_cells],
+            solid_vol: vec![0.0; n_cells],
+            deps_dt: vec![0.0; n_cells],
+        };
+
+        // 4 lofted sp = 2.5 mm parcels (V_p = 0.6 * sp^3) clustered at the
+        // center of cell (1, 1, 1).
+        let v_p = 0.6 * 0.0025_f64.powi(3);
+        let cx = 1.5 * dx;
+        let cy = 1.5 * dx;
+        let cz = 1.5 * dz;
+        let pts: Vec<PeriPoint> = (0..4)
+            .map(|k| PeriPoint {
+                id: k as u64 + 1,
+                pos: [cx, cy, cz],
+                vel: [0.0, 0.0, 0.0],
+                volume: v_p,
+            })
+            .collect();
+
+        let pcfg = PorosityConfig {
+            kernel: DepositionKernel::Trilinear,
+            wrap: BoundaryWrap {
+                periodic: [false, false, false],
+            },
+            eps_min: 0.25,
+        };
+        let drag_cfg = GranularDragConfig {
+            viscosity: 1.81e-5,
+            include_pressure_grad: false,
+            include_drag_work: true,
+            stage_weights: StageWeightScheme::TvdRk3,
+            integration: DragIntegration::PointImplicit,
+            corrupt_eps_power: false,
+        };
+        let law = GranularDragLaw::DiFelice { diameter: 2.75e-4 };
+        let dt = 3.5e-5; // typical Weiss-Smith pseudo-dt at U_jet = 30 m/s
+
+        let mut out = Vec::new();
+        let totals = assemble_granular_exchange_with_dt(
+            &mesh,
+            &mut state,
+            &por,
+            &eos,
+            &pts,
+            &PointGranularDrag::uniform(law),
+            pcfg,
+            drag_cfg,
+            dt,
+            &mut out,
+        );
+
+        // Exact Newton's 3rd law must still hold.
+        let f_norm = totals.pd_drag_force[0].abs().max(1e-30);
+        let mom_err = (totals.cfd_drag_sink[0] + totals.pd_drag_force[0]).abs() / f_norm;
+        assert!(mom_err < 1e-13, "momentum conservation error {mom_err:.3e}");
+
+        // Forward Euler stage update must NOT reverse gas velocity or violate positivity.
+        let ng = mesh.n_ghost();
+        let c = mesh.idx_raw(1 + ng, 1 + ng, 1 + ng);
+        let u_new = state.u[c] + state.rhs[c] * dt;
+        let prim_new = eos.cons_to_prim(&u_new);
+        assert!(
+            prim_new.u >= 0.0 && prim_new.u <= 30.0,
+            "point-implicit drag overshot gas velocity: u_old=30.0 -> u_new={:.3} (rhs.rho_u={:.3e})",
+            prim_new.u,
+            state.rhs[c].rho_u
+        );
+        assert!(
+            prim_new.rho > 0.0 && prim_new.p > 0.0 && prim_new.p.is_finite(),
+            "post-drag state lost positivity: rho={:.3e}, p={:.3e}",
+            prim_new.rho,
+            prim_new.p
+        );
     }
 }

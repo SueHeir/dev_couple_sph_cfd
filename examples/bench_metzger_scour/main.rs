@@ -880,8 +880,10 @@ fn main() {
         let wall_s = t_wall0.elapsed().as_secs_f64();
 
         if cfd_nan > 0 || sph_nan > 0 {
+            let (w_bed, p_stag, max_mut) = measure_jet_diagnostics(&parent);
             eprintln!(
-                "ERROR: non-finite state at k={k} t={t_sim:.5}s cfd_nan={cfd_nan} sph_nan={sph_nan} umax={umax:.2} vmax_sph={vmax_sph:.3}"
+                "ERROR: non-finite state at k={k} t={t_sim:.5}s cfd_nan={cfd_nan} sph_nan={sph_nan} umax={umax:.2} vmax_sph={vmax_sph:.3} w_bed={w_bed:.2} p_stag={p_stag:.1} max_mut/mu={max_mut:.1} qs_steps={} qs_div={}",
+                report.substeps, report.diverged
             );
             std::process::exit(2);
         }

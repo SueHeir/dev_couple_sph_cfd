@@ -1335,6 +1335,119 @@ pub fn assemble_subgrid_shields_sink_global_with_dt(
         }
     }
 
+    if use_pi {
+        // Collective cell-level momentum positivity guard: when multiple
+        // eroding parcels share a cell, their summed reaction sink must not
+        // overshoot the predicted cell momentum (`dt * |S_mom| <= 0.9 * |p_pred|`).
+        // If any cell exceeds this bound, conservatively rescale every parcel
+        // overlapping that cell by `min_{c in stencil} cell_scale[c]` and
+        // rebuild `sink_rhs_buf` so Newton's 3rd law remains exact to round-off.
+        let mut any_clamped = false;
+        let mut cell_scale = Vec::new();
+        for (c, s) in scratch.sink_rhs_buf.iter().enumerate() {
+            let s_mag = (s[0] * s[0] + s[1] * s[1] + s[2] * s[2]).sqrt();
+            if s_mag <= 0.0 {
+                continue;
+            }
+            let px = state.u[c].rho_u + dt * state.rhs[c].rho_u;
+            let py = state.u[c].rho_v + dt * state.rhs[c].rho_v;
+            let pz = state.u[c].rho_w + dt * state.rhs[c].rho_w;
+            let p_mag = (px * px + py * py + pz * pz).sqrt();
+            let max_rate = 0.9 * p_mag / dt;
+            if s_mag > max_rate {
+                if !any_clamped {
+                    cell_scale.resize(state.rhs.len(), 1.0f64);
+                    any_clamped = true;
+                }
+                cell_scale[c] = (max_rate / s_mag).clamp(0.0, 1.0);
+            }
+        }
+        if any_clamped {
+            scratch.sink_rhs_buf.fill([0.0; 4]);
+            diag.total_sph_force = [0.0; 3];
+            diag.total_cfd_sink = [0.0; 3];
+            for (idx, p) in points.iter().enumerate() {
+                let f = out_forces[idx];
+                if f[0] == 0.0 && f[1] == 0.0 && f[2] == 0.0 {
+                    continue;
+                }
+                let sx = axis_stencil(
+                    p.pos[0],
+                    global.bounds_lo[0],
+                    global.bounds_hi[0],
+                    global.dims[0],
+                    porosity_cfg.wrap.periodic[0],
+                    porosity_cfg.kernel,
+                );
+                let sy = axis_stencil(
+                    p.pos[1],
+                    global.bounds_lo[1],
+                    global.bounds_hi[1],
+                    global.dims[1],
+                    porosity_cfg.wrap.periodic[1],
+                    porosity_cfg.kernel,
+                );
+                let sz = axis_stencil(
+                    p.pos[2],
+                    global.bounds_lo[2],
+                    global.bounds_hi[2],
+                    global.dims[2],
+                    porosity_cfg.wrap.periodic[2],
+                    porosity_cfg.kernel,
+                );
+                let mut alpha = 1.0f64;
+                let mut stencil_cells = [(0usize, 0.0f64); 27];
+                let mut n_stencil = 0usize;
+                for &(gi, wx) in sx.as_slice() {
+                    if gi < offset[0] || gi >= offset[0] + local_dims[0] {
+                        continue;
+                    }
+                    let li = gi - offset[0];
+                    for &(gj, wy) in sy.as_slice() {
+                        if gj < offset[1] || gj >= offset[1] + local_dims[1] {
+                            continue;
+                        }
+                        let lj = gj - offset[1];
+                        let wxy = wx * wy;
+                        for &(gk, wz) in sz.as_slice() {
+                            if gk < offset[2] || gk >= offset[2] + local_dims[2] {
+                                continue;
+                            }
+                            let lk = gk - offset[2];
+                            let w = wxy * wz;
+                            let c = mesh.idx_raw(li + ng, lj + ng, lk + ng);
+                            alpha = alpha.min(cell_scale[c]);
+                            stencil_cells[n_stencil] = (c, w);
+                            n_stencil += 1;
+                        }
+                    }
+                }
+                let f_scaled = [alpha * f[0], alpha * f[1], alpha * f[2]];
+                out_forces[idx] = f_scaled;
+                diag.total_sph_force[0] += f_scaled[0];
+                diag.total_sph_force[1] += f_scaled[1];
+                diag.total_sph_force[2] += f_scaled[2];
+                let work = if include_work {
+                    f_scaled[0] * p.vel[0] + f_scaled[1] * p.vel[1] + f_scaled[2] * p.vel[2]
+                } else {
+                    0.0
+                };
+                for &(c, w) in &stencil_cells[..n_stencil] {
+                    let w_inv_v = w / mesh.cell_volume(c);
+                    scratch.sink_rhs_buf[c][0] += f_scaled[0] * w_inv_v;
+                    scratch.sink_rhs_buf[c][1] += f_scaled[1] * w_inv_v;
+                    scratch.sink_rhs_buf[c][2] += f_scaled[2] * w_inv_v;
+                    if include_work {
+                        scratch.sink_rhs_buf[c][3] += work * w_inv_v;
+                    }
+                    diag.total_cfd_sink[0] -= w * f_scaled[0];
+                    diag.total_cfd_sink[1] -= w * f_scaled[1];
+                    diag.total_cfd_sink[2] -= w * f_scaled[2];
+                }
+            }
+        }
+    }
+
     for (rhs, s) in state.rhs.iter_mut().zip(scratch.sink_rhs_buf.iter()) {
         rhs.rho_u -= s[0];
         rhs.rho_v -= s[1];
