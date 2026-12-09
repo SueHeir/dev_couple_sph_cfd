@@ -975,3 +975,25 @@ Follow-up half-window runs in [`examples/bench_metzger_scour/`](bench_metzger_sc
   - Hyper-g decoupled at `rate_scale = 1.0` and `2.5` (`t_end = 0.500 s`): depth still stalls at `0.97 / 1.04 sp` (`d(0.5 s) = 0.182 / 0.208 cm`, below the Zenodo Hyper-g envelope `[0.243, 0.441] cm`), and `tau_max` stays `0.71 Pa`, the same as the coupled run. **Hyper-g is not closed**, and the prior pinned-sink root-cause hypothesis is falsified.
   - 1-g decoupled at `rate_scale = 1.0` (`t_end = 0.755 s`) and `2.5` (`t_end = 0.425 s`): `dV/dt = 8.00 / 9.51 cm³/s` against the coupled `8.04 / 9.19 cm³/s` over matched windows (`-0.5% / +3.5%`). There is no Gate 3 over-prediction, but Gate 3 remains an honest **FAIL** (unchanged `±50%` band).
 - **Artifacts:** [`crater_sp2_0mm_decoupled_fdetach_sink.png`](bench_metzger_scour/plots/crater_sp2_0mm_decoupled_fdetach_sink.png), the `half_window_sp2_0mm_decoupled_fdetach_sink` block in [`results_summary.json`](bench_metzger_scour/results_summary.json), and `out/*_decoupled*.csv`. Confounds are stated in the bench README item 6.
+
+## Addendum (2026-12-09): `bench_metzger_scour` — Optional `mpi-routing` Support, SST Rank-Face Fix & `sp = 2.0 mm` 4-Rank Runs
+
+- **Code:** `bench_metzger_scour` builds with `--features mpi-routing`. It uses `sph_cfd::volfrac`'s MPI path: decomposed SPH bed, `Full26` CFD halo, `PipeJetNozzleBc::new_for_subdomain`, `evaluate_subgrid_shields_erosion_mpi`, MPI crater reductions, all-reduced diffusive `dt` and an `EddyViscosity` halo refresh. Hot loops are allocation-free SoA with no atomics.
+- **Defect found:** upstream `sst_prepare_system` writes the physical SST BC into ghosts on rank-internal faces, overwriting the halo-exchanged `(k, ω)`; only `Periodic` sides are skipped. The bench now marks rank-internal sides `Periodic`; `--sst-ghost-bc-on-rank-faces` is the negative control. The proper fix belongs in `dev_field_efvm`.
+- **Invariance (`mpi_invariance.sh`, `Elizabeths-Mac-Mini-2`, `aarch64-apple-darwin`, `sp = 4.0 mm`, `t <= 0.05 s`):**
+  - `np = 2/4/8` vs `np = 1`: width, mass and `n_eroded` match (`n_eroded` is off by one at one `np = 2` row). Depth differs by at most `0.99 mm` (a single-parcel jump), volume by at most `0.045 cm³`, `u_max` by at most `3.5e-5` relative.
+  - The negative control differs by `3.55 mm` depth, `8.74 mm` width, `0.28 cm³` and `6` eroded parcels.
+  - **Not bit-exact.** Euler and laminar `np = 4` controls (x86_64) also diverge by one parcel layer in depth by `0.01–0.02 s`. Re-running the same `np = 4` case is deterministic (12 identical rows).
+- **Long horizon vs serial `sp = 2.0 mm` (reference: serial runs on `main`):**
+  - Earth: the fixed `np = 4` run differs by -6.9% in depth and -2.2% in volume at `0.515 s`, with a mean volume difference of `1.6%`. Before the fix: +32.0% / +41.3% / `26.4%`.
+  - Hyper-g: depth differs by -0.8% at `0.410 s`, against +119.4% before the fix. The volume comparison is confounded by a `t = 0` crater-metric offset.
+- **Withdrawn:** the earlier 4-rank results on this branch (Earth "FULL Gate 2 PASS", `d_end = 1.236 cm`; Hyper-g `d_end = 0.479 cm`) were made with the defect, so they are withdrawn.
+- **Re-runs (4 ranks, `32×16×36`, `30,000` free parcels, bands unchanged):**
+  - Earth 1-g (`Elizabeths-Mac-Mini-2`, `4216 s` wall) reaches `t = 1.000 s`: `d = 0.841 cm`, `V = 7.44 cm³`, `dV/dt = 5.88 cm³/s`. Gate 1 **FAIL** (`25.0%` in scatter). Gate 2: `R² = 0.951`, `a = 0.204 cm`, `b = 48.9 /s`, **FAIL**. Gate 3 **FAIL**. Gate 6 **PASS**. Its rows for `t <= 0.650 s` are bit-identical to an earlier attempt that was interrupted at `0.650 s`.
+  - Hyper-g (`Elizabeths-Mac-Mini`, `3652 s` wall) reaches `t = 1.000 s`: `d = 0.311 cm`, `V = 1.45 cm³`, `dV/dt = 0.69 cm³/s`. Gate 6 **PASS**.
+- **Weak points:**
+  - No pre-registered invariance band.
+  - The serial reference comes from an older commit.
+  - The serial cost for `t = 1.0 s` (`~3.8 h`) is extrapolated.
+  - The Macs were shared with other jobs while these ran.
+  - Details: [`bench_metzger_scour/README.md`](bench_metzger_scour/README.md#mpi-routing--rank-invariance---features-mpi-routing).

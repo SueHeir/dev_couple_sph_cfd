@@ -2325,6 +2325,501 @@ pub fn assemble_subgrid_shields_sink_mpi_with_dt(
     diag
 }
 
+/// MPI-distributed evaluation of sub-grid Shields surface erosion progress
+/// (`ξ_i`) and entrainment forces (`F_ero`) on a decomposed [`UniformMesh`]
+/// (`feature = "mpi-routing"`).
+///
+/// Computes the same per-parcel `ξ_i`, `F_ero` and CFD momentum sink as
+/// [`evaluate_subgrid_shields_erosion`], reusing [`MpiCouplingBuffers`] and
+/// [`SubgridShieldsScratch`] for allocation-free SoA gather/reduce at `p.pos`
+/// and `pos_ref = p.pos + z_ref n̂`. With `comm.size() <= 1` it calls the serial
+/// function directly. With more ranks the stencil partials are summed in a
+/// different order, so results agree with serial to round-off, **not**
+/// bit-for-bit; `tests/mpi_shields_erosion_eval.rs` checks per-parcel `ξ`,
+/// force and per-cell sink against serial to `1e-12` relative on 1/2/4/8 ranks.
+/// Threshold decisions (`τ_b > τ_cr`, `ε` surface classification) can flip on
+/// a round-off difference, so coupled long runs are not expected to stay
+/// identical across rank counts.
+#[cfg(feature = "mpi-routing")]
+#[allow(clippy::too_many_arguments)]
+pub fn evaluate_subgrid_shields_erosion_mpi(
+    mesh: &UniformMesh,
+    global: &GlobalUniformGrid,
+    state: &mut CfdState,
+    porosity: &PorosityField,
+    eos: &dyn Eos,
+    local_points: &[PeriPoint],
+    porosity_cfg: PorosityConfig,
+    cfg: &SubgridShieldsConfig,
+    dt_phys: f64,
+    progress: &mut [f64],
+    comm: &dyn CommBackend,
+    mpi_bufs: &mut MpiCouplingBuffers,
+    ref_mpi_bufs: &mut MpiCouplingBuffers,
+    scratch: &mut SubgridShieldsScratch,
+    out_forces: &mut Vec<[f64; 3]>,
+) -> SubgridShieldsDiagnostics {
+    if mpi_bufs.global_grid.is_none() {
+        mpi_bufs.set_global_grid(global.clone());
+    }
+    if ref_mpi_bufs.global_grid.is_none() {
+        ref_mpi_bufs.set_global_grid(global.clone());
+    }
+    if comm.size() <= 1 {
+        return evaluate_subgrid_shields_erosion(
+            mesh,
+            state,
+            porosity,
+            eos,
+            local_points,
+            porosity_cfg,
+            cfg,
+            dt_phys,
+            progress,
+            scratch,
+            out_forces,
+        );
+    }
+
+    let n_local = local_points.len();
+    out_forces.clear();
+    out_forces.resize(n_local, [0.0; 3]);
+
+    let mut diag = SubgridShieldsDiagnostics::default();
+    if !cfg.enabled {
+        return diag;
+    }
+
+    let g_vec = cfg.gravity;
+    let g_mag = (g_vec[0] * g_vec[0] + g_vec[1] * g_vec[1] + g_vec[2] * g_vec[2]).sqrt();
+    if g_mag <= 0.0 || cfg.parcel_spacing <= 0.0 || cfg.grain_diameter <= 0.0 {
+        return diag;
+    }
+    let up_hat = [-g_vec[0] / g_mag, -g_vec[1] / g_mag, -g_vec[2] / g_mag];
+
+    if !mpi_bufs.is_points_synced() || mpi_bufs.local_point_count() != n_local {
+        mpi_bufs.configure_subdomain(mesh, global, porosity_cfg);
+        mpi_bufs.sync_points(comm, local_points);
+    } else {
+        mpi_bufs.ensure_routing_matches(mesh, global, porosity_cfg, comm);
+    }
+
+    let local_dims = mesh.dims();
+    let ng = mesh.n_ghost();
+    let offset = global.local_offset(mesh);
+    let dx = (global.bounds_hi[0] - global.bounds_lo[0]) / (global.dims[0].max(1) as f64);
+    let dy = (global.bounds_hi[1] - global.bounds_lo[1]) / (global.dims[1].max(1) as f64);
+    let dz = (global.bounds_hi[2] - global.bounds_lo[2]) / (global.dims[2].max(1) as f64);
+    let h_cell = (dx * dy * dz).cbrt();
+    let z_ref = (cfg.z_ref_factor * h_cell).max(1e-6);
+    let k_s = (cfg.roughness_factor * cfg.grain_diameter).max(1e-9);
+    let grad_eps_min = cfg.grad_eps_cell_min / h_cell.max(1e-12);
+    let cos_psi = cfg.eject_angle_rad.cos();
+    let sin_psi = cfg.eject_angle_rad.sin();
+
+    compute_porosity_gradient(mesh, porosity, &mut scratch.grad_eps);
+
+    // Pass 1: CFD local stencil gather of `[w_sum, eps, grad_eps_x, grad_eps_y, grad_eps_z]`
+    // at `p.pos` over routed points.
+    const EVAL_POS_STRIDE: usize = 5;
+    let n_routed = mpi_bufs.routed_point_count();
+    scratch.partial_soa.resize(n_routed * EVAL_POS_STRIDE, 0.0);
+    scratch.partial_soa.fill(0.0);
+
+    for (idx, p) in mpi_bufs.routed_points().iter().enumerate() {
+        let sx = axis_stencil(
+            p.pos[0],
+            global.bounds_lo[0],
+            global.bounds_hi[0],
+            global.dims[0],
+            porosity_cfg.wrap.periodic[0],
+            porosity_cfg.kernel,
+        );
+        let sy = axis_stencil(
+            p.pos[1],
+            global.bounds_lo[1],
+            global.bounds_hi[1],
+            global.dims[1],
+            porosity_cfg.wrap.periodic[1],
+            porosity_cfg.kernel,
+        );
+        let sz = axis_stencil(
+            p.pos[2],
+            global.bounds_lo[2],
+            global.bounds_hi[2],
+            global.dims[2],
+            porosity_cfg.wrap.periodic[2],
+            porosity_cfg.kernel,
+        );
+
+        let mut acc = [0.0f64; EVAL_POS_STRIDE];
+        for &(gi, wx) in sx.as_slice() {
+            if gi < offset[0] || gi >= offset[0] + local_dims[0] {
+                continue;
+            }
+            let li = gi - offset[0];
+            for &(gj, wy) in sy.as_slice() {
+                if gj < offset[1] || gj >= offset[1] + local_dims[1] {
+                    continue;
+                }
+                let lj = gj - offset[1];
+                let wxy = wx * wy;
+                for &(gk, wz) in sz.as_slice() {
+                    if gk < offset[2] || gk >= offset[2] + local_dims[2] {
+                        continue;
+                    }
+                    let lk = gk - offset[2];
+                    let w = wxy * wz;
+                    let c = mesh.idx_raw(li + ng, lj + ng, lk + ng);
+                    let ge = scratch.grad_eps[c];
+                    acc[0] += w;
+                    acc[1] += w * porosity.eps[c];
+                    acc[2] += w * ge[0];
+                    acc[3] += w * ge[1];
+                    acc[4] += w * ge[2];
+                }
+            }
+        }
+        let b = idx * EVAL_POS_STRIDE;
+        scratch.partial_soa[b..b + EVAL_POS_STRIDE].copy_from_slice(&acc);
+    }
+
+    scratch
+        .owned_reduced_soa
+        .resize(n_local * EVAL_POS_STRIDE, 0.0);
+    mpi_bufs.reverse_reduce_f64(
+        comm,
+        EVAL_POS_STRIDE,
+        &scratch.partial_soa[..n_routed * EVAL_POS_STRIDE],
+        &mut scratch.owned_reduced_soa[..n_local * EVAL_POS_STRIDE],
+    );
+
+    // Pass 2a: owner-side surface classification & airborne progress reset.
+    scratch.cand_indices.clear();
+    scratch.cand_normals.clear();
+    scratch.cand_ref_points.clear();
+
+    for (k, p) in local_points.iter().enumerate() {
+        let b = k * EVAL_POS_STRIDE;
+        let w_sum = scratch.owned_reduced_soa[b];
+        if w_sum <= 1e-15 {
+            continue;
+        }
+        let eps = scratch.owned_reduced_soa[b + 1];
+        let grad_eps = [
+            scratch.owned_reduced_soa[b + 2],
+            scratch.owned_reduced_soa[b + 3],
+            scratch.owned_reduced_soa[b + 4],
+        ];
+        let v_mag = (p.vel[0] * p.vel[0] + p.vel[1] * p.vel[1] + p.vel[2] * p.vel[2]).sqrt();
+        let xi_cur = progress.get(k).copied().unwrap_or(0.0);
+
+        if eps > cfg.eps_surf_max
+            && (!cfg.partial_porosity_erosion || xi_cur < 1.0 || v_mag > 0.2)
+        {
+            if k < progress.len() {
+                progress[k] = 0.0;
+            }
+            continue;
+        }
+        if eps < cfg.eps_bed_min {
+            continue;
+        }
+
+        let ge_mag =
+            (grad_eps[0] * grad_eps[0] + grad_eps[1] * grad_eps[1] + grad_eps[2] * grad_eps[2])
+                .sqrt();
+        let n_hat = if ge_mag < grad_eps_min {
+            if cfg.partial_porosity_erosion && xi_cur >= 1.0 {
+                up_hat
+            } else {
+                continue;
+            }
+        } else {
+            [
+                grad_eps[0] / ge_mag,
+                grad_eps[1] / ge_mag,
+                grad_eps[2] / ge_mag,
+            ]
+        };
+        let normal_up_cos = n_hat[0] * up_hat[0] + n_hat[1] * up_hat[1] + n_hat[2] * up_hat[2];
+        if normal_up_cos < cfg.min_normal_up {
+            continue;
+        }
+
+        let pos_ref = [
+            (p.pos[0] + z_ref * n_hat[0]).clamp(global.bounds_lo[0], global.bounds_hi[0]),
+            (p.pos[1] + z_ref * n_hat[1]).clamp(global.bounds_lo[1], global.bounds_hi[1]),
+            (p.pos[2] + z_ref * n_hat[2]).clamp(global.bounds_lo[2], global.bounds_hi[2]),
+        ];
+        scratch.cand_indices.push(k);
+        scratch.cand_normals.push(n_hat);
+        scratch.cand_ref_points.push(PeriPoint {
+            id: p.id,
+            pos: pos_ref,
+            vel: [0.0; 3],
+            volume: 0.0,
+        });
+    }
+
+    let n_cand_local = scratch.cand_indices.len();
+    let total_cand = comm.all_reduce_sum_f64(n_cand_local as f64);
+    diag.n_surface = total_cand.round() as usize;
+    if total_cand <= 0.0 {
+        return diag;
+    }
+
+    // Pass 2b: distributed gas sampling at `pos_ref` via `ref_mpi_bufs`.
+    ref_mpi_bufs.configure_subdomain(mesh, global, porosity_cfg);
+    ref_mpi_bufs.sync_points(comm, &scratch.cand_ref_points);
+    let n_ref_routed = ref_mpi_bufs.routed_point_count();
+    scratch
+        .ref_partial_soa
+        .resize(n_ref_routed * SHIELDS_REF_GATHER_STRIDE, 0.0);
+    scratch.ref_partial_soa.fill(0.0);
+
+    for (idx, rp) in ref_mpi_bufs.routed_points().iter().enumerate() {
+        let sx = axis_stencil(
+            rp.pos[0],
+            global.bounds_lo[0],
+            global.bounds_hi[0],
+            global.dims[0],
+            porosity_cfg.wrap.periodic[0],
+            porosity_cfg.kernel,
+        );
+        let sy = axis_stencil(
+            rp.pos[1],
+            global.bounds_lo[1],
+            global.bounds_hi[1],
+            global.dims[1],
+            porosity_cfg.wrap.periodic[1],
+            porosity_cfg.kernel,
+        );
+        let sz = axis_stencil(
+            rp.pos[2],
+            global.bounds_lo[2],
+            global.bounds_hi[2],
+            global.dims[2],
+            porosity_cfg.wrap.periodic[2],
+            porosity_cfg.kernel,
+        );
+
+        let mut acc = [0.0f64; SHIELDS_REF_GATHER_STRIDE];
+        for &(gi, wx) in sx.as_slice() {
+            if gi < offset[0] || gi >= offset[0] + local_dims[0] {
+                continue;
+            }
+            let li = gi - offset[0];
+            for &(gj, wy) in sy.as_slice() {
+                if gj < offset[1] || gj >= offset[1] + local_dims[1] {
+                    continue;
+                }
+                let lj = gj - offset[1];
+                let wxy = wx * wy;
+                for &(gk, wz) in sz.as_slice() {
+                    if gk < offset[2] || gk >= offset[2] + local_dims[2] {
+                        continue;
+                    }
+                    let lk = gk - offset[2];
+                    let w = wxy * wz;
+                    let c = mesh.idx_raw(li + ng, lj + ng, lk + ng);
+                    let ec = porosity.eps[c].clamp(1e-6, 1.0);
+                    let prim = eos.cons_to_prim(&(state.u[c] * (1.0 / ec)));
+                    acc[0] += w;
+                    acc[1] += w * prim.rho;
+                    acc[2] += w * prim.u;
+                    acc[3] += w * prim.v;
+                    acc[4] += w * prim.w;
+                }
+            }
+        }
+        let b = idx * SHIELDS_REF_GATHER_STRIDE;
+        scratch.ref_partial_soa[b..b + SHIELDS_REF_GATHER_STRIDE].copy_from_slice(&acc);
+    }
+
+    scratch
+        .ref_reduced_soa
+        .resize(n_cand_local * SHIELDS_REF_GATHER_STRIDE, 0.0);
+    ref_mpi_bufs.reverse_reduce_f64(
+        comm,
+        SHIELDS_REF_GATHER_STRIDE,
+        &scratch.ref_partial_soa[..n_ref_routed * SHIELDS_REF_GATHER_STRIDE],
+        &mut scratch.ref_reduced_soa[..n_cand_local * SHIELDS_REF_GATHER_STRIDE],
+    );
+
+    // Pass 3: owner-side Shields progress update and entrainment force evaluation.
+    let mut local_n_eroding = 0usize;
+    let mut local_n_detaching = 0usize;
+    let mut local_max_tau_b = 0.0f64;
+    let mut local_min_tau_cr = f64::INFINITY;
+    let mut local_max_v_e = 0.0f64;
+    let mut local_sph_force = [0.0f64; 3];
+
+    for c_idx in 0..n_cand_local {
+        let k = scratch.cand_indices[c_idx];
+        let n_hat = scratch.cand_normals[c_idx];
+        let normal_up_cos = n_hat[0] * up_hat[0] + n_hat[1] * up_hat[1] + n_hat[2] * up_hat[2];
+        let rb = c_idx * SHIELDS_REF_GATHER_STRIDE;
+        let w_sum = scratch.ref_reduced_soa[rb];
+        if w_sum <= 1e-15 {
+            continue;
+        }
+        let inv_w = 1.0 / w_sum;
+        let rho_g = scratch.ref_reduced_soa[rb + 1] * inv_w;
+        let u_g = [
+            scratch.ref_reduced_soa[rb + 2] * inv_w,
+            scratch.ref_reduced_soa[rb + 3] * inv_w,
+            scratch.ref_reduced_soa[rb + 4] * inv_w,
+        ];
+
+        let p = &local_points[k];
+        let u_rel = [u_g[0] - p.vel[0], u_g[1] - p.vel[1], u_g[2] - p.vel[2]];
+        let u_n = u_rel[0] * n_hat[0] + u_rel[1] * n_hat[1] + u_rel[2] * n_hat[2];
+        let u_t = [
+            u_rel[0] - u_n * n_hat[0],
+            u_rel[1] - u_n * n_hat[1],
+            u_rel[2] - u_n * n_hat[2],
+        ];
+        let u_t_mag = (u_t[0] * u_t[0] + u_t[1] * u_t[1] + u_t[2] * u_t[2]).sqrt();
+
+        let tau_b = bed_shear_stress_rough_wall(rho_g, cfg.gas_viscosity, u_t_mag, z_ref, k_s);
+        if tau_b > local_max_tau_b {
+            local_max_tau_b = tau_b;
+        }
+
+        let (_theta_cr, tau_cr_flat, _u_star_cr, d_star) = shields_threshold(
+            rho_g,
+            cfg.grain_density,
+            g_mag,
+            cfg.grain_diameter,
+            cfg.gas_viscosity,
+        );
+
+        let tau_cr = if cfg.enable_slope_correction && u_t_mag > 1e-12 {
+            let t_hat = [u_t[0] / u_t_mag, u_t[1] / u_t_mag, u_t[2] / u_t_mag];
+            let g_hat = [-up_hat[0], -up_hat[1], -up_hat[2]];
+            let g_dot_n = g_hat[0] * n_hat[0] + g_hat[1] * n_hat[1] + g_hat[2] * n_hat[2];
+            let g_tan = [
+                g_hat[0] - g_dot_n * n_hat[0],
+                g_hat[1] - g_dot_n * n_hat[1],
+                g_hat[2] - g_dot_n * n_hat[2],
+            ];
+            let g_tan_mag =
+                (g_tan[0] * g_tan[0] + g_tan[1] * g_tan[1] + g_tan[2] * g_tan[2]).sqrt();
+            let tan_downslope_cos = if g_tan_mag > 1e-12 {
+                (t_hat[0] * g_tan[0] + t_hat[1] * g_tan[1] + t_hat[2] * g_tan[2]) / g_tan_mag
+            } else {
+                0.0
+            };
+            let tau_cr_slope = slope_adjusted_shields_tau_cr(
+                tau_cr_flat,
+                normal_up_cos,
+                tan_downslope_cos,
+                cfg.static_friction,
+            );
+            tau_cr_slope.max(0.15 * tau_cr_flat)
+        } else {
+            tau_cr_flat
+        };
+        if tau_cr < local_min_tau_cr {
+            local_min_tau_cr = tau_cr;
+        }
+
+        if tau_b <= tau_cr {
+            continue;
+        }
+
+        local_n_eroding += 1;
+
+        let v_e = grain_scale_recession_velocity(
+            cfg.law,
+            tau_b,
+            tau_cr,
+            rho_g,
+            cfg.grain_density,
+            cfg.bulk_density,
+            g_mag,
+            cfg.grain_diameter,
+            d_star,
+            cfg.rate_scale,
+        );
+        if v_e > local_max_v_e {
+            local_max_v_e = v_e;
+        }
+
+        let xi = if k < progress.len() {
+            let next = (progress[k] + (v_e / cfg.parcel_spacing) * dt_phys).min(2.0);
+            progress[k] = next;
+            next
+        } else {
+            (v_e / cfg.parcel_spacing) * dt_phys
+        };
+
+        if (!cfg.partial_porosity_erosion && xi < 1.0) || u_t_mag <= 1e-12 {
+            continue;
+        }
+
+        if xi >= 1.0 {
+            local_n_detaching += 1;
+        }
+
+        let t_hat = [u_t[0] / u_t_mag, u_t[1] / u_t_mag, u_t[2] / u_t_mag];
+        let dir_raw = [
+            cos_psi * t_hat[0] + sin_psi * n_hat[0],
+            cos_psi * t_hat[1] + sin_psi * n_hat[1],
+            cos_psi * t_hat[2] + sin_psi * n_hat[2],
+        ];
+        let dir_mag = (dir_raw[0] * dir_raw[0] + dir_raw[1] * dir_raw[1] + dir_raw[2] * dir_raw[2])
+            .sqrt()
+            .max(1e-12);
+        let d_hat = [
+            dir_raw[0] / dir_mag,
+            dir_raw[1] / dir_mag,
+            dir_raw[2] / dir_mag,
+        ];
+
+        let m_p = p.volume * cfg.grain_density;
+        let w_p = m_p * g_mag;
+        let u_star = (tau_b / rho_g.max(1e-30)).sqrt();
+        let u_salt = (cfg.saltation_speed_factor * u_star)
+            .min(cfg.max_saltation_speed)
+            .min(u_t_mag);
+        let v_along = p.vel[0] * d_hat[0] + p.vel[1] * d_hat[1] + p.vel[2] * d_hat[2];
+        let dv_needed = (u_salt - v_along).max(0.0);
+        let f_mag = if cfg.partial_porosity_erosion {
+            let m_dot_ero = m_p * (v_e / cfg.parcel_spacing.max(1e-12));
+            let f_salt = m_dot_ero * dv_needed;
+            let ramp = ((xi - 0.85) / 0.15).clamp(0.0, 1.0);
+            let f_detach = ramp
+                * (cfg.lift_weight_factor * w_p + m_p * dv_needed / cfg.detach_time_s.max(1e-6));
+            f_salt + f_detach
+        } else {
+            cfg.lift_weight_factor * w_p + m_p * dv_needed / cfg.detach_time_s.max(1e-6)
+        };
+
+        let f_ero = [f_mag * d_hat[0], f_mag * d_hat[1], f_mag * d_hat[2]];
+        out_forces[k] = f_ero;
+        local_sph_force[0] += f_ero[0];
+        local_sph_force[1] += f_ero[1];
+        local_sph_force[2] += f_ero[2];
+    }
+
+    diag.n_eroding = comm.all_reduce_sum_f64(local_n_eroding as f64).round() as usize;
+    diag.n_detaching = comm.all_reduce_sum_f64(local_n_detaching as f64).round() as usize;
+    diag.max_tau_b = -comm.all_reduce_min_f64(-local_max_tau_b);
+    let global_min_tau_cr = comm.all_reduce_min_f64(local_min_tau_cr);
+    if global_min_tau_cr.is_finite() {
+        diag.min_tau_cr = global_min_tau_cr;
+    }
+    diag.max_v_e = -comm.all_reduce_min_f64(-local_max_v_e);
+    diag.total_sph_force = [
+        comm.all_reduce_sum_f64(local_sph_force[0]),
+        comm.all_reduce_sum_f64(local_sph_force[1]),
+        comm.all_reduce_sum_f64(local_sph_force[2]),
+    ];
+    diag
+}
+
 /// Bundled runtime resource for [`subgrid_shields_sink_mpi_system`], keeping
 /// the system within GRASS's 10-parameter `IntoSystem` arity.
 #[cfg(feature = "mpi-routing")]
@@ -2657,6 +3152,101 @@ pub fn apply_subgrid_shields_step(
 
     let mut progress_local = std::mem::take(&mut scratch.progress_buf);
     let mut forces_local = std::mem::take(&mut scratch.force_buf);
+    #[cfg(feature = "mpi-routing")]
+    let mut diag = {
+        if let Some(comm_cell) = cfd_sub.resource_cell(TypeId::of::<CommResource>()) {
+            let comm_b = comm_cell.borrow();
+            let comm = comm_b
+                .downcast_ref::<CommResource>()
+                .expect("CommResource downcast failed");
+            if comm.0.size() > 1 {
+                let bufs_cell = cfd_sub
+                    .resource_cell(TypeId::of::<MpiCouplingBuffers>())
+                    .expect("MpiCouplingBuffers");
+                let mut bufs_b = bufs_cell.borrow_mut();
+                let mpi_bufs = bufs_b
+                    .downcast_mut::<MpiCouplingBuffers>()
+                    .expect("MpiCouplingBuffers downcast failed");
+                let global = mpi_bufs
+                    .global_grid
+                    .clone()
+                    .unwrap_or_else(|| GlobalUniformGrid::from_serial_mesh(mesh));
+                if let Some(rt_cell) = cfd_sub.resource_cell(TypeId::of::<SubgridShieldsMpiRuntime>())
+                {
+                    let mut rt_b = rt_cell.borrow_mut();
+                    let rt = rt_b
+                        .downcast_mut::<SubgridShieldsMpiRuntime>()
+                        .expect("SubgridShieldsMpiRuntime downcast failed");
+                    evaluate_subgrid_shields_erosion_mpi(
+                        mesh,
+                        &global,
+                        &mut state,
+                        &por,
+                        eos.0.as_ref(),
+                        &pts.points,
+                        pcfg,
+                        &eval_cfg,
+                        dt_phys,
+                        &mut progress_local,
+                        comm.0.as_ref(),
+                        mpi_bufs,
+                        &mut rt.ref_mpi_bufs,
+                        scratch,
+                        &mut forces_local,
+                    )
+                } else {
+                    let mut ref_bufs = MpiCouplingBuffers::default();
+                    ref_bufs.set_global_grid(global.clone());
+                    evaluate_subgrid_shields_erosion_mpi(
+                        mesh,
+                        &global,
+                        &mut state,
+                        &por,
+                        eos.0.as_ref(),
+                        &pts.points,
+                        pcfg,
+                        &eval_cfg,
+                        dt_phys,
+                        &mut progress_local,
+                        comm.0.as_ref(),
+                        mpi_bufs,
+                        &mut ref_bufs,
+                        scratch,
+                        &mut forces_local,
+                    )
+                }
+            } else {
+                evaluate_subgrid_shields_erosion(
+                    mesh,
+                    &mut state,
+                    &por,
+                    eos.0.as_ref(),
+                    &pts.points,
+                    pcfg,
+                    &eval_cfg,
+                    dt_phys,
+                    &mut progress_local,
+                    scratch,
+                    &mut forces_local,
+                )
+            }
+        } else {
+            evaluate_subgrid_shields_erosion(
+                mesh,
+                &mut state,
+                &por,
+                eos.0.as_ref(),
+                &pts.points,
+                pcfg,
+                &eval_cfg,
+                dt_phys,
+                &mut progress_local,
+                scratch,
+                &mut forces_local,
+            )
+        }
+    };
+    #[cfg(not(feature = "mpi-routing"))]
     let mut diag = evaluate_subgrid_shields_erosion(
         mesh,
         &mut state,

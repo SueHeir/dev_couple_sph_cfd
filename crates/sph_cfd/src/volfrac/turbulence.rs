@@ -40,6 +40,8 @@ use cfd_state::{CfdState, ConsVar, EddyViscosity, TurbulentPrandtl};
 use cfd_turbulence::SstState;
 use field_core::{FieldRegistry, MeshScheduleSet, StructuredMesh};
 use grass_app::prelude::*;
+#[cfg(feature = "mpi-routing")]
+use grass_mpi::CommResource;
 use grass_scheduler::{Res, ResMut};
 
 use super::PorosityField;
@@ -357,6 +359,7 @@ pub fn volume_averaged_turb_cfl_clamp_system<M: StructuredMesh>(
     prandtl: Option<Res<Prandtl>>,
     pr_t: Option<Res<TurbulentPrandtl>>,
     cfg: Option<Res<VolumeAveragedTurbulenceConfig>>,
+    #[cfg(feature = "mpi-routing")] comm: Option<Res<CommResource>>,
     mut solver: ResMut<SolverState>,
 ) {
     let cfg = cfg.as_deref().copied().unwrap_or_default();
@@ -365,6 +368,16 @@ pub fn volume_averaged_turb_cfl_clamp_system<M: StructuredMesh>(
 
     if let Some(mut eddy_mut) = reg.get_mut::<EddyViscosity>() {
         clamp_porous_bed_eddy_viscosity(&por, &mut eddy_mut, cfg.bed_eps_threshold);
+        #[cfg(feature = "mpi-routing")]
+        if let Some(comm_res) = comm.as_deref() {
+            if comm_res.0.size() > 1 {
+                field_core::halo_exchange_forward(
+                    mesh.halo_plan(),
+                    &mut *eddy_mut,
+                    comm_res.0.as_ref(),
+                );
+            }
+        }
     }
     if solver.rk_stage != RkStage::First {
         return;
@@ -387,6 +400,12 @@ pub fn volume_averaged_turb_cfl_clamp_system<M: StructuredMesh>(
         let dt_diff = cfg.diffusive_cfl / lam_diff_max;
         if dt_diff < solver.dt {
             solver.dt = dt_diff;
+        }
+    }
+    #[cfg(feature = "mpi-routing")]
+    if let Some(comm_res) = comm.as_deref() {
+        if comm_res.0.size() > 1 {
+            solver.dt = comm_res.0.all_reduce_min_f64(solver.dt);
         }
     }
 }

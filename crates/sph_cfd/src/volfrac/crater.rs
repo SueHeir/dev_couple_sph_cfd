@@ -13,6 +13,8 @@ use std::any::TypeId;
 use std::f64::consts::PI;
 
 use grass_app::prelude::*;
+#[cfg(feature = "mpi-routing")]
+use grass_mpi::CommResource;
 use grass_multi::SubApps;
 use sph_core::prelude::{Atom, AtomDataRegistry, SphAtom};
 
@@ -185,6 +187,40 @@ fn inspect_sph<R>(
     inspect_sph_with_reg(parent, subapp_name, |atoms, sph, _reg| f(atoms, sph))
 }
 
+#[cfg(feature = "mpi-routing")]
+fn with_cfd_comm<R>(
+    parent: &App,
+    f: impl FnOnce(&dyn grass_mpi::CommBackend) -> R,
+) -> Option<R> {
+    let subs = parent.get_resource_ref::<SubApps>()?;
+    let cfd_sub = subs.find("cfd")?;
+    let comm_cell = cfd_sub.resource_cell(TypeId::of::<CommResource>())?;
+    let comm_b = comm_cell.borrow();
+    let comm = comm_b.downcast_ref::<CommResource>()?;
+    if comm.0.size() > 1 {
+        Some(f(comm.0.as_ref()))
+    } else {
+        None
+    }
+}
+
+#[cfg(feature = "mpi-routing")]
+fn reduce_sum_slice_to_root(comm: &dyn grass_mpi::CommBackend, buf: &mut [f64]) {
+    if comm.size() <= 1 {
+        return;
+    }
+    if comm.rank() == 0 {
+        for r in 1..comm.size() {
+            let remote = comm.recv_f64(r);
+            for (dst, &src) in buf.iter_mut().zip(remote.iter()) {
+                *dst += src;
+            }
+        }
+    } else {
+        comm.send_f64(0, buf);
+    }
+}
+
 fn extract_bed_surface(parent: &App, cfg: &CraterConfig) -> BedSurface {
     let col_w_target = (1.25 * cfg.spacing).max(cfg.min_col_w);
     let nx_b = ((cfg.x_hi - cfg.x_lo) / col_w_target).round().max(1.0) as usize;
@@ -261,6 +297,11 @@ fn extract_bed_surface(parent: &App, cfg: &CraterConfig) -> BedSurface {
             }
         });
 
+        #[cfg(feature = "mpi-routing")]
+        with_cfd_comm(parent, |comm| {
+            reduce_sum_slice_to_root(comm, &mut vol_bins);
+        });
+
         let mut z_bed = vec![cfg.z_bed_lo; nx_b * ny_b];
         for iy in 0..ny_b {
             for ix in 0..nx_b {
@@ -329,6 +370,19 @@ fn extract_bed_surface(parent: &App, cfg: &CraterConfig) -> BedSurface {
             }
         });
 
+        #[cfg(feature = "mpi-routing")]
+        let mut counts_f64: Vec<f64> = counts.iter().map(|&c| c as f64).collect();
+        #[cfg(feature = "mpi-routing")]
+        with_cfd_comm(parent, |comm| {
+            reduce_sum_slice_to_root(comm, &mut counts_f64);
+            v_p_sum = comm.all_reduce_sum_f64(v_p_sum);
+            n_free = comm.all_reduce_sum_f64(n_free as f64).round() as usize;
+        });
+        #[cfg(feature = "mpi-routing")]
+        for (c, &cf) in counts.iter_mut().zip(counts_f64.iter()) {
+            *c = cf.round() as usize;
+        }
+
         let mean_vp = if n_free > 0 {
             v_p_sum / (n_free as f64)
         } else {
@@ -357,6 +411,16 @@ fn extract_bed_surface(parent: &App, cfg: &CraterConfig) -> BedSurface {
         }
         z_bed
     };
+
+    #[cfg(feature = "mpi-routing")]
+    with_cfd_comm(parent, |comm| {
+        mass_free_kg = comm.all_reduce_sum_f64(mass_free_kg);
+        if cfg.use_tent_kernel {
+            n_free = comm.all_reduce_sum_f64(n_free as f64).round() as usize;
+        }
+        v_max_sph = -comm.all_reduce_min_f64(-v_max_sph);
+        n_nan_sph = comm.all_reduce_sum_f64(n_nan_sph as f64).round() as usize;
+    });
 
     BedSurface {
         nx_b,
@@ -387,6 +451,27 @@ pub fn measure_initial_bed_top_in(parent: &App, subapp_name: &str) -> f64 {
             }
         }
     });
+    #[cfg(feature = "mpi-routing")]
+    if let Some(z0) = with_cfd_comm(parent, |comm| {
+        let local_z0 = if comm.rank() == 0 {
+            for r in 1..comm.size() {
+                zs.extend_from_slice(&comm.recv_f64(r));
+            }
+            if zs.is_empty() {
+                0.0
+            } else {
+                zs.sort_by(|a, b| a.total_cmp(b));
+                let idx = ((zs.len() as f64) * 0.98) as usize;
+                zs[idx.min(zs.len() - 1)]
+            }
+        } else {
+            comm.send_f64(0, &zs);
+            0.0
+        };
+        comm.all_reduce_sum_f64(local_z0)
+    }) {
+        return z0;
+    }
     if zs.is_empty() {
         return 0.0;
     }
@@ -399,6 +484,18 @@ pub fn measure_initial_bed_top_in(parent: &App, subapp_name: &str) -> f64 {
 /// the extracted 2-D bed surface (used with `use_tent_kernel = true`).
 pub fn measure_initial_bed_top_surface(parent: &App, cfg: &CraterConfig) -> f64 {
     let mut surf = extract_bed_surface(parent, cfg);
+    #[cfg(feature = "mpi-routing")]
+    if let Some(z0) = with_cfd_comm(parent, |comm| {
+        let local_z0 = if comm.rank() == 0 && !surf.z_bed.is_empty() {
+            surf.z_bed.sort_by(|a, b| a.total_cmp(b));
+            surf.z_bed[surf.z_bed.len() / 2]
+        } else {
+            0.0
+        };
+        comm.all_reduce_sum_f64(local_z0)
+    }) {
+        return z0;
+    }
     if surf.z_bed.is_empty() {
         return 0.0;
     }
@@ -429,6 +526,11 @@ pub fn measure_crater(parent: &App, z0_bed: f64, cfg: &CraterConfig) -> CraterMe
                 n_eroded += 1;
             }
         }
+    });
+
+    #[cfg(feature = "mpi-routing")]
+    with_cfd_comm(parent, |comm| {
+        n_eroded = comm.all_reduce_sum_f64(n_eroded as f64).round() as usize;
     });
 
     // Centerline depth: minimum z_bed within r <= r_center of (x_center, 0.0).
