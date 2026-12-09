@@ -35,6 +35,7 @@
 //! mpirun --oversubscribe -np 1 <test-bin> --nocapture
 //! mpirun --oversubscribe -np 2 <test-bin> --nocapture
 //! mpirun --oversubscribe -np 4 <test-bin> --nocapture
+//! mpirun --oversubscribe -np 8 <test-bin> --nocapture
 //! ```
 
 use cfd_eos::{Eos, IdealGas};
