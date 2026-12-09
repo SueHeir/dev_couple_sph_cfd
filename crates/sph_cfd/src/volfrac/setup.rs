@@ -230,7 +230,7 @@ pub fn predeposit_initial_porosity_in(
         .downcast_ref::<FieldRegistry>()
         .expect("FieldRegistry downcast failed");
     let mut por = reg.expect_mut::<PorosityField>("PorosityField");
-    let _ = deposit_solid_fraction(mesh, &pts, &mut por, pcfg);
+    deposit_porosity(&subs, cfd_name, mesh, &pts, &mut por, pcfg);
     let mut state = reg.expect_mut::<CfdState>("CfdState");
     let n = mesh.n_cells_total();
     for (u, &eps) in state.u.iter_mut().zip(por.eps.iter()).take(n) {
@@ -469,8 +469,15 @@ pub struct SphBedConfig {
 }
 
 /// Build a granular SPH bed `App` with `CorePlugins`, `SphDefaultPlugins`, and
-/// `SphGravityPlugin` from a declarative [`SphBedConfig`].
+/// `SphGravityPlugin` from a declarative [`SphBedConfig`] (serial `1×1×1` rank
+/// decomposition).
 pub fn build_sph_bed_app(cfg: &SphBedConfig) -> App {
+    build_sph_bed_app_with_decomp(cfg, [1, 1, 1])
+}
+
+/// Build a granular SPH bed `App` with an explicit 3-D MPI processor grid
+/// `[processors_x, processors_y, processors_z]`.
+pub fn build_sph_bed_app_with_decomp(cfg: &SphBedConfig, processors: [i32; 3]) -> App {
     let mut insert_blocks = String::new();
     for bx in &cfg.inserts {
         insert_blocks.push_str(&format!(
@@ -497,7 +504,7 @@ pub fn build_sph_bed_app(cfg: &SphBedConfig) -> App {
 
     let m = &cfg.material;
     let toml = format!(
-        "[comm]\nprocessors_x=1\nprocessors_y=1\nprocessors_z=1\n\
+        "[comm]\nprocessors_x={px}\nprocessors_y={py}\nprocessors_z={pz}\n\
          [domain]\nx_low={x0}\nx_high={x1}\ny_low={y0}\ny_high={y1}\nz_low={z0}\nz_high={z1}\n\
          boundary_x=\"{bx}\"\nboundary_y=\"{by}\"\nboundary_z=\"{bz}\"\n\
          [neighbor]\nnewton=false\nskin_fraction=1.2\nbin_size={bin}\n\
@@ -507,6 +514,9 @@ pub fn build_sph_bed_app(cfg: &SphBedConfig) -> App {
          {insert_blocks}\
          [output]\ndir=\"{dump_dir}\"\n\
          [[run]]\nname=\"run\"\nsteps={steps}\ndt={dt}\n",
+        px = processors[0].max(1),
+        py = processors[1].max(1),
+        pz = processors[2].max(1),
         x0 = cfg.domain_min[0],
         x1 = cfg.domain_max[0],
         y0 = cfg.domain_min[1],

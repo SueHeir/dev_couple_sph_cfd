@@ -39,7 +39,7 @@ use field_core::{FieldRegistry, FvMesh, MeshScheduleSet, StructuredMesh, Uniform
 use grass_app::prelude::*;
 use grass_scheduler::Res;
 
-use super::{PorosityField, R_GAS};
+use super::{GlobalUniformGrid, PorosityField, R_GAS};
 
 /// Default ideal-gas ratio of specific heats for dry air (`γ = 1.4`).
 pub const GAMMA_AIR: f64 = 1.4;
@@ -233,6 +233,118 @@ impl PipeJetNozzleBc {
                 active_vel_scale.push(scale);
                 for g in 0..ng {
                     active_ghost_cells.push(mesh.idx_raw(ix + ng, iy + ng, ng + nz + g));
+                }
+            }
+        }
+
+        Self {
+            u_jet: cfg.u_jet,
+            t_jet: cfg.t_jet,
+            p_jet: cfg.p_jet,
+            p_min: cfg.p_min,
+            r_gas: cfg.r_gas,
+            vel_scale,
+            active_int_cells,
+            active_ghost_cells,
+            active_vel_scale,
+            effective_momentum_area,
+            target_area,
+            nx,
+            ny,
+            ng,
+        }
+    }
+
+    /// Build a [`PipeJetNozzleBc`] for a local MPI subdomain `mesh` given the
+    /// [`GlobalUniformGrid`] description of the full domain.
+    ///
+    /// Computes the momentum-flux normalization `norm = sqrt(A_target / Σ f² dx dy)`
+    /// over the **global** top face so per-cell `vel_scale` is bit-identical to
+    /// serial across any MPI decomposition, and activates `ZHi` ghost writes only
+    /// on ranks touching the physical `ZHi` boundary (`offset[2] + nz == global.dims[2]`).
+    pub fn new_for_subdomain(
+        mesh: &UniformMesh,
+        global: &GlobalUniformGrid,
+        cfg: PipeJetNozzleConfig,
+    ) -> Self {
+        let [nx, ny, nz] = mesh.dims();
+        let ng = mesh.n_ghost();
+        let offset = global.local_offset(mesh);
+        let on_zhi = offset[2] + nz == global.dims[2];
+        let gnx = global.dims[0].max(1);
+        let gny = global.dims[1].max(1);
+        let dx = (global.bounds_hi[0] - global.bounds_lo[0]) / (gnx as f64);
+        let dy = (global.bounds_hi[1] - global.bounds_lo[1]) / (gny as f64);
+
+        let nsub = cfg.subcell_samples.max(1);
+        let sub_w = 1.0 / ((nsub * nsub) as f64);
+        let r2 = cfg.r_pipe * cfg.r_pipe;
+        let [xc, yc] = cfg.center_xy;
+
+        let mut mom_sum = 0.0;
+        let mut local_frac = vec![0.0; nx * ny];
+        for gy in 0..gny {
+            let y0 = global.bounds_lo[1] + (gy as f64) * dy;
+            for gx in 0..gnx {
+                let x0 = global.bounds_lo[0] + (gx as f64) * dx;
+                let mut f = 0.0;
+                for sy in 0..nsub {
+                    let yy = y0 + (sy as f64 + 0.5) * dy / (nsub as f64) - yc;
+                    for sx in 0..nsub {
+                        let xx = x0 + (sx as f64 + 0.5) * dx / (nsub as f64) - xc;
+                        if xx * xx + yy * yy <= r2 {
+                            f += sub_w;
+                        }
+                    }
+                }
+                mom_sum += f * f * dx * dy;
+                if gx >= offset[0]
+                    && gx < offset[0] + nx
+                    && gy >= offset[1]
+                    && gy < offset[1] + ny
+                {
+                    let ix = gx - offset[0];
+                    let iy = gy - offset[1];
+                    local_frac[iy * nx + ix] = f;
+                }
+            }
+        }
+
+        let target_area = if cfg.half_window {
+            0.5 * PI * r2
+        } else {
+            PI * r2
+        };
+        let norm = if mom_sum > 0.0 {
+            (target_area / mom_sum).sqrt()
+        } else {
+            1.0
+        };
+
+        let vel_scale: Vec<f64> = local_frac
+            .into_iter()
+            .map(|f| (f * norm).min(cfg.max_vel_scale))
+            .collect();
+
+        let mut active_int_cells = Vec::new();
+        let mut active_ghost_cells = Vec::new();
+        let mut active_vel_scale = Vec::new();
+        let mut effective_momentum_area = 0.0;
+
+        if on_zhi {
+            for iy in 0..ny {
+                for ix in 0..nx {
+                    let scale = vel_scale[iy * nx + ix];
+                    effective_momentum_area += scale * scale * dx * dy;
+                    if scale <= ACTIVE_SCALE_EPS {
+                        continue;
+                    }
+                    let c_int = mesh.idx_raw(ix + ng, iy + ng, ng + nz - 1);
+                    active_int_cells.push(c_int);
+                    active_vel_scale.push(scale);
+                    for g in 0..ng {
+                        active_ghost_cells.push(mesh.idx_raw(ix + ng, iy + ng, ng + nz + g));
+                    }
                 }
             }
         }
