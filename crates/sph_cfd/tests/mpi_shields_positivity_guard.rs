@@ -100,7 +100,9 @@ fn global_points() -> Vec<PeriPoint> {
                     pts.push(PeriPoint {
                         id,
                         pos: [x, y, z],
-                        vel: [0.0; 3],
+                        // Small creep velocity so the reaction work `F·v_p`
+                        // (energy sink) is non-zero and also checked.
+                        vel: [0.05, -0.02, 0.01],
                         volume: v_solid,
                     });
                 }
@@ -225,22 +227,14 @@ fn mpi_shields_sink_positivity_guard_matches_serial_on_deep_crater() {
     let ng = l_mesh.n_ghost();
     assert_eq!(ng, g_mesh.n_ghost());
 
-    // Local raw cell -> global raw cell (both carry `ng` ghosts on every side).
-    let l_to_g = |c_local: usize| -> usize {
-        let i = c_local % (ldims[0] + 2 * ng);
-        let rest = c_local / (ldims[0] + 2 * ng);
-        let j = rest % (ldims[1] + 2 * ng);
-        let k = rest / (ldims[1] + 2 * ng);
+    // Local raw (ghost-inclusive) cell (i, j, k) -> global raw cell
+    // (offset + i, offset + j, offset + k): both meshes carry `ng` ghosts on
+    // every side, and the serial ghosts already hold the periodic/zero-gradient
+    // images a halo exchange would deliver.
+    let g_of = |i: usize, j: usize, k: usize| -> usize {
         g_mesh.idx_raw(offset[0] + i, offset[1] + j, offset[2] + k)
     };
     let n_local_cells = l_mesh.n_cells_total();
-    for c in [0, n_local_cells / 3, n_local_cells - 1] {
-        let i = c % (ldims[0] + 2 * ng);
-        let rest = c / (ldims[0] + 2 * ng);
-        let j = rest % (ldims[1] + 2 * ng);
-        let k = rest / (ldims[1] + 2 * ng);
-        assert_eq!(l_mesh.idx_raw(i, j, k), c, "raw index layout must be x-fastest");
-    }
     let mut l_por = PorosityField {
         eps: vec![1.0; n_local_cells],
         ..PorosityField::default()
@@ -250,11 +244,16 @@ fn mpi_shields_sink_positivity_guard_matches_serial_on_deep_crater() {
         rhs: vec![ConsVar::default(); n_local_cells],
         ..CfdState::default()
     };
-    for c in 0..n_local_cells {
-        let gc = l_to_g(c);
-        l_por.eps[c] = g_por.eps[gc];
-        l_state0.u[c] = g_state0.u[gc];
-        l_state0.rhs[c] = g_state0.rhs[gc];
+    for k in 0..(ldims[2] + 2 * ng) {
+        for j in 0..(ldims[1] + 2 * ng) {
+            for i in 0..(ldims[0] + 2 * ng) {
+                let c = l_mesh.idx_raw(i, j, k);
+                let gc = g_of(i, j, k);
+                l_por.eps[c] = g_por.eps[gc];
+                l_state0.u[c] = g_state0.u[gc];
+                l_state0.rhs[c] = g_state0.rhs[gc];
+            }
+        }
     }
 
     let owns = |p: &PeriPoint| -> bool {
@@ -375,7 +374,7 @@ fn mpi_shields_sink_positivity_guard_matches_serial_on_deep_crater() {
             for j in ng..(ldims[1] + ng) {
                 for i in ng..(ldims[0] + ng) {
                     let c = l_mesh.idx_raw(i, j, k);
-                    let gc = l_to_g(c);
+                    let gc = g_of(i, j, k);
                     let r = l_state.rhs[c];
                     let r0 = l_state0.rhs[c];
                     let gr = g_state.rhs[gc];
