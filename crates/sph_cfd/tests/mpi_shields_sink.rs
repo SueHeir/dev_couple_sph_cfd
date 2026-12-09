@@ -42,12 +42,15 @@ fn mpi_postflux_shields_sink_conserves_momentum_and_reports_invariance_hash() {
 
     let comm = CommHandle::new();
 
-    // Run both discrete detachment (xi = 1.0) and continuous partial-porosity erosion
-    // (xi = 0.25 < 1.0) through the full MPI PostFlux RK3 sink path to verify Newton's
-    // 3rd law and multi-rank invariance in both regimes.
-    for (label, partial_porosity_erosion, init_xi) in [
-        ("discrete_xi1", false, 1.0_f64),
-        ("partial_xi025", true, 0.25_f64),
+    // Run discrete detachment (xi = 1.0), continuous partial-porosity erosion
+    // (xi = 0.25 < 1.0), and decoupled pinned-detach mixed-layer erosion
+    // (top layer pinned xi = 1.0 with zero intact volume, second layer xi = 0.25)
+    // through the full MPI PostFlux RK3 sink path to verify Newton's 3rd law and
+    // multi-rank invariance in all three regimes.
+    for (label, partial_porosity_erosion, decouple_pinned_detach_sink, init_xi, mixed_layers) in [
+        ("discrete_xi1", false, false, 1.0_f64, false),
+        ("partial_xi025", true, false, 0.25_f64, false),
+        ("partial_decoupled_mixed", true, true, 0.25_f64, true),
     ] {
         let cfg_mesh = UniformMeshConfig {
             nx: 8,
@@ -83,6 +86,7 @@ fn mpi_postflux_shields_sink_conserves_momentum_and_reports_invariance_hash() {
         let shields_cfg = SubgridShieldsConfig {
             apply_cfd_reaction: true,
             partial_porosity_erosion,
+            decouple_pinned_detach_sink,
             ..SubgridShieldsConfig::default()
         };
 
@@ -155,7 +159,37 @@ fn mpi_postflux_shields_sink_conserves_momentum_and_reports_invariance_hash() {
         let global_n = comm.all_reduce_sum(local_points.len() as f64).round() as usize;
         assert_eq!(global_n, 384, "{label}: global parcel count must be 384");
 
-        // Pre-deposit porosity via MPI and scale U_eps = eps * U_intr identically across ranks.
+        let local_progress: Vec<f64> = if mixed_layers {
+            local_points
+                .iter()
+                .map(|p| {
+                    if p.pos[2] > -0.004 {
+                        1.0
+                    } else if p.pos[2] > -0.008 {
+                        init_xi
+                    } else {
+                        0.0
+                    }
+                })
+                .collect()
+        } else {
+            vec![init_xi; local_points.len()]
+        };
+
+        // Pre-deposit porosity via MPI (using intact volume when mixed_layers is true)
+        // and scale U_eps = eps * U_intr identically across ranks.
+        let deposit_pts: Vec<PeriPoint> = if mixed_layers {
+            local_points
+                .iter()
+                .zip(local_progress.iter())
+                .map(|(p, &xi)| PeriPoint {
+                    volume: p.volume * (1.0 - xi).clamp(0.0, 1.0),
+                    ..*p
+                })
+                .collect()
+        } else {
+            local_points.clone()
+        };
         {
             let mesh = app.get_resource_ref::<UniformMesh>().unwrap();
             let reg = app.get_resource_ref::<FieldRegistry>().unwrap();
@@ -165,14 +199,14 @@ fn mpi_postflux_shields_sink_conserves_momentum_and_reports_invariance_hash() {
                 let _ = deposit_solid_fraction_mpi(
                     &mesh,
                     &global,
-                    &local_points,
+                    &deposit_pts,
                     &mut por,
                     pcfg,
                     backend,
                     &mut init_bufs,
                 );
             } else {
-                let _ = sph_cfd::volfrac::deposit_solid_fraction(&mesh, &local_points, &mut por, pcfg);
+                let _ = sph_cfd::volfrac::deposit_solid_fraction(&mesh, &deposit_pts, &mut por, pcfg);
             }
             let mut state = reg.expect_mut::<CfdState>("CfdState");
             for c in 0..mesh.n_cells_total() {
@@ -205,7 +239,7 @@ fn mpi_postflux_shields_sink_conserves_momentum_and_reports_invariance_hash() {
                 .borrow_mut()
                 .downcast_mut::<SubgridShieldsSinkField>()
                 .unwrap()
-                .progress = vec![init_xi; local_points.len()];
+                .progress = local_progress.clone();
         }
 
         // Advance 5 full TVD-RK3 steps (15 RK stages).
@@ -240,10 +274,21 @@ fn mpi_postflux_shields_sink_conserves_momentum_and_reports_invariance_hash() {
         let global_step_f = comm.all_reduce_vec3(local_step_f);
 
         assert!(diag.n_eroding > 0, "{label}: surface parcels must erode");
-        if partial_porosity_erosion && init_xi < 1.0 {
-            assert_eq!(diag.n_detaching, 0, "{label}: no parcel detaches below xi=1");
+        if partial_porosity_erosion && (init_xi < 1.0 || decouple_pinned_detach_sink) {
+            assert_eq!(diag.n_detaching, 0, "{label}: no parcel detaches below xi=1 or when decoupled");
         } else {
             assert!(diag.n_detaching > 0, "{label}: surface parcels must detach");
+        }
+        if mixed_layers && decouple_pinned_detach_sink {
+            let sink = app.get_resource_ref::<SubgridShieldsSinkField>().unwrap();
+            for (k, p) in local_points.iter().enumerate() {
+                if p.pos[2] > -0.004 {
+                    assert_eq!(
+                        sink.step_forces[k], [0.0; 3],
+                        "{label}: pinned top-layer parcel must have zero MPI step_forces"
+                    );
+                }
+            }
         }
         assert!(
             diag.total_sph_force[0] > 0.0 && diag.total_cfd_sink[0] < 0.0,

@@ -109,6 +109,7 @@ struct MetzgerArgs {
     subgrid_shields: bool,
     shields_two_way: bool,
     partial_porosity_erosion: bool,
+    decouple_pinned_detach_sink: bool,
     shields_rate_scale: f64,
     z_dom_hi: f64,
     video_dir: Option<PathBuf>,
@@ -132,6 +133,7 @@ impl Default for MetzgerArgs {
             subgrid_shields: false,
             shields_two_way: true,
             partial_porosity_erosion: false,
+            decouple_pinned_detach_sink: false,
             shields_rate_scale: 1.0,
             z_dom_hi: 0.35,
             video_dir: None,
@@ -205,6 +207,10 @@ fn parse_metzger_args() -> MetzgerArgs {
         }
         "--partial-porosity-erosion" => {
             cfg.partial_porosity_erosion = true;
+            true
+        }
+        "--decouple-fdetach-sink" => {
+            cfg.decouple_pinned_detach_sink = true;
             true
         }
         "--shields-rate-scale" => {
@@ -616,6 +622,7 @@ fn main() {
         rate_scale: cfg.shields_rate_scale,
         apply_cfd_reaction: cfg.shields_two_way,
         partial_porosity_erosion: cfg.partial_porosity_erosion,
+        decouple_pinned_detach_sink: cfg.decouple_pinned_detach_sink,
         ..SubgridShieldsConfig::default()
     };
 
@@ -807,9 +814,10 @@ fn main() {
         .or_else(|_| std::env::var("HOSTNAME"))
         .unwrap_or_else(|_| "unknown".to_string());
     println!(
-        "bench_metzger_scour host={} tag={} turb={:?} pope={} ti={:.3} drag={:?} pgrad={} shields={} two_way={} partial_por={} g={:.2} u_jet={:.1} grid={}x{}x{} sp={:.4} h_bed={:.4} half_win={} severed={} n_free={} z0={:.5} settle[damped={} verify={} damp={:.5} vmax={:.4} vrms={:.4} p_mean={:.1}] couples={} sph/couple={}",
+        "bench_metzger_scour host={} tag={} turb={:?} pope={} ti={:.3} drag={:?} pgrad={} shields={} two_way={} partial_por={} decouple_detach={} rate_scale={:.2} g={:.2} u_jet={:.1} grid={}x{}x{} sp={:.4} h_bed={:.4} half_win={} severed={} n_free={} z0={:.5} settle[damped={} verify={} damp={:.5} vmax={:.4} vrms={:.4} p_mean={:.1}] couples={} sph/couple={}",
         host, cfg.common.tag, cfg.turbulence, cfg.pope_round_jet, cfg.ti, cfg.drag_law, cfg.include_pressure_grad,
         shields_cfg.enabled, shields_cfg.apply_cfd_reaction, shields_cfg.partial_porosity_erosion,
+        shields_cfg.decouple_pinned_detach_sink, shields_cfg.rate_scale,
         cfg.g_acc, cfg.u_jet, cfg.common.nx, ny, cfg.common.nz, cfg.common.spacing, h_bed,
         cfg.half_window, cfg.common.severed_drag, m0.n_free, z0_bed,
         settle_stats.damped_steps, settle_stats.verify_steps, settle_cfg.effective_damp(),
