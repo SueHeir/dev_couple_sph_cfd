@@ -117,6 +117,10 @@ struct MetzgerArgs {
     /// corner ghosts that a 2-D/3-D rank split creates; `FaceOnly` is kept only
     /// as the negative control for the MPI invariance check (`--halo-face-only`).
     halo_topology: HaloTopology,
+    /// Negative control (`--sst-ghost-bc-on-rank-faces`): keep the physical SST
+    /// BC on rank-internal sides, so `sst_prepare_system` overwrites the
+    /// halo-exchanged (k, omega) ghosts there (the pre-fix behaviour).
+    sst_ghost_bc_on_rank_faces: bool,
 }
 
 impl Default for MetzgerArgs {
@@ -142,6 +146,7 @@ impl Default for MetzgerArgs {
             z_dom_hi: 0.35,
             video_dir: None,
             halo_topology: HaloTopology::Full26,
+            sst_ghost_bc_on_rank_faces: false,
         }
     }
 }
@@ -230,6 +235,10 @@ fn parse_metzger_args() -> MetzgerArgs {
         }
         "--halo-face-only" => {
             cfg.halo_topology = HaloTopology::FaceOnly;
+            true
+        }
+        "--sst-ghost-bc-on-rank-faces" => {
+            cfg.sst_ghost_bc_on_rank_faces = true;
             true
         }
         "--video-dir" => {
@@ -808,6 +817,41 @@ fn main() {
                 .expect("PipeJetNozzleBc");
             let mut noz_b = noz_cell.borrow_mut();
             *noz_b.downcast_mut::<PipeJetNozzleBc>().unwrap() = sub_nozzle;
+
+            // `sst_prepare_system` fills SstState / EddyViscosity ghosts on every
+            // side from the SST BC registry and only skips `Periodic` sides when
+            // the halo plan has links. On a rank-internal side that overwrites
+            // the halo-exchanged neighbour (k, omega) with the Outflow
+            // extrapolation (measured: 3e-6 rel u_max at t = 0 on 2 ranks, then
+            // amplified by the threshold erosion). Marking rank-internal sides
+            // `Periodic` makes the prepare system leave the exchanged ghosts
+            // alone; physical sides keep their BC. `--sst-ghost-bc-on-rank-faces`
+            // restores the old behaviour as a negative control.
+            if !cfg.sst_ghost_bc_on_rank_faces {
+                if let Some(bc_cell) = cfd_sub.resource_cell(TypeId::of::<SstBoundaryRegistry>()) {
+                    let offset = global.local_offset(local_mesh);
+                    let dims = local_mesh.dims();
+                    let mut bc_b = bc_cell.borrow_mut();
+                    let reg = bc_b
+                        .downcast_mut::<SstBoundaryRegistry>()
+                        .expect("SstBoundaryRegistry");
+                    let mut new_reg = reg.clone();
+                    for axis in 0..3 {
+                        let (lo, hi) = match axis {
+                            0 => (BoundarySide::XLo, BoundarySide::XHi),
+                            1 => (BoundarySide::YLo, BoundarySide::YHi),
+                            _ => (BoundarySide::ZLo, BoundarySide::ZHi),
+                        };
+                        if offset[axis] > 0 {
+                            new_reg = new_reg.with(lo, SstBc::Periodic);
+                        }
+                        if offset[axis] + dims[axis] < global.dims[axis] {
+                            new_reg = new_reg.with(hi, SstBc::Periodic);
+                        }
+                    }
+                    *reg = new_reg;
+                }
+            }
         }
     }
 
