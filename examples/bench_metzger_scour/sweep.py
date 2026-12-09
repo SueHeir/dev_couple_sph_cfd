@@ -1543,7 +1543,7 @@ def main():
     # `-F_detach` sink of pinned fully-eroded (`xi >= 1`) top-layer parcels. Compared
     # against the coupled sp = 2.0 mm baselines over the matched time window, with the
     # unchanged Gate 3 band (`|dV/dt - 1.15| / 1.15 <= 0.50`) and the Zenodo Hyper-g
-    # depth envelope at t = 0.25 s (same scatter-band construction as Gate 1).
+    # depth envelopes at t = 0.25 s and 0.5 s (same scatter-band construction as Gate 1).
     dec_specs = [
         ("earth_1g_sp2_0mm_decoupled_scale1", "Earth", OUT_DIR / "earth_1g_half_win_pope_partial_sp2_0mm_decoupled.csv",
          hw20_earth_path),
@@ -1589,6 +1589,16 @@ def main():
                     s["d_at_0p25_cm"] = d025
                     s["hyper_depth_0p25_in_envelope"] = bool(
                         env["d_min_m"] * 100.0 <= d025 <= env["d_max_m"] * 100.0)
+                env5 = zsum["gravities"]["Hyper"]["depth_envelope"]["0.5"]
+                s["zenodo_d05_min_cm"] = env5["d_min_m"] * 100.0
+                s["zenodo_d05_max_cm"] = env5["d_max_m"] * 100.0
+                if sim["t"][-1] >= 0.5 - 1e-9:
+                    d05 = float(np.interp(0.5, sim["t"], sim["d"]) * 100.0)
+                    s["d_at_0p5_cm"] = d05
+                    s["hyper_depth_0p5_in_envelope"] = bool(
+                        env5["d_min_m"] * 100.0 <= d05 <= env5["d_max_m"] * 100.0)
+                if base is not None and base["t"][-1] >= 0.25 - 1e-9:
+                    s["baseline_coupled_d_at_0p25_cm"] = float(np.interp(0.25, base["t"], base["d"]) * 100.0)
                 s["stall_broken_d_gt_1p25_sp"] = bool(np.max(sim["d"]) > 1.25 * 0.002)
             dec_summary[key] = s
         m_errs_dec = [float(np.max(sim["mass_err"])) for _, _, sim, _ in dec_loaded]
