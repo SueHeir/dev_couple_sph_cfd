@@ -2329,9 +2329,17 @@ pub fn assemble_subgrid_shields_sink_mpi_with_dt(
 /// (`ξ_i`) and entrainment forces (`F_ero`) on a decomposed [`UniformMesh`]
 /// (`feature = "mpi-routing"`).
 ///
-/// Mirrors [`evaluate_subgrid_shields_erosion`] bit-for-bit across 1/2/4/8
-/// ranks by reusing [`MpiCouplingBuffers`] and [`SubgridShieldsScratch`] for
-/// allocation-free SoA gather/reduce at `p.pos` and `pos_ref = p.pos + z_ref n̂`.
+/// Computes the same per-parcel `ξ_i`, `F_ero` and CFD momentum sink as
+/// [`evaluate_subgrid_shields_erosion`], reusing [`MpiCouplingBuffers`] and
+/// [`SubgridShieldsScratch`] for allocation-free SoA gather/reduce at `p.pos`
+/// and `pos_ref = p.pos + z_ref n̂`. With `comm.size() <= 1` it calls the serial
+/// function directly. With more ranks the stencil partials are summed in a
+/// different order, so results agree with serial to round-off, **not**
+/// bit-for-bit; `tests/mpi_shields_erosion_eval.rs` checks per-parcel `ξ`,
+/// force and per-cell sink against serial to `1e-12` relative on 1/2/4/8 ranks.
+/// Threshold decisions (`τ_b > τ_cr`, `ε` surface classification) can flip on
+/// a round-off difference, so coupled long runs are not expected to stay
+/// identical across rank counts.
 #[cfg(feature = "mpi-routing")]
 #[allow(clippy::too_many_arguments)]
 pub fn evaluate_subgrid_shields_erosion_mpi(
