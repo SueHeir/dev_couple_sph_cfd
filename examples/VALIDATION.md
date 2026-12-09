@@ -976,14 +976,24 @@ Follow-up half-window runs in [`examples/bench_metzger_scour/`](bench_metzger_sc
   - 1-g decoupled at `rate_scale = 1.0` (`t_end = 0.755 s`) and `2.5` (`t_end = 0.425 s`): `dV/dt = 8.00 / 9.51 cm³/s` against the coupled `8.04 / 9.19 cm³/s` over matched windows (`-0.5% / +3.5%`). There is no Gate 3 over-prediction, but Gate 3 remains an honest **FAIL** (unchanged `±50%` band).
 - **Artifacts:** [`crater_sp2_0mm_decoupled_fdetach_sink.png`](bench_metzger_scour/plots/crater_sp2_0mm_decoupled_fdetach_sink.png), the `half_window_sp2_0mm_decoupled_fdetach_sink` block in [`results_summary.json`](bench_metzger_scour/results_summary.json), and `out/*_decoupled*.csv`. Confounds are stated in the bench README item 6.
 
-## Addendum (2026-12-09): `bench_metzger_scour` — Optional `mpi-routing` Acceleration & Completed Matched `t_end = 1.000 s` Fine `sp = 2.0 mm` Sweep
+## Addendum (2026-12-09): `bench_metzger_scour` — Optional `mpi-routing` Support, SST Rank-Face Fix & `sp = 2.0 mm` 4-Rank Runs
 
-Added optional `--features mpi-routing` support to [`examples/bench_metzger_scour/main.rs`](bench_metzger_scour/main.rs) and the supporting `sph_cfd::volfrac` helpers (`build_sph_bed_app_with_decomp`, `predeposit_initial_porosity_in`, `PipeJetNozzleBc::new_for_subdomain`, `evaluate_subgrid_shields_erosion_mpi`, `crater.rs` MPI reductions, and `volume_averaged_turb_cfl_clamp_system` `dt` reduction + `EddyViscosity` halo exchange, keeping hot loops allocation-free SoA):
-
-- **1/2/4-rank MPI invariance vs. serial (`Elizabeths-Mac-Mini-2`, `aarch64-apple-darwin`, `--release`, `32×16×36`, `sp = 4.0 mm`, `t_end = 0.050 s`, `--half-window --subgrid-shields --partial-porosity-erosion`):**
-  - Euler mode (`16×8×18`): **`0.000e+00`** bit-exact across 1/2/4 ranks on `depth_m`, `volume_m3`, `mass_free_kg`, `u_max_gas`, and `n_eroded`.
-  - Pope SST mode (`32×16×36`): **`0.000e+00`** on 1 and 2 ranks across all observables; on 4 ranks (`2×2×1`), **`0.000e+00`** on `depth_m`, `width_m`, `volume_m3`, `mass_free_kg`, `n_eroded` and `max|Δu_max| = 1.82e-2 m/s` (`5.1e-4` relative, `1.88×` speedup even at coarse `sp = 4.0 mm`).
-- **Completed matched `t_end = 1.000 s` `sp = 2.0 mm` half-window runs (`32×16×36`, `30,000` free / `72,500` total parcels, 4 MPI ranks, full 201 uniform 5 ms rows, zero pass-band relaxation):**
-  - **Earth 1-g (`Elizabeths-Mac-Mini-2`, `4546 s` = `75.8 min` vs `~3.8 h` serial):** Reaches `d_end = 1.236 cm`, `W_end = 4.82 cm`, `V_end = 10.43 cm³`, `eroded_max = 254`, bit-exact `mass_err = 0.000e0` (**Gate 6 PASS**). Achieves **FULL Gate 2 PASS** across all three pre-registered sub-gates (`R² = 0.9771 >= 0.85`, `a = 0.3895 cm` within `-8.7%` of Zenodo `0.4265 cm` [`±35%`], `b = 20.77 /s` = `1.92×` Zenodo `10.81 /s` [`<= 2.0×`]); Gate 1 (`0.0%` in narrow run-to-run scatter, `rel RMSE = 0.310`) and Gate 3 (`dV/dt = 9.16 cm³/s` vs `1.15 cm³/s`) remain honest **FAIL**.
-  - **Hyper-g `17.66 m/s²` (`Elizabeths-Mac-Mini`, `3960 s` = `66.0 min` vs `~3.8 h` serial, `rate_scale = 1.0`):** Breaks past its early `0.194 cm` 1-layer plateau once integrated past `0.45 s`, reaching `d_end = 0.479 cm`, `W_end = 7.98 cm`, `V_end = 2.687 cm³`, `dV/dt = 1.45 cm³/s`, `R² = 0.912`, `eroded_max = 146`, and bit-exact `mass_err = 0.000e0` (**Gate 6 PASS**).
-- **Refreshed artifacts:** [`crater_half_window_sp2_0mm_vs_sp2_5mm.png`](bench_metzger_scour/plots/crater_half_window_sp2_0mm_vs_sp2_5mm.png), [`results_summary.json`](bench_metzger_scour/results_summary.json), [`earth_1g_half_win_pope_partial_sp2_0mm.csv`](bench_metzger_scour/out/earth_1g_half_win_pope_partial_sp2_0mm.csv), and [`hyper_18g_half_win_pope_partial_sp2_0mm.csv`](bench_metzger_scour/out/hyper_18g_half_win_pope_partial_sp2_0mm.csv).
+- **Code:** `bench_metzger_scour` builds with `--features mpi-routing`. It uses `sph_cfd::volfrac`'s MPI path: decomposed SPH bed, `Full26` CFD halo, `PipeJetNozzleBc::new_for_subdomain`, `evaluate_subgrid_shields_erosion_mpi`, MPI crater reductions, all-reduced diffusive `dt` and an `EddyViscosity` halo refresh. Hot loops are allocation-free SoA with no atomics.
+- **Defect found:** upstream `sst_prepare_system` writes the physical SST BC into ghosts on rank-internal faces, overwriting the halo-exchanged `(k, ω)`; only `Periodic` sides are skipped. The bench now marks rank-internal sides `Periodic`; `--sst-ghost-bc-on-rank-faces` is the negative control. The proper fix belongs in `dev_field_efvm`.
+- **Invariance (`mpi_invariance.sh`, `Elizabeths-Mac-Mini-2`, `aarch64-apple-darwin`, `sp = 4.0 mm`, `t <= 0.05 s`):**
+  - `np = 2/4/8` vs `np = 1`: width, mass and `n_eroded` match (`n_eroded` is off by one at one `np = 2` row). Depth differs by at most `0.99 mm` (a single-parcel jump), volume by at most `0.045 cm³`, `u_max` by at most `3.5e-5` relative.
+  - The negative control differs by `3.55 mm` depth, `8.74 mm` width, `0.28 cm³` and `6` eroded parcels.
+  - **Not bit-exact.** Euler and laminar `np = 4` controls (x86_64) also diverge by one parcel layer in depth by `0.01–0.02 s`.
+- **Long horizon vs serial `sp = 2.0 mm` (reference: serial runs on `main`):**
+  - Earth: the fixed `np = 4` run differs by -6.9% in depth and -2.2% in volume at `0.515 s`, with a mean volume difference of `1.6%`. Before the fix: +32.0% / +41.3% / `26.4%`.
+  - Hyper-g: depth differs by -0.8% at `0.410 s`, against +119.4% before the fix. The volume comparison is confounded by a `t = 0` crater-metric offset.
+- **Withdrawn:** the earlier 4-rank results on this branch (Earth "FULL Gate 2 PASS", `d_end = 1.236 cm`; Hyper-g `d_end = 0.479 cm`) were made with the defect, so they are withdrawn.
+- **Re-runs (4 ranks, `32×16×36`, `30,000` free parcels, bands unchanged):**
+  - Earth 1-g (`Elizabeths-Mac-Mini-2`, `2138 s` wall) reaches `t = 0.650 s`; the local mac-run wrapper was interrupted at t = 0.650 s, so the remainder is WITHHELD: `d = 0.686 cm`, `V = 5.71 cm³`. Gate 1 **FAIL**. Gate 2: `R² = 0.940`, `a = 0.201 cm`, `b = 51.8 /s`, **FAIL**. Gate 3 **FAIL**. Gate 6 **PASS**.
+  - Hyper-g (`Elizabeths-Mac-Mini`, `3652 s` wall) reaches `t = 1.000 s`: `d = 0.311 cm`, `V = 1.45 cm³`, `dV/dt = 0.69 cm³/s`. Gate 6 **PASS**.
+- **Weak points:**
+  - No pre-registered invariance band.
+  - The serial reference comes from an older commit.
+  - The serial cost for `t = 1.0 s` (`~3.8 h`) is extrapolated.
+  - The Macs were shared with other jobs while these ran.
+  - Details: [`bench_metzger_scour/README.md`](bench_metzger_scour/README.md#mpi-routing--rank-invariance---features-mpi-routing).
