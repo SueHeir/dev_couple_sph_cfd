@@ -1,0 +1,13 @@
+Linux elizabeth-hpc x86_64
+rustc 1.96.1 (31fca3adb 2026-06-26)
+mpirun (Open MPI) 5.0.10 (Ubuntu openmpi-bin 5.0.10-1; `mpirun --version` itself errors on a missing help file)
+MAC_RUN_HOST=none
+build_rc=0
+mpi_shields_positivity_guard np=1 rc=0
+mpi_shields_positivity_guard np=2 rc=0
+mpi_shields_positivity_guard np=4 rc=0
+mpi_shields_positivity_guard np=8 rc=0
+mpi_shields_sink np=1 rc=0
+mpi_shields_sink np=2 rc=0
+mpi_shields_sink np=4 rc=0
+mpi_shields_sink np=8 rc=0

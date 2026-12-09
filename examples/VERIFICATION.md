@@ -404,3 +404,47 @@ interpolation, and volume-averaged Euler operators are reused directly from
   prototypes (`uniform_inflow_surface_seam`, `plume_surface`, `jet_crater`;
   see [`RETIRED_SURFACE_SEAM_PROTOTYPES.md`](RETIRED_SURFACE_SEAM_PROTOTYPES.md))
   while retaining `packed_bed_seam` and the `routed_sph_cfd` MPI gate.
+
+## Addendum (2026-12-09): Cross-architecture re-run of the MPI Shields sink and positivity guard
+
+The two MPI Shields tests below had been verified only on `x86_64` because the Macs were
+full at the time. They were rerun on both architectures from the same commit (`753e29b`)
+on 2026-12-09. Evidence, the runner script and the raw summaries are in
+[`verify_mpi_shields_cross_arch/`](verify_mpi_shields_cross_arch/README.md).
+
+| Platform | Host | Toolchain | MPI |
+|---|---|---|---|
+| `x86_64-unknown-linux-gnu` | `elizabeth-hpc` (queue job `11382`) | rustc 1.96.1 | OpenMPI 5.0.10 |
+| `aarch64-apple-darwin` | `Elizabeths-Mac-Mini` (mac-run `mini-1`) | rustc 1.100.1 | OpenMPI 5.0.11 |
+
+| Test | Ranks | Pass band (in-test, unchanged) | x86_64 | aarch64-apple-darwin | Status |
+|---|---|---|---|---|---|
+| `mpi_shields_positivity_guard` (discrete `ξ = 1`, partial `ξ = 0.95`) | `np = 1, 2, 4, 8` | serial vs MPI forces / momentum sink / energy sink `≤ 1e-12` of max; clamped-cell count equal and `> 0`; `max dt\|S\|/\|p_pred\| ≤ 0.9 (1 + 1e-12)`; no momentum reversal; Newton-3 `< 1e-13` | all 8 runs exit 0; `rel_df = rel_ds = rel_de = 0.000e0`; clamped `56`/`72`; `max dt\|S\|/\|p_pred\| = 9.000000000000002e-1` / `9.000000000000010e-1`; `32` deep-crater cells sinked | all 8 runs exit 0; **identical**: `0.000e0` parity, `56`/`72` clamped, `9.000000000000002e-1` / `9.000000000000010e-1`, `32` cells | **PASS** |
+| `mpi_shields_sink` (discrete `ξ = 1`, partial `ξ = 0.25`) | `np = 1, 2, 4, 8` | Newton-3 `< 1e-13` per rank count; erosion/detachment active | all 8 runs exit 0 | all 8 runs exit 0; every `MPI_SHIELDS_SINK` hash (`px…sfz` at `%.15e`) **identical** to x86_64 | **PASS** |
+
+**Cross-architecture result: PASS.** Taken as a whole, the 16 `MPI_SHIELDS_*` summary lines
+(8 runs × 2 cases) are **byte-identical** between the two platforms
+(`cmp results/x86_summary.txt results/mac_summary.txt` reports no difference). The
+`0.000e0` serial/MPI parity of the guard and the `1e-12` bands therefore hold on
+macOS/aarch64. The bit-level agreement is stronger than the bands require. In the
+cross-rank columns, the rank-count drift seen on x86_64 (for example
+`px = 6.182888614205366e-4` at `np = 1` vs `…5338e-4` at `np = 4`) is reproduced exactly
+on aarch64. That drift comes from reduction order, not from the platform.
+
+**Honest weaknesses.**
+1. The cross-platform comparison covers the **printed** summaries only, at `%.15e`
+   (16 significant digits), plus `%.3e` for the relative-difference columns. A difference
+   in the 17th digit of any f64 would not be seen. Per-cell and per-parcel fields are
+   compared serial against MPI *within* each platform by the test's own asserts. They are
+   not compared across platforms.
+2. The toolchains differ (rustc 1.96.1 vs 1.100.1, OpenMPI 5.0.10 vs 5.0.11), so this is a
+   combined platform-plus-toolchain check. Identical output implies that neither
+   difference matters for these cases. It does not separate the two.
+3. rustc does not contract `a*b + c` into FMA unless asked, and neither test calls
+   `mul_add`. Nothing under `crates/` calls it either (grep); git dependencies such as
+   `peri_cfd` were not audited. The aarch64 FMA path is therefore probably never exercised, and the "macOS
+   FMA" half of the question reduces to "no implicit contraction". That is the expected
+   and correct outcome, but it does not test kernels that use FMA explicitly.
+4. These are small single-step cases (`8×8×12` guard slab; 5 TVD-RK3 steps for the sink
+   invariance test), so last-bit libm differences would have little room to amplify.
+   Long-horizon cross-architecture reproducibility of a coupled run is still unverified.
