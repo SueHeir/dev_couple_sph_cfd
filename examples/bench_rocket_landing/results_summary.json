@@ -19,25 +19,25 @@
       "pass": true
     },
     "gate2_crater_scaling": {
-      "d_at_td_m": 0.367551,
-      "r_at_td_m": 0.193353,
-      "v_at_td_m3": 0.023057589,
-      "d_final_m": 0.316592,
-      "r_final_m": 0.21692,
-      "v_final_m3": 0.021965612,
-      "floor_clearance_m": 0.12756,
-      "dvdt_mars_m3s": 0.038429315,
+      "d_at_td_m": 0.371277,
+      "r_at_td_m": 0.194231,
+      "v_at_td_m3": 0.024640584,
+      "d_final_m": 0.339998,
+      "r_final_m": 0.202162,
+      "v_final_m3": 0.018714506,
+      "floor_clearance_m": 0.078849,
+      "dvdt_mars_m3s": 0.04106764,
       "metzger_fit": {
-        "a_m": 0.21579212558480235,
-        "b_inv_s": 9.327322144679227,
+        "a_m": 0.26422989049017154,
+        "b_inv_s": 6.365653387662647,
         "t_onset_s": 0.075,
-        "r2": 0.9893895959512163
+        "r2": 0.9927674234688999
       },
       "f_pad_max_n": 268.6935,
       "f_pad_post_td_max_n": 268.6935,
-      "dvdt_earth_m3s": 0.014185990000000002,
-      "d_at_td_earth_m": 0.161735,
-      "gravity_exponent_p": -1.030581038558682,
+      "dvdt_earth_m3s": 0.014091788333333334,
+      "d_at_td_earth_m": 0.178121,
+      "gravity_exponent_p": -1.1061373485944601,
       "pass": true
     },
     "gate3_convergence": {
@@ -45,36 +45,36 @@
       "t_cmp_sph_s": 0.72,
       "n_eroded_t0_max": 0,
       "cfd_d_cm": [
-        33.179700000000004,
-        31.6592,
-        37.9775
+        36.6616,
+        33.9998,
+        35.5619
       ],
       "cfd_r_cm": [
-        24.0857,
-        21.692,
-        26.3845
+        17.0068,
+        20.2162,
+        18.2549
       ],
       "sph_d_cm": [
-        36.9869,
-        35.5976,
+        36.945299999999996,
+        38.4185,
         30.6388
       ],
       "sph_r_cm": [
-        18.2308,
-        18.8286,
+        17.9501,
+        19.7441,
         19.3908
       ],
-      "cfd_rel_diff_d": 0.19957232021023902,
-      "cfd_rel_diff_r": 0.21632399041121148,
-      "sph_rel_diff_d": 0.1393015259455694,
-      "sph_rel_diff_r": 0.029858831777189954,
+      "cfd_rel_diff_d": 0.04594438790816415,
+      "cfd_rel_diff_r": 0.09701625429111316,
+      "sph_rel_diff_d": 0.2024987961528951,
+      "sph_rel_diff_r": 0.01789395313030226,
       "pass": true
     },
     "gate4_positivity": {
       "n_runs_checked": 10,
-      "min_rho": 0.00104454,
-      "min_p": 313.597,
-      "min_t": 10.16,
+      "min_rho": 0.00105319,
+      "min_p": 323.451,
+      "min_t": 12.1,
       "pass": true
     },
     "gate5_mpi_invariance": {
@@ -112,41 +112,41 @@
       "pass": true
     },
     "negative_control_severed": {
-      "d_pre_td_m": 0.006044,
+      "d_pre_td_m": 8.9e-05,
       "pass": true
     },
     "stage_b_twoway_offset": {
       "v_at_td_ms": -0.46667,
       "v_peak_down_ms": -0.46667,
-      "v_peak_up_ms": 0.01992,
-      "v_final_ms": -0.04893,
-      "f_pad_max_n": 212.212,
-      "f_pad_final_n": 98.3396,
+      "v_peak_up_ms": 0.00328,
+      "v_final_ms": -0.03108,
+      "f_pad_max_n": 225.338,
+      "f_pad_final_n": 111.2887,
       "lander_weight_n": 130.55,
-      "z_pad_min_m": -0.04796,
-      "z_pad_final_m": -0.04796,
-      "d_final_m": 0.342875,
+      "z_pad_min_m": -0.03919,
+      "z_pad_final_m": -0.03919,
+      "d_final_m": 0.223249,
       "pass": true
     },
     "partial_erosion_opt_in": {
-      "d_at_td_m": 0.400428,
-      "r_at_td_m": 0.247457,
-      "v_at_td_m3": 0.050213165,
-      "d_final_m": 0.466072,
-      "r_final_m": 0.261391,
-      "v_final_m3": 0.051793749,
-      "floor_clearance_m": 0.033928000000000014,
+      "d_at_td_m": 0.392075,
+      "r_at_td_m": 0.214242,
+      "v_at_td_m3": 0.031827861,
+      "d_final_m": 0.42597,
+      "r_final_m": 0.209793,
+      "v_final_m3": 0.032004479,
+      "floor_clearance_m": 0.07257400000000003,
       "metzger_fit": {
-        "a_m": 0.2731958585915862,
-        "b_inv_s": 6.6547556170646365,
-        "t_onset_s": 0.07,
-        "r2": 0.9907260983776368
+        "a_m": 0.2655921079047619,
+        "b_inv_s": 6.438547120328512,
+        "t_onset_s": 0.08,
+        "r2": 0.9922939220115957
       },
-      "f_pad_post_td_max_n": 244.0596,
+      "f_pad_post_td_max_n": 297.6365,
       "rel_mass_err": 0.0,
-      "min_rho": 0.00129157,
-      "min_p": 518.814,
-      "min_t": 10.16,
+      "min_rho": 0.00127508,
+      "min_p": 507.367,
+      "min_t": 12.1,
       "pass": true
     }
   },
