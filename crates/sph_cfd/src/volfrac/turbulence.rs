@@ -293,15 +293,42 @@ pub fn max_volume_averaged_diffusive_lambda<M: StructuredMesh>(
             let hy = mesh.spacing(1, j);
             for i in 0..ni {
                 let hx = mesh.spacing(0, i);
-                let c = mesh.idx_raw(i + ng, j + ng, k + ng);
+                let raw = [i + ng, j + ng, k + ng];
+                let c = mesh.idx_raw(raw[0], raw[1], raw[2]);
                 let eps_c = por.eps[c].max(1e-6);
                 let u_intr = state.u[c] * (1.0 / eps_c);
                 let p = gas.cons_to_prim(&u_intr);
                 let rho = p.rho.max(1e-30);
                 let mu = visc.mu(p.t);
-                let mu_t = eddy.map_or(0.0, |ev| ev.mu_t[c].max(0.0));
-                let lam =
-                    diffusive_lambda_turbulent(mu, mu_t, rho, gas.gamma, pr, pr_t, [hx, hy, hz]);
+                let mu_t_c = eddy.map_or(0.0, |ev| ev.mu_t[c].max(0.0));
+                let mut mu_t_eff = mu_t_c;
+                let mut eps_ratio_max = 1.0f64;
+                for axis in 0..3 {
+                    let mut lo_raw = raw;
+                    let mut hi_raw = raw;
+                    lo_raw[axis] -= 1;
+                    hi_raw[axis] += 1;
+                    let c_lo = mesh.idx_raw(lo_raw[0], lo_raw[1], lo_raw[2]);
+                    let c_hi = mesh.idx_raw(hi_raw[0], hi_raw[1], hi_raw[2]);
+                    if let Some(ev) = eddy {
+                        let mt_lo = 0.5 * (mu_t_c + ev.mu_t[c_lo].max(0.0));
+                        let mt_hi = 0.5 * (mu_t_c + ev.mu_t[c_hi].max(0.0));
+                        mu_t_eff = mu_t_eff.max(mt_lo).max(mt_hi);
+                    }
+                    let ef_lo = 0.5 * (por.eps[c_lo].max(1e-6) + eps_c);
+                    let ef_hi = 0.5 * (eps_c + por.eps[c_hi].max(1e-6));
+                    eps_ratio_max = eps_ratio_max.max(ef_lo / eps_c).max(ef_hi / eps_c);
+                }
+                let lam = eps_ratio_max
+                    * diffusive_lambda_turbulent(
+                        mu,
+                        mu_t_eff,
+                        rho,
+                        gas.gamma,
+                        pr,
+                        pr_t,
+                        [hx, hy, hz],
+                    );
                 if lam > lam_diff_max {
                     lam_diff_max = lam;
                 }
@@ -1081,5 +1108,72 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn diffusive_lambda_accounts_for_porous_interface_face_mu_t() {
+        let mesh = UniformMesh::from_config(&UniformMeshConfig {
+            nx: 4,
+            ny: 4,
+            nz: 4,
+            ng: 1,
+            bounds_lo: [0.0; 3],
+            bounds_hi: [0.04; 3],
+            ..Default::default()
+        });
+        let gas = IdealGas::air();
+        let visc = Viscosity::Constant(1.81e-5);
+        let n = mesh.n_cells_total();
+        let u0 = gas.prim_to_cons(&PrimVar::new(1.2, 0.0, 0.0, 0.0, 101_325.0, 293.0));
+        let mut por = PorosityField {
+            eps: vec![1.0; n],
+            phi: vec![0.0; n],
+            solid_vol: vec![0.0; n],
+            deps_dt: vec![0.0; n],
+        };
+        let mut eddy = EddyViscosity {
+            mu_t: vec![0.0; n],
+            k: vec![0.0; n],
+        };
+        let mut state = CfdState {
+            u: vec![u0; n],
+            u0: vec![u0; n],
+            rhs: vec![ConsVar::ZERO; n],
+        };
+
+        // Dense porous cell (eps=0.25, mu_t=0) adjacent to turbulent free-gas cell (eps=1.0, mu_t=500*mu).
+        let ng = mesh.n_ghost();
+        let c_por = mesh.idx_raw(1 + ng, 1 + ng, 1 + ng);
+        let c_gas = mesh.idx_raw(2 + ng, 1 + ng, 1 + ng);
+        por.eps[c_por] = 0.25;
+        por.phi[c_por] = 0.75;
+        state.u[c_por] = u0 * 0.25;
+        eddy.mu_t[c_gas] = 500.0 * 1.81e-5;
+
+        let lam = max_volume_averaged_diffusive_lambda(
+            &mesh,
+            &state,
+            &por,
+            Some(&eddy),
+            &gas,
+            visc,
+            Prandtl::AIR,
+            TurbulentPrandtl::AIR,
+        );
+        // At c_por, face porosity ratio is 0.5*(1 + 1/0.25) = 2.5 and face mu_t = 250*mu,
+        // giving effective 625*mu > 500*mu in the free-gas cell.
+        let lam_gas_only = diffusive_lambda_turbulent(
+            1.81e-5,
+            eddy.mu_t[c_gas],
+            1.2,
+            gas.gamma,
+            Prandtl::AIR,
+            TurbulentPrandtl::AIR,
+            [0.01; 3],
+        );
+        assert!(
+            lam > lam_gas_only * 1.2,
+            "expected porous-interface face diffusivity to exceed free-gas cell lambda: lam={lam:.3e} vs lam_gas={lam_gas_only:.3e}"
+        );
     }
 }
