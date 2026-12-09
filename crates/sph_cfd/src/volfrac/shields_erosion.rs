@@ -242,6 +242,15 @@ pub struct SubgridShieldsScratch {
     routed_closure_flat: Vec<f64>,
     #[cfg(feature = "mpi-routing")]
     stage_forces_scratch: Vec<[f64; 3]>,
+    /// Per-cell collective positivity-guard scale (MPI path).
+    #[cfg(feature = "mpi-routing")]
+    cell_scale: Vec<f64>,
+    /// Routed per-rank `(flag, alpha)` slot pairs for the guard min-reduction.
+    #[cfg(feature = "mpi-routing")]
+    alpha_partial: Vec<f64>,
+    /// Owner-side reduced `(flag, alpha)` slot pairs for the guard.
+    #[cfg(feature = "mpi-routing")]
+    alpha_owned: Vec<f64>,
 }
 
 /// CFD-side resource holding per-parcel sub-grid erosion progress (`ξ_i` synced
@@ -301,6 +310,11 @@ pub struct SubgridShieldsDiagnostics {
     pub total_sph_force: [f64; 3],
     /// Sum of all equal-and-opposite reaction forces deposited into CFD `state.rhs` \[N\].
     pub total_cfd_sink: [f64; 3],
+    /// Number of CFD cells (global across ranks) where the collective
+    /// point-implicit momentum positivity guard rescaled the summed sink
+    /// (`dt * |S_mom| > 0.9 * |p_pred|` before rescaling). `0` when the guard
+    /// is inactive (`point_implicit = false` or `dt <= 0`).
+    pub n_guard_clamped_cells: usize,
 }
 
 /// Migration-safe per-atom [`soil_core::AtomData`] SoA column storing each SPH
@@ -1360,6 +1374,7 @@ pub fn assemble_subgrid_shields_sink_global_with_dt(
                     any_clamped = true;
                 }
                 cell_scale[c] = (max_rate / s_mag).clamp(0.0, 1.0);
+                diag.n_guard_clamped_cells += 1;
             }
         }
         if any_clamped {
@@ -1534,6 +1549,95 @@ const SHIELDS_REF_GATHER_STRIDE: usize = 5;
 #[cfg(feature = "mpi-routing")]
 const SHIELDS_SCATTER_STRIDE: usize = 4;
 
+/// Buffered scatter of routed `(f_ero, work)` closures onto this rank's owned
+/// CFD cells as the equal-and-opposite reaction sink, returning the rank-local
+/// `-Σ w F_ero` momentum total for the Newton's-3rd-law diagnostic.
+#[cfg(feature = "mpi-routing")]
+fn scatter_routed_shields_closure_sink(
+    mesh: &UniformMesh,
+    global: &GlobalUniformGrid,
+    porosity_cfg: PorosityConfig,
+    routed_points: &[PeriPoint],
+    routed_closure: &[f64],
+    include_work: bool,
+    sink_rhs_buf: &mut [[f64; 4]],
+) -> [f64; 3] {
+    let local_dims = mesh.dims();
+    let ng = mesh.n_ghost();
+    let offset = global.local_offset(mesh);
+    let mut local_cfd_sink = [0.0f64; 3];
+    for (idx, p) in routed_points.iter().enumerate() {
+        let rb = idx * SHIELDS_SCATTER_STRIDE;
+        let f_ero = [
+            routed_closure[rb],
+            routed_closure[rb + 1],
+            routed_closure[rb + 2],
+        ];
+        let work = routed_closure[rb + 3];
+        if f_ero[0] == 0.0 && f_ero[1] == 0.0 && f_ero[2] == 0.0 && work == 0.0 {
+            continue;
+        }
+
+        let sx = axis_stencil(
+            p.pos[0],
+            global.bounds_lo[0],
+            global.bounds_hi[0],
+            global.dims[0],
+            porosity_cfg.wrap.periodic[0],
+            porosity_cfg.kernel,
+        );
+        let sy = axis_stencil(
+            p.pos[1],
+            global.bounds_lo[1],
+            global.bounds_hi[1],
+            global.dims[1],
+            porosity_cfg.wrap.periodic[1],
+            porosity_cfg.kernel,
+        );
+        let sz = axis_stencil(
+            p.pos[2],
+            global.bounds_lo[2],
+            global.bounds_hi[2],
+            global.dims[2],
+            porosity_cfg.wrap.periodic[2],
+            porosity_cfg.kernel,
+        );
+
+        for &(gi, wx) in sx.as_slice() {
+            if gi < offset[0] || gi >= offset[0] + local_dims[0] {
+                continue;
+            }
+            let li = gi - offset[0];
+            for &(gj, wy) in sy.as_slice() {
+                if gj < offset[1] || gj >= offset[1] + local_dims[1] {
+                    continue;
+                }
+                let lj = gj - offset[1];
+                let wxy = wx * wy;
+                for &(gk, wz) in sz.as_slice() {
+                    if gk < offset[2] || gk >= offset[2] + local_dims[2] {
+                        continue;
+                    }
+                    let lk = gk - offset[2];
+                    let w = wxy * wz;
+                    let c = mesh.idx_raw(li + ng, lj + ng, lk + ng);
+                    let w_inv_v = w / mesh.cell_volume(c);
+                    sink_rhs_buf[c][0] += f_ero[0] * w_inv_v;
+                    sink_rhs_buf[c][1] += f_ero[1] * w_inv_v;
+                    sink_rhs_buf[c][2] += f_ero[2] * w_inv_v;
+                    if include_work {
+                        sink_rhs_buf[c][3] += work * w_inv_v;
+                    }
+                    local_cfd_sink[0] -= w * f_ero[0];
+                    local_cfd_sink[1] -= w * f_ero[1];
+                    local_cfd_sink[2] -= w * f_ero[2];
+                }
+            }
+        }
+    }
+    local_cfd_sink
+}
+
 /// MPI-distributed `PostFlux` RK-stage sub-grid Shields momentum sink on a
 /// decomposed [`UniformMesh`] (`feature = "mpi-routing"`).
 ///
@@ -1542,6 +1646,12 @@ const SHIELDS_SCATTER_STRIDE: usize = 4;
 /// gas sample (`pos_ref = p.pos + z_ref n̂`), preserving exact global Newton's
 /// 3rd law (`|Σ_c V_c S_mom,c + Σ_p F_ero,p| / |Σ_p F_ero,p| <= 1e-13`) and
 /// 1/2/4/8-rank decomposition invariance.
+///
+/// With `point_implicit && dt > 0` it applies the same collective cell-level
+/// momentum positivity guard as [`assemble_subgrid_shields_sink_global_with_dt`]
+/// (`dt * |S_mom,c| <= 0.9 * |p_pred,c|`, every parcel rescaled by the minimum
+/// cell scale over its stencil, taken across all ranks the stencil spans), so
+/// the clamped sinks match the serial path to round-off on any decomposition.
 #[cfg(feature = "mpi-routing")]
 #[allow(clippy::too_many_arguments)]
 pub fn assemble_subgrid_shields_sink_mpi_with_dt(
@@ -1976,74 +2086,170 @@ pub fn assemble_subgrid_shields_sink_mpi_with_dt(
         scratch.sink_rhs_buf.fill([0.0; 4]);
     }
 
-    let mut local_cfd_sink = [0.0f64; 3];
-    for (idx, p) in mpi_bufs.routed_points().iter().enumerate() {
-        let rb = idx * SHIELDS_SCATTER_STRIDE;
-        let f_ero = [
-            scratch.routed_closure_flat[rb],
-            scratch.routed_closure_flat[rb + 1],
-            scratch.routed_closure_flat[rb + 2],
-        ];
-        let work = scratch.routed_closure_flat[rb + 3];
-        if f_ero[0] == 0.0 && f_ero[1] == 0.0 && f_ero[2] == 0.0 && work == 0.0 {
-            continue;
-        }
+    let mut local_cfd_sink = scatter_routed_shields_closure_sink(
+        mesh,
+        global,
+        porosity_cfg,
+        mpi_bufs.routed_points(),
+        &scratch.routed_closure_flat[..n_routed * SHIELDS_SCATTER_STRIDE],
+        include_work,
+        &mut scratch.sink_rhs_buf,
+    );
 
-        let sx = axis_stencil(
-            p.pos[0],
-            global.bounds_lo[0],
-            global.bounds_hi[0],
-            global.dims[0],
-            porosity_cfg.wrap.periodic[0],
-            porosity_cfg.kernel,
-        );
-        let sy = axis_stencil(
-            p.pos[1],
-            global.bounds_lo[1],
-            global.bounds_hi[1],
-            global.dims[1],
-            porosity_cfg.wrap.periodic[1],
-            porosity_cfg.kernel,
-        );
-        let sz = axis_stencil(
-            p.pos[2],
-            global.bounds_lo[2],
-            global.bounds_hi[2],
-            global.dims[2],
-            porosity_cfg.wrap.periodic[2],
-            porosity_cfg.kernel,
-        );
-
-        for &(gi, wx) in sx.as_slice() {
-            if gi < offset[0] || gi >= offset[0] + local_dims[0] {
+    if use_pi {
+        // Collective cell-level momentum positivity guard (MPI parity with
+        // `assemble_subgrid_shields_sink_global_with_dt`): when multiple
+        // eroding parcels share a cell, their summed reaction sink must not
+        // overshoot the predicted cell momentum (`dt * |S_mom| <= 0.9 * |p_pred|`).
+        // Every owned cell now holds its complete sink (all routed parcels
+        // whose stencil touches it), so `cell_scale` is evaluated rank-locally
+        // exactly as in serial. Each parcel's scale `alpha_p = min_{c in
+        // stencil} cell_scale[c]` spans cells on several ranks, so the
+        // per-rank partial minima are returned to the owning rank and the
+        // rescaled `(f_ero, work)` closure is re-exchanged, keeping Newton's
+        // 3rd law exact to round-off.
+        let mut local_any_clamped = false;
+        let mut local_n_clamped = 0usize;
+        for (c, s) in scratch.sink_rhs_buf.iter().enumerate() {
+            let s_mag = (s[0] * s[0] + s[1] * s[1] + s[2] * s[2]).sqrt();
+            if s_mag <= 0.0 {
                 continue;
             }
-            let li = gi - offset[0];
-            for &(gj, wy) in sy.as_slice() {
-                if gj < offset[1] || gj >= offset[1] + local_dims[1] {
+            let px = state.u[c].rho_u + dt * state.rhs[c].rho_u;
+            let py = state.u[c].rho_v + dt * state.rhs[c].rho_v;
+            let pz = state.u[c].rho_w + dt * state.rhs[c].rho_w;
+            let p_mag = (px * px + py * py + pz * pz).sqrt();
+            let max_rate = 0.9 * p_mag / dt;
+            if s_mag > max_rate {
+                if !local_any_clamped {
+                    scratch.cell_scale.clear();
+                    scratch.cell_scale.resize(state.rhs.len(), 1.0f64);
+                    local_any_clamped = true;
+                }
+                scratch.cell_scale[c] = (max_rate / s_mag).clamp(0.0, 1.0);
+                local_n_clamped += 1;
+            }
+        }
+        let n_clamped = comm.all_reduce_sum_f64(local_n_clamped as f64).round() as usize;
+        diag.n_guard_clamped_cells = n_clamped;
+        if n_clamped > 0 {
+            // Sparse reverse min-reduction of per-rank stencil minima. The
+            // routing layer only offers deterministic sums, so each rank
+            // writes `(1.0, alpha_local)` into its own slot pair of a
+            // `2 * n_ranks` stride; all other slots are zero, so the sum is
+            // exact and the owner recovers every contribution bit-for-bit.
+            let n_ranks = comm.size().max(1) as usize;
+            let my_rank = comm.rank().max(0) as usize;
+            let a_stride = 2 * n_ranks;
+            scratch.alpha_partial.clear();
+            scratch.alpha_partial.resize(n_routed * a_stride, 0.0);
+            for (idx, p) in mpi_bufs.routed_points().iter().enumerate() {
+                let mut alpha_local = 1.0f64;
+                if local_any_clamped {
+                    let sx = axis_stencil(
+                        p.pos[0],
+                        global.bounds_lo[0],
+                        global.bounds_hi[0],
+                        global.dims[0],
+                        porosity_cfg.wrap.periodic[0],
+                        porosity_cfg.kernel,
+                    );
+                    let sy = axis_stencil(
+                        p.pos[1],
+                        global.bounds_lo[1],
+                        global.bounds_hi[1],
+                        global.dims[1],
+                        porosity_cfg.wrap.periodic[1],
+                        porosity_cfg.kernel,
+                    );
+                    let sz = axis_stencil(
+                        p.pos[2],
+                        global.bounds_lo[2],
+                        global.bounds_hi[2],
+                        global.dims[2],
+                        porosity_cfg.wrap.periodic[2],
+                        porosity_cfg.kernel,
+                    );
+                    for &(gi, _) in sx.as_slice() {
+                        if gi < offset[0] || gi >= offset[0] + local_dims[0] {
+                            continue;
+                        }
+                        let li = gi - offset[0];
+                        for &(gj, _) in sy.as_slice() {
+                            if gj < offset[1] || gj >= offset[1] + local_dims[1] {
+                                continue;
+                            }
+                            let lj = gj - offset[1];
+                            for &(gk, _) in sz.as_slice() {
+                                if gk < offset[2] || gk >= offset[2] + local_dims[2] {
+                                    continue;
+                                }
+                                let lk = gk - offset[2];
+                                let c = mesh.idx_raw(li + ng, lj + ng, lk + ng);
+                                alpha_local = alpha_local.min(scratch.cell_scale[c]);
+                            }
+                        }
+                    }
+                }
+                let b = idx * a_stride + 2 * my_rank;
+                scratch.alpha_partial[b] = 1.0;
+                scratch.alpha_partial[b + 1] = alpha_local;
+            }
+            scratch.alpha_owned.clear();
+            scratch.alpha_owned.resize(n_local * a_stride, 0.0);
+            mpi_bufs.reverse_reduce_f64(
+                comm,
+                a_stride,
+                &scratch.alpha_partial[..n_routed * a_stride],
+                &mut scratch.alpha_owned[..n_local * a_stride],
+            );
+
+            local_sph_force = [0.0; 3];
+            for (k, p) in local_points.iter().enumerate() {
+                let f = out_forces[k];
+                if f[0] == 0.0 && f[1] == 0.0 && f[2] == 0.0 {
                     continue;
                 }
-                let lj = gj - offset[1];
-                let wxy = wx * wy;
-                for &(gk, wz) in sz.as_slice() {
-                    if gk < offset[2] || gk >= offset[2] + local_dims[2] {
-                        continue;
+                let b = k * a_stride;
+                let mut alpha = 1.0f64;
+                for r in 0..n_ranks {
+                    if scratch.alpha_owned[b + 2 * r] > 0.5 {
+                        alpha = alpha.min(scratch.alpha_owned[b + 2 * r + 1]);
                     }
-                    let lk = gk - offset[2];
-                    let w = wxy * wz;
-                    let c = mesh.idx_raw(li + ng, lj + ng, lk + ng);
-                    let w_inv_v = w / mesh.cell_volume(c);
-                    scratch.sink_rhs_buf[c][0] += f_ero[0] * w_inv_v;
-                    scratch.sink_rhs_buf[c][1] += f_ero[1] * w_inv_v;
-                    scratch.sink_rhs_buf[c][2] += f_ero[2] * w_inv_v;
-                    if include_work {
-                        scratch.sink_rhs_buf[c][3] += work * w_inv_v;
-                    }
-                    local_cfd_sink[0] -= w * f_ero[0];
-                    local_cfd_sink[1] -= w * f_ero[1];
-                    local_cfd_sink[2] -= w * f_ero[2];
                 }
+                let f_scaled = [alpha * f[0], alpha * f[1], alpha * f[2]];
+                out_forces[k] = f_scaled;
+                local_sph_force[0] += f_scaled[0];
+                local_sph_force[1] += f_scaled[1];
+                local_sph_force[2] += f_scaled[2];
+                let work = if include_work {
+                    f_scaled[0] * p.vel[0] + f_scaled[1] * p.vel[1] + f_scaled[2] * p.vel[2]
+                } else {
+                    0.0
+                };
+                let ob = k * SHIELDS_SCATTER_STRIDE;
+                scratch.owned_closure_flat[ob] = f_scaled[0];
+                scratch.owned_closure_flat[ob + 1] = f_scaled[1];
+                scratch.owned_closure_flat[ob + 2] = f_scaled[2];
+                scratch.owned_closure_flat[ob + 3] = work;
             }
+
+            mpi_bufs.forward_exchange_closure(
+                comm,
+                SHIELDS_SCATTER_STRIDE,
+                &scratch.owned_closure_flat[..n_local * SHIELDS_SCATTER_STRIDE],
+                &mut scratch.routed_closure_flat[..n_routed * SHIELDS_SCATTER_STRIDE],
+            );
+            scratch.sink_rhs_buf.fill([0.0; 4]);
+            local_cfd_sink = scatter_routed_shields_closure_sink(
+                mesh,
+                global,
+                porosity_cfg,
+                mpi_bufs.routed_points(),
+                &scratch.routed_closure_flat[..n_routed * SHIELDS_SCATTER_STRIDE],
+                include_work,
+                &mut scratch.sink_rhs_buf,
+            );
         }
     }
 
