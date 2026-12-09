@@ -1537,6 +1537,106 @@ def main():
         fig.savefig(PLOTS_DIR / "crater_half_window_sp2_0mm_vs_sp2_5mm.png")
         plt.close(fig)
 
+    # ── Optional Plot 9: decoupled pinned -F_detach sink at sp = 2.0 mm (1-g & Hyper-g) ──
+    # Closure test for the sp = 2.0 mm Hyper-g 1-layer stall: `--decouple-fdetach-sink`
+    # (`SubgridShieldsConfig::decouple_pinned_detach_sink`) removes the ramped
+    # `-F_detach` sink of pinned fully-eroded (`xi >= 1`) top-layer parcels. Compared
+    # against the coupled sp = 2.0 mm baselines over the matched time window, with the
+    # unchanged Gate 3 band (`|dV/dt - 1.15| / 1.15 <= 0.50`) and the Zenodo Hyper-g
+    # depth envelope at t = 0.25 s (same scatter-band construction as Gate 1).
+    dec_specs = [
+        ("earth_1g_sp2_0mm_decoupled_scale1", "Earth", OUT_DIR / "earth_1g_half_win_pope_partial_sp2_0mm_decoupled.csv",
+         hw20_earth_path),
+        ("earth_1g_sp2_0mm_decoupled_scale2_5", "Earth",
+         OUT_DIR / "earth_1g_half_win_pope_partial_sp2_0mm_decoupled_scale2_5.csv", hw20_earth_path),
+        ("hyper_18g_sp2_0mm_decoupled_scale1", "Hyper", OUT_DIR / "hyper_18g_half_win_pope_partial_sp2_0mm_decoupled.csv",
+         hw20_hyper_path),
+        ("hyper_18g_sp2_0mm_decoupled_scale2_5", "Hyper",
+         OUT_DIR / "hyper_18g_half_win_pope_partial_sp2_0mm_decoupled_scale2_5.csv", hw20_hyper_path),
+    ]
+    dec_loaded = [(k, lbl, load_sim_csv(p), load_sim_csv(bp) if bp.exists() else None)
+                  for k, lbl, p, bp in dec_specs if p.exists()]
+    if dec_loaded:
+        dec_summary = {}
+        for key, lbl, sim, base in dec_loaded:
+            s = summarize_hyper(sim)
+            t_win = float(min(sim["t"][-1], base["t"][-1])) if base is not None else float(sim["t"][-1])
+            m = sim["t"] <= t_win + 1e-9
+            r_win, _ = fit_vol_rate(sim["t"][m], sim["v"][m])
+            s["t_matched_s"] = t_win
+            s["dvdt_matched_cm3_s"] = r_win * 1e6
+            if base is not None:
+                mb = base["t"] <= t_win + 1e-9
+                rb, _ = fit_vol_rate(base["t"][mb], base["v"][mb])
+                s["baseline_coupled_dvdt_matched_cm3_s"] = rb * 1e6
+                s["baseline_coupled_d_at_t_matched_cm"] = float(np.interp(t_win, base["t"], base["d"]) * 100.0)
+                s["baseline_coupled_v_at_t_matched_cm3"] = float(np.interp(t_win, base["t"], base["v"]) * 1e6)
+                s["dvdt_change_vs_coupled_pct"] = 100.0 * (r_win - rb) / max(abs(rb), 1e-12)
+            s["d_at_t_matched_cm"] = float(np.interp(t_win, sim["t"], sim["d"]) * 100.0)
+            s["v_at_t_matched_cm3"] = float(np.interp(t_win, sim["t"], sim["v"]) * 1e6)
+            dvdt_exp = zsum["gravities"][lbl]["dvdt_mean_m3_s"] * 1e6
+            s["dvdt_exp_cm3_s"] = dvdt_exp
+            s["dvdt_rel_err"] = abs(s["dvdt_matched_cm3_s"] - dvdt_exp) / dvdt_exp
+            if lbl == "Earth":
+                s["gate3_pass"] = bool(s["dvdt_rel_err"] <= 0.50)
+            else:
+                env = zsum["gravities"]["Hyper"]["depth_envelope"]["0.25"]
+                s["zenodo_d025_min_cm"] = env["d_min_m"] * 100.0
+                s["zenodo_d025_mean_cm"] = env["d_mean_m"] * 100.0
+                s["zenodo_d025_max_cm"] = env["d_max_m"] * 100.0
+                if sim["t"][-1] >= 0.25 - 1e-9:
+                    d025 = float(np.interp(0.25, sim["t"], sim["d"]) * 100.0)
+                    s["d_at_0p25_cm"] = d025
+                    s["hyper_depth_0p25_in_envelope"] = bool(
+                        env["d_min_m"] * 100.0 <= d025 <= env["d_max_m"] * 100.0)
+                s["stall_broken_d_gt_1p25_sp"] = bool(np.max(sim["d"]) > 1.25 * 0.002)
+            dec_summary[key] = s
+        m_errs_dec = [float(np.max(sim["mass_err"])) for _, _, sim, _ in dec_loaded]
+        dec_summary["gate6_pass"] = bool(max(m_errs_dec) <= 1e-12)
+        dec_summary["max_rel_mass_err"] = max(m_errs_dec)
+        results["half_window_sp2_0mm_decoupled_fdetach_sink"] = dec_summary
+        (HERE / "results_summary.json").write_text(json.dumps(results, indent=2) + "\n")
+
+        fig, axes = plt.subplots(1, 2, figsize=(13.6, 5.2), dpi=150)
+        styles = {
+            "earth_1g_sp2_0mm_decoupled_scale1": ("#2a9d8f", "-"),
+            "earth_1g_sp2_0mm_decoupled_scale2_5": ("#264653", "-."),
+            "hyper_18g_sp2_0mm_decoupled_scale1": ("#9b5de5", "-"),
+            "hyper_18g_sp2_0mm_decoupled_scale2_5": ("#5a189a", "-."),
+        }
+        for ax, lbl, title in ((axes[0], "Earth", "(a) 1-g sp = 2.0 mm"),
+                               (axes[1], "Hyper", "(b) Hyper-g sp = 2.0 mm")):
+            ax.fill_between(t_common, bands[lbl]["d_min"] * 100, bands[lbl]["d_max"] * 100,
+                            color="#457b9d", alpha=0.22, label=f"Zenodo {lbl} scatter")
+            ax.plot(t_common, bands[lbl]["d_mean"] * 100, "--", color="#1d3557", lw=1.6,
+                    label=f"Zenodo {lbl} mean")
+            base_path = hw20_earth_path if lbl == "Earth" else hw20_hyper_path
+            if base_path.exists():
+                b = load_sim_csv(base_path)
+                ax.plot(b["t"], b["d"] * 100, ":", color="#e63946", lw=2.0, label="coupled -F_detach (baseline)")
+            if lbl == "Hyper" and hw20_hyper_scale5_path.exists():
+                b5 = load_sim_csv(hw20_hyper_scale5_path)
+                ax.plot(b5["t"], b5["d"] * 100, ":", color="#f4a261", lw=1.6, label="coupled, rate_scale=5")
+            for key, l2, sim, _ in dec_loaded:
+                if l2 != lbl:
+                    continue
+                c, ls = styles[key]
+                s = dec_summary[key]
+                ax.plot(sim["t"], sim["d"] * 100, ls, color=c, lw=2.2,
+                        label=f"decoupled {key.split('decoupled_')[1]} (dV/dt={s['dvdt_matched_cm3_s']:.2f} cm³/s)")
+            ax.axhline(0.2, color="grey", lw=0.8, alpha=0.6)
+            ax.set_xlim(0.0, 0.62)
+            ax.set_xlabel("Time t [s]")
+            ax.set_ylabel("Crater depth d [cm]")
+            ax.set_title(title)
+            ax.grid(True, alpha=0.3)
+            ax.legend(fontsize=7.2, loc="upper left")
+        fig.suptitle("Metzger Scour: Decoupled Pinned -F_detach Sink (half-window, sp = 2.0 mm; grey line = 1 sp)",
+                     fontweight="bold")
+        fig.tight_layout()
+        fig.savefig(PLOTS_DIR / "crater_sp2_0mm_decoupled_fdetach_sink.png")
+        plt.close(fig)
+
     # ── Side-by-side MP4 video ──
     vid_dir = OUT_DIR / "video_earth_1g"
     if vid_dir.exists():
@@ -1567,6 +1667,10 @@ def main():
     if "half_window_sp2_0mm_fine" in results:
         print("  half_window_sp2_0mm_fine:")
         for k, v in results["half_window_sp2_0mm_fine"].items():
+            print(f"    {k:36s}: {v}")
+    if "half_window_sp2_0mm_decoupled_fdetach_sink" in results:
+        print("  half_window_sp2_0mm_decoupled_fdetach_sink:")
+        for k, v in results["half_window_sp2_0mm_decoupled_fdetach_sink"].items():
             print(f"    {k:36s}: {v}")
     print(f"  OVERALL                         : {'PASS' if results['overall_pass'] else 'FAIL (honest)'}")
 
