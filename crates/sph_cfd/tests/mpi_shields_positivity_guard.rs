@@ -40,11 +40,10 @@
 use cfd_eos::{Eos, IdealGas};
 use cfd_state::{CfdState, ConsVar, PrimVar};
 use field_core::{
-    CommPlugin, FieldRegistryPlugin, HaloPeriodicity, StructuredMesh, UniformMesh,
+    CommPlugin, FieldRegistryPlugin, FvMesh, HaloPeriodicity, StructuredMesh, UniformMesh,
     UniformMeshConfig, UniformMeshPlugin,
 };
 use grass_app::prelude::*;
-use grass_mpi::CommBackend;
 use sph_cfd::volfrac::{
     assemble_subgrid_shields_sink_global_with_dt, assemble_subgrid_shields_sink_mpi_with_dt,
     deposit_solid_fraction, BoundaryWrap, CommHandle, DepositionKernel, GlobalUniformGrid,
@@ -187,6 +186,14 @@ fn serial_fields(
     (por, state)
 }
 
+fn copy_state(s: &CfdState) -> CfdState {
+    CfdState {
+        u: s.u.clone(),
+        rhs: s.rhs.clone(),
+        u0: s.u0.clone(),
+    }
+}
+
 #[test]
 fn mpi_shields_sink_positivity_guard_matches_serial_on_deep_crater() {
     let comm = CommHandle::new();
@@ -211,8 +218,9 @@ fn mpi_shields_sink_positivity_guard_matches_serial_on_deep_crater() {
             },
         ));
     app.prepare();
-    let l_mesh = app.get_resource_ref::<UniformMesh>().unwrap().clone();
-    let offset = global.local_offset(&l_mesh);
+    let l_mesh_ref = app.get_resource_ref::<UniformMesh>().unwrap();
+    let l_mesh: &UniformMesh = &l_mesh_ref;
+    let offset = global.local_offset(l_mesh);
     let ldims = l_mesh.dims();
     let ng = l_mesh.n_ghost();
     assert_eq!(ng, g_mesh.n_ghost());
@@ -270,7 +278,7 @@ fn mpi_shields_sink_positivity_guard_matches_serial_on_deep_crater() {
         };
 
         // Serial reference.
-        let mut g_state = g_state0.clone();
+        let mut g_state = copy_state(&g_state0);
         let mut g_scratch = SubgridShieldsScratch::default();
         let mut g_forces = Vec::new();
         let g_progress = vec![xi0; all_points.len()];
@@ -292,14 +300,14 @@ fn mpi_shields_sink_positivity_guard_matches_serial_on_deep_crater() {
         );
 
         // MPI path on the decomposed block.
-        let mut l_state = l_state0.clone();
+        let mut l_state = copy_state(&l_state0);
         let mut l_scratch = SubgridShieldsScratch::default();
         let mut l_forces = Vec::new();
         let mut bufs = MpiCouplingBuffers::default();
         let mut ref_bufs = MpiCouplingBuffers::default();
         let l_progress = vec![xi0; local_points.len()];
         let l_diag = assemble_subgrid_shields_sink_mpi_with_dt(
-            &l_mesh,
+            l_mesh,
             &global,
             &mut l_state,
             &l_por,
@@ -473,6 +481,7 @@ fn mpi_shields_sink_positivity_guard_matches_serial_on_deep_crater() {
             );
         }
     }
+    drop(l_mesh_ref);
     drop(app);
     comm.finalize();
 }
