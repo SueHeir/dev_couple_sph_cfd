@@ -989,7 +989,7 @@ Follow-up half-window runs in [`examples/bench_metzger_scour/`](bench_metzger_sc
   - Hyper-g: depth differs by -0.8% at `0.410 s`, against +119.4% before the fix. The volume comparison is confounded by a `t = 0` crater-metric offset.
 - **Withdrawn:** the earlier 4-rank results on this branch (Earth "FULL Gate 2 PASS", `d_end = 1.236 cm`; Hyper-g `d_end = 0.479 cm`) were made with the defect, so they are withdrawn.
 - **Re-runs (4 ranks, `32×16×36`, `30,000` free parcels, bands unchanged):**
-  - Earth 1-g (`Elizabeths-Mac-Mini-2`, `2138 s` wall) reaches `t = 0.650 s`; WITHHELD past 0.650 s because the local mac-run wrapper was interrupted there, and a relaunch on the shared mini-2 (load up to 66) could not get further within the 3 h budget: `d = 0.686 cm`, `V = 5.71 cm³`. Gate 1 **FAIL**. Gate 2: `R² = 0.940`, `a = 0.201 cm`, `b = 51.8 /s`, **FAIL**. Gate 3 **FAIL**. Gate 6 **PASS**.
+  - Earth 1-g (`Elizabeths-Mac-Mini-2`, `4216 s` wall) reaches `t = 1.000 s`: `d = 0.841 cm`, `V = 7.44 cm³`, `dV/dt = 5.88 cm³/s`. Gate 1 **FAIL** (`25.0%` in scatter). Gate 2: `R² = 0.951`, `a = 0.204 cm`, `b = 48.9 /s`, **FAIL**. Gate 3 **FAIL**. Gate 6 **PASS**. Its rows for `t <= 0.650 s` are bit-identical to an earlier attempt that was interrupted at `0.650 s`.
   - Hyper-g (`Elizabeths-Mac-Mini`, `3652 s` wall) reaches `t = 1.000 s`: `d = 0.311 cm`, `V = 1.45 cm³`, `dV/dt = 0.69 cm³/s`. Gate 6 **PASS**.
 - **Weak points:**
   - No pre-registered invariance band.
