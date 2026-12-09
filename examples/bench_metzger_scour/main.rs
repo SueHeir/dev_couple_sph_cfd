@@ -30,8 +30,8 @@ use cfd_solver::{CfdStatePlugin, IdealGasPlugin, IntegratorPlugin, SolverConfig,
 use cfd_state::{CfdState, EddyViscosity, PrimVar};
 use cfd_turbulence::{SstBc, SstBoundaryRegistry, SstConfig, SstPlugin, WallDistanceSpec};
 use field_core::{
-    BoundarySide, FieldDefaultPlugins, FieldRegistry, FvMesh, MeshScheduleSet, StructuredMesh,
-    UniformMesh, UniformMeshConfig, Vec3,
+    BoundarySide, CommPlugin, FieldRegistry, FieldRegistryPlugin, FvMesh, HaloTopology,
+    MeshScheduleSet, StructuredMesh, UniformMesh, UniformMeshConfig, UniformMeshPlugin, Vec3,
 };
 use grass_app::prelude::*;
 use grass_multi::SubApps;
@@ -113,6 +113,10 @@ struct MetzgerArgs {
     shields_rate_scale: f64,
     z_dom_hi: f64,
     video_dir: Option<PathBuf>,
+    /// CFD mesh halo topology. `Full26` (default) also exchanges the edge and
+    /// corner ghosts that a 2-D/3-D rank split creates; `FaceOnly` is kept only
+    /// as the negative control for the MPI invariance check (`--halo-face-only`).
+    halo_topology: HaloTopology,
 }
 
 impl Default for MetzgerArgs {
@@ -137,6 +141,7 @@ impl Default for MetzgerArgs {
             shields_rate_scale: 1.0,
             z_dom_hi: 0.35,
             video_dir: None,
+            halo_topology: HaloTopology::Full26,
         }
     }
 }
@@ -221,6 +226,10 @@ fn parse_metzger_args() -> MetzgerArgs {
         "--z-dom-hi" => {
             *i += 1;
             cfg.z_dom_hi = args[*i].parse().expect("--z-dom-hi");
+            true
+        }
+        "--halo-face-only" => {
+            cfg.halo_topology = HaloTopology::FaceOnly;
             true
         }
         "--video-dir" => {
@@ -385,7 +394,11 @@ fn save_slice_frame(
     writeln!(pf, "# t={t:.6}").unwrap();
     writeln!(pf, "x,z,vx,vz,speed,pressure,is_boundary").unwrap();
     let y_max = if half_window { 2.0 * spacing } else { spacing };
-    let y_min = if half_window { -2.0 * spacing } else { -spacing };
+    let y_min = if half_window {
+        -2.0 * spacing
+    } else {
+        -spacing
+    };
     inspect_subapp_resource(parent, "sph", |atoms: &Atom| {
         inspect_subapp_resource(parent, "sph", |reg: &AtomDataRegistry| {
             let sph = reg.expect::<SphAtom>("SphAtom");
@@ -652,7 +665,13 @@ fn main() {
     let global = GlobalUniformGrid::from_mesh_config(&cfg_mesh);
 
     let mut cfd = App::new();
-    cfd.add_plugins(FieldDefaultPlugins { mesh: cfg_mesh })
+    // Equivalent to `FieldDefaultPlugins`, but with a Full26 halo: the trilinear
+    // porosity/drag deposition, MUSCL and SST gradient stencils read diagonal
+    // (edge/corner) ghosts, which the face-only default never refreshes under a
+    // 2x2x1 split (measured: 5.1e-4 rel u_max drift vs serial at 4 ranks).
+    cfd.add_plugins(CommPlugin)
+        .add_plugins(FieldRegistryPlugin)
+        .add_plugins(UniformMeshPlugin::new(cfg_mesh).with_halo_topology(cfg.halo_topology))
         .add_plugins(CfdStatePlugin::new(init_gas))
         .add_plugins(IdealGasPlugin)
         .add_plugins(PorosityPlugin::pure_gas())
@@ -761,9 +780,7 @@ fn main() {
 
     #[cfg(feature = "mpi-routing")]
     {
-        let subs = parent
-            .get_resource_ref::<SubApps>()
-            .expect("SubApps");
+        let subs = parent.get_resource_ref::<SubApps>().expect("SubApps");
         let cfd_sub = subs.find("cfd").expect("cfd");
         if let Some(bufs_cell) = cfd_sub.resource_cell(TypeId::of::<MpiCouplingBuffers>()) {
             let mut bufs_b = bufs_cell.borrow_mut();
@@ -808,12 +825,14 @@ fn main() {
     //    with tau_damp = T_ac / (2*pi) (T_ac = 4 * H_bed / sqrt(K / rho_b)),
     //    followed by an undamped quarter-period verification window so fine-sp
     //    (sp <= 2.5 mm) beds compress cleanly without overdamped elastic rebound.
-    let settle_cfg = HydrostaticSettleConfig::for_bed(h_bed, BULK_MODULUS, RHO_B, cfg.common.dt_sph);
+    let settle_cfg =
+        HydrostaticSettleConfig::for_bed(h_bed, BULK_MODULUS, RHO_B, cfg.common.dt_sph);
     let mut settle_stats = settle_sph_bed_hydrostatic_with_config(&mut parent, settle_cfg);
     if comm.size() > 1 {
         let local_nf = settle_stats.n_free as f64;
         let total_nf = comm.all_reduce_sum(local_nf).max(1.0);
-        let sum_v2 = comm.all_reduce_sum(local_nf * settle_stats.rms_speed * settle_stats.rms_speed);
+        let sum_v2 =
+            comm.all_reduce_sum(local_nf * settle_stats.rms_speed * settle_stats.rms_speed);
         let sum_p = comm.all_reduce_sum(local_nf * settle_stats.mean_pressure);
         settle_stats.n_free = total_nf.round() as usize;
         settle_stats.max_speed = comm.all_reduce_max(settle_stats.max_speed);
@@ -892,8 +911,8 @@ fn main() {
         .unwrap_or_else(|_| "unknown".to_string());
     if comm.is_root() {
         println!(
-            "bench_metzger_scour host={} ranks={} decomp={}x{}x{} tag={} turb={:?} pope={} ti={:.3} drag={:?} pgrad={} shields={} two_way={} partial_por={} decouple_detach={} rate_scale={:.2} g={:.2} u_jet={:.1} grid={}x{}x{} sp={:.4} h_bed={:.4} half_win={} severed={} n_free={} z0={:.5} settle[damped={} verify={} damp={:.5} vmax={:.4} vrms={:.4} p_mean={:.1}] couples={} sph/couple={}",
-            host, comm.size(), decomp[0], decomp[1], decomp[2], cfg.common.tag, cfg.turbulence, cfg.pope_round_jet, cfg.ti, cfg.drag_law, cfg.include_pressure_grad,
+            "bench_metzger_scour host={} ranks={} decomp={}x{}x{} halo={:?} tag={} turb={:?} pope={} ti={:.3} drag={:?} pgrad={} shields={} two_way={} partial_por={} decouple_detach={} rate_scale={:.2} g={:.2} u_jet={:.1} grid={}x{}x{} sp={:.4} h_bed={:.4} half_win={} severed={} n_free={} z0={:.5} settle[damped={} verify={} damp={:.5} vmax={:.4} vrms={:.4} p_mean={:.1}] couples={} sph/couple={}",
+            host, comm.size(), decomp[0], decomp[1], decomp[2], cfg.halo_topology, cfg.common.tag, cfg.turbulence, cfg.pope_round_jet, cfg.ti, cfg.drag_law, cfg.include_pressure_grad,
             shields_cfg.enabled, shields_cfg.apply_cfd_reaction, shields_cfg.partial_porosity_erosion,
             shields_cfg.decouple_pinned_detach_sink, shields_cfg.rate_scale,
             cfg.g_acc, cfg.u_jet, cfg.common.nx, ny, cfg.common.nz, cfg.common.spacing, h_bed,
@@ -922,7 +941,9 @@ fn main() {
         // Sync per-parcel Shields erosion progress (ξ_i) to CfdNs before porosity
         // refresh and RK substeps so partial-parcel porosity erosion and PostFlux
         // two-way momentum extraction see the latest erosion state.
-        if shields_cfg.enabled && (shields_cfg.apply_cfd_reaction || shields_cfg.partial_porosity_erosion) {
+        if shields_cfg.enabled
+            && (shields_cfg.apply_cfd_reaction || shields_cfg.partial_porosity_erosion)
+        {
             sync_subgrid_shields_progress_to_cfd(&parent);
         }
 
@@ -959,7 +980,12 @@ fn main() {
 
         // Optional sub-grid grain-scale Shields surface-erosion closure
         let shields_diag = if shields_cfg.enabled {
-            apply_subgrid_shields_step(&mut parent, &shields_cfg, cfg.common.couple_dt, &mut shields_scratch)
+            apply_subgrid_shields_step(
+                &mut parent,
+                &shields_cfg,
+                cfg.common.couple_dt,
+                &mut shields_scratch,
+            )
         } else {
             SubgridShieldsDiagnostics::default()
         };
@@ -987,8 +1013,14 @@ fn main() {
             writeln!(
                 w,
                 "{t_sim:.6},{:.6},{:.6},{:.9},{:.8},{:.3e},{},{:.4},{:.2}",
-                m.depth_m, m.width_m, m.volume_m3, m.mass_free_kg, rel_mass_err,
-                m.n_eroded, umax, wall_s
+                m.depth_m,
+                m.width_m,
+                m.volume_m3,
+                m.mass_free_kg,
+                rel_mass_err,
+                m.n_eroded,
+                umax,
+                wall_s
             )
             .unwrap();
             let _ = w.flush();
