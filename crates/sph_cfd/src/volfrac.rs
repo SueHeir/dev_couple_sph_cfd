@@ -87,7 +87,8 @@ pub use nozzle::{
 };
 pub mod setup;
 pub use setup::{
-    build_sph_bed_app, parse_args, parse_args_from, parse_args_with, predeposit_initial_porosity,
+    build_sph_bed_app, build_sph_bed_app_with_decomp, parse_args, parse_args_from, parse_args_with,
+    predeposit_initial_porosity,
     predeposit_initial_porosity_in, refresh_porosity_preserve_intrinsic,
     refresh_porosity_preserve_intrinsic_in, refresh_porosity_preserve_intrinsic_partial_erosion,
     refresh_porosity_preserve_intrinsic_partial_erosion_in,

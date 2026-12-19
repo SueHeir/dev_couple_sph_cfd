@@ -47,7 +47,8 @@ pub mod prelude {
     pub use crate::volfrac::{
         accumulate_volfrac_budget_sources, acoustic_period, apply_sph_volfrac_forces_system,
         assemble_granular_exchange_global_with_dt, assemble_granular_exchange_with_dt,
-        assemble_volume_averaged_viscous_soa, build_sph_bed_app, clamp_porous_bed_eddy_viscosity,
+        assemble_volume_averaged_viscous_soa, build_sph_bed_app, build_sph_bed_app_with_decomp,
+        clamp_porous_bed_eddy_viscosity,
         couple_sph_cfd_volfrac, damp_porous_bed_sst_state, damp_velocities_soa,
         damp_velocities_soa_physical, damp_velocities_vec3, damp_velocities_vec3_physical,
         dt_invariant_damp_factor, enforce_floor_z_guard, enforce_floor_z_guard_soa,
