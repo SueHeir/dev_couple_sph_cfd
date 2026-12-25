@@ -57,7 +57,9 @@ use field_core::{FieldRegistry, FvMesh, MeshScheduleSet, StructuredMesh, Uniform
 use grass_app::prelude::*;
 #[cfg(feature = "mpi-routing")]
 use grass_mpi::{CommBackend, CommResource};
-use grass_multi::{namespace, tick_n_times, MultiAppExt, MultiRes, MultiResMut, SubApps};
+use grass_multi::{
+    namespace, tick_n_times, Multi, MultiAppExt, MultiRes, MultiResMut, SubApps,
+};
 use grass_scheduler::prelude::*;
 use grass_scheduler::{Res, ResMut};
 use sph_core::prelude::*;
@@ -1747,6 +1749,59 @@ impl soil_core::AtomData for SphVolFracForceData {
     }
 }
 
+/// Parent resource checking that both sides of one exchange cover the same time.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct ExchangeInterval {
+    /// SPH ticks per exchange.
+    pub sph_substeps: usize,
+    /// Skip the check, accepting that gas and parcel impulses then differ.
+    pub allow_unequal: bool,
+    /// CFD time at the start of the exchange \[s\].
+    pub cfd_start: f64,
+}
+
+/// Accept exchanges whose CFD and SPH intervals differ, giving up impulse balance.
+pub fn allow_unequal_exchange_intervals(parent: &mut App) {
+    parent
+        .get_mut_resource(TypeId::of::<ExchangeInterval>())
+        .expect("the parent App does not schedule both CFD and SPH ticks")
+        .borrow_mut()
+        .downcast_mut::<ExchangeInterval>()
+        .unwrap()
+        .allow_unequal = true;
+}
+
+fn begin_exchange_interval(world: Multi, mut interval: ResMut<ExchangeInterval>) {
+    if let Some(solver) = world.read::<SolverState>("cfd") {
+        interval.cfd_start = solver.time;
+    }
+}
+
+/// Parent `Import` system: stop when a nonzero fluid force would act on the parcels
+/// for a different time than it acted on the gas.
+///
+/// The imported force is that of the last CFD step only, so the exchange must be one
+/// CFD step that lasts as long as the SPH ticks.
+pub fn check_exchange_interval(world: Multi, interval: Res<ExchangeInterval>) {
+    let Some(solver) = world.read::<SolverState>("cfd") else {
+        return;
+    };
+    let forces = world.expect_read::<InterphaseForceField>("cfd");
+    if interval.allow_unequal || forces.step_forces.iter().all(|f| f.total() == [0.0; 3]) {
+        return;
+    }
+    let sph_time = interval.sph_substeps as f64 * world.expect_read::<Atom>("sph").dt;
+    let cfd_time = solver.time - interval.cfd_start;
+    let tolerance = 1e-9 * sph_time + 4.0 * f64::EPSILON * solver.time.abs();
+    assert!(
+        (cfd_time - sph_time).abs() <= tolerance && (cfd_time - solver.dt).abs() <= tolerance,
+        "one exchange advances CFD by {cfd_time:e} s in steps of {:e} s but SPH by \
+         {sph_time:e} s: use one CFD step per exchange with equal durations, or call \
+         allow_unequal_exchange_intervals to give up impulse balance",
+        solver.dt
+    );
+}
+
 /// Parent `Import` system: copy stage-averaged interphase forces
 /// (`InterphaseForceField::step_forces`) from `CfdNs` into `SphVolFracForces`
 /// and the migration-safe [`SphVolFracForceData`] column on `SphNs`.
@@ -1822,6 +1877,9 @@ pub(crate) fn register_sph_force_column(sph_app: &mut App) {
 ///   fraction in `PreFlux`, advancing volume-averaged Euler + granular drag)
 /// - `Import`: `import_sph_forces` (`CfdNs` → `SphNs`)
 /// - `TickSph`: advances `sph` by `sph_substeps` ticks
+///
+/// With both substep counts nonzero, each exchange must be one whole CFD step lasting
+/// as long as the SPH ticks; see [`check_exchange_interval`].
 pub fn couple_sph_cfd_volfrac(
     mut sph_app: App,
     mut cfd_app: App,
@@ -1878,6 +1936,14 @@ pub fn couple_sph_cfd_volfrac(
     parent.add_update_system(export_sph_points, VolFracCouplePhase::Export);
     if partial_erosion {
         parent.add_update_system(export_parcel_erosion, VolFracCouplePhase::Export);
+    }
+    if cfd_substeps > 0 && sph_substeps > 0 {
+        parent.add_resource(ExchangeInterval {
+            sph_substeps,
+            ..Default::default()
+        });
+        parent.add_update_system(begin_exchange_interval, VolFracCouplePhase::Export);
+        parent.add_update_system(check_exchange_interval, VolFracCouplePhase::Import);
     }
     if cfd_substeps > 0 {
         parent.add_update_system(

@@ -45,7 +45,8 @@ pub mod prelude {
         ParcelSpec, Phase, R_GAS,
     };
     pub use crate::volfrac::{
-        accumulate_volfrac_budget_sources, acoustic_period, apply_sph_volfrac_forces_system,
+        accumulate_volfrac_budget_sources, acoustic_period, allow_unequal_exchange_intervals,
+        apply_sph_volfrac_forces_system, check_exchange_interval, ExchangeInterval,
         assemble_granular_exchange_global_with_dt, assemble_granular_exchange_with_dt,
         assemble_volume_averaged_viscous_soa, build_sph_bed_app, clamp_porous_bed_eddy_viscosity,
         couple_sph_cfd_volfrac, damp_porous_bed_sst_state, damp_velocities_soa,
