@@ -267,6 +267,8 @@
       "gate6_pass": true
     },
     "pope_sst_partial_shields_sp4mm": {
+      "status": "withdrawn",
+      "reason": "Run with --partial-porosity-erosion before the intact-volume fix: the gas saw the full bed and gained mass and pressure at exchanges. Pending a re-run; see the withdrawal entry in examples/VALIDATION.md.",
       "t_end_s": 0.975,
       "d_max_cm": 1.1629,
       "d_end_cm": 0.9039999999999999,
@@ -276,21 +278,23 @@
       "v_end_cm3": 7.439,
       "eroded_max": 116,
       "max_rel_mass_err": 0.0,
-      "gate1_pass": false,
+      "gate1_pass": null,
       "gate1_frac_in_scatter": 0.1875,
       "gate1_rel_rmse": 0.31410321983659256,
-      "gate2_pass": false,
-      "gate2_r2_pass": false,
+      "gate2_pass": null,
+      "gate2_r2_pass": null,
       "gate2_a_cm": 0.2069059578963781,
       "gate2_b_inv_s": 30.468440455575223,
       "gate2_r2": 0.44961380310767496,
-      "gate3_pass": false,
+      "gate3_pass": null,
       "gate3_dvdt_cm3_s": 7.307149737282565,
       "gate3_rel_err": 5.356325931197455,
       "gate3_r2_vol": 0.8925493568416963,
-      "gate6_pass": true
+      "gate6_pass": null
     },
     "pope_sst_partial_shields_sp2_5mm": {
+      "status": "withdrawn",
+      "reason": "Run with --partial-porosity-erosion before the intact-volume fix: the gas saw the full bed and gained mass and pressure at exchanges. Pending a re-run; see the withdrawal entry in examples/VALIDATION.md.",
       "t_end_s": 0.39,
       "d_max_cm": 0.9674999999999999,
       "d_end_cm": 0.9547,
@@ -300,19 +304,19 @@
       "v_end_cm3": 7.631,
       "eroded_max": 30400,
       "max_rel_mass_err": 0.0,
-      "gate1_pass": false,
+      "gate1_pass": null,
       "gate1_frac_in_scatter": 0.0,
       "gate1_rel_rmse": 0.8057973570125371,
-      "gate2_pass": false,
-      "gate2_r2_pass": false,
+      "gate2_pass": null,
+      "gate2_r2_pass": null,
       "gate2_a_cm": 0.2924504471618173,
       "gate2_b_inv_s": 91.39475396783342,
       "gate2_r2": 0.8268649485057599,
-      "gate3_pass": false,
+      "gate3_pass": null,
       "gate3_dvdt_cm3_s": 7.302294483010585,
       "gate3_rel_err": 5.352102454227485,
       "gate3_r2_vol": 0.5243081684552973,
-      "gate6_pass": true
+      "gate6_pass": null
     },
     "pope_partial_severed_control": {
       "t_end_s": 0.25,
@@ -325,6 +329,8 @@
   },
   "half_window_and_gravity_pope_partial": {
     "earth_1g_half_win_sp4mm": {
+      "status": "withdrawn",
+      "reason": "Run with --partial-porosity-erosion before the intact-volume fix: the gas saw the full bed and gained mass and pressure at exchanges. Pending a re-run; see the withdrawal entry in examples/VALIDATION.md.",
       "t_end_s": 1.0,
       "d_max_cm": 1.2202,
       "d_end_cm": 0.8116,
@@ -335,21 +341,23 @@
       "v_end_cm3": 7.764,
       "eroded_max": 76,
       "max_rel_mass_err": 0.0,
-      "gate1_pass": false,
+      "gate1_pass": null,
       "gate1_frac_in_scatter": 0.25,
       "gate1_rel_rmse": 0.18749799221261243,
-      "gate2_pass": false,
-      "gate2_r2_pass": false,
+      "gate2_pass": null,
+      "gate2_r2_pass": null,
       "gate2_a_cm": 0.1670127780298356,
       "gate2_b_inv_s": 152.3110547472669,
       "gate2_r2": 0.6722568676942543,
-      "gate3_pass": false,
+      "gate3_pass": null,
       "gate3_dvdt_cm3_s": 6.658376274455771,
       "gate3_rel_err": 4.7919724235365715,
       "gate3_r2_vol": 0.8486732409851818,
-      "gate6_pass": true
+      "gate6_pass": null
     },
     "gate3_confinement_half_vs_full_sp4mm": {
+      "status": "withdrawn",
+      "reason": "Run with --partial-porosity-erosion before the intact-volume fix: the gas saw the full bed and gained mass and pressure at exchanges. Pending a re-run; see the withdrawal entry in examples/VALIDATION.md.",
       "w_end_full_cm": 4.301200000000001,
       "w_end_half_cm": 12.1037,
       "w_end_change_pct": 181.40286431693477,
@@ -363,8 +371,10 @@
       "dvdt_change_pct": -8.878611854860726
     },
     "gate4_half_win_gravity_sweep": {
-      "pass": false,
-      "exponent_pass": false,
+      "status": "withdrawn",
+      "reason": "Run with --partial-porosity-erosion before the intact-volume fix: the gas saw the full bed and gained mass and pressure at exchanges. Pending a re-run; see the withdrawal entry in examples/VALIDATION.md.",
+      "pass": null,
+      "exponent_pass": null,
       "p_sim": -2.3854980406096034,
       "p_exp": -0.7632806874832577,
       "mono_depth": true,
@@ -430,6 +440,8 @@
       }
     },
     "earth_1g_half_win_sp2_5mm_snapped": {
+      "status": "withdrawn",
+      "reason": "Run with --partial-porosity-erosion before the intact-volume fix: the gas saw the full bed and gained mass and pressure at exchanges. Pending a re-run; see the withdrawal entry in examples/VALIDATION.md.",
       "t_end_s": 1.0,
       "d_max_cm": 0.8301,
       "d_end_cm": 0.8163,
@@ -440,19 +452,19 @@
       "v_end_cm3": 12.643,
       "eroded_max": 118,
       "max_rel_mass_err": 0.0,
-      "gate1_pass": false,
+      "gate1_pass": null,
       "gate1_frac_in_scatter": 0.25,
       "gate1_rel_rmse": 0.21924651542486293,
-      "gate2_pass": false,
-      "gate2_r2_pass": true,
+      "gate2_pass": null,
+      "gate2_r2_pass": null,
       "gate2_a_cm": 0.17068862594219536,
       "gate2_b_inv_s": 99.3695357176586,
       "gate2_r2": 0.867119323744361,
-      "gate3_pass": false,
+      "gate3_pass": null,
       "gate3_dvdt_cm3_s": 9.724060691650585,
       "gate3_rel_err": 7.458742649752046,
       "gate3_r2_vol": 0.7999188639117004,
-      "gate6_pass": true
+      "gate6_pass": null
     },
     "earth_1g_full3d_noshields_sp2_5mm_snapped": {
       "t_end_s": 0.25,
@@ -489,6 +501,8 @@
     }
   },
   "half_window_sp2_5mm_dt_invariant_settle": {
+    "status": "withdrawn",
+    "reason": "Run with --partial-porosity-erosion before the intact-volume fix: the gas saw the full bed and gained mass and pressure at exchanges. Pending a re-run; see the withdrawal entry in examples/VALIDATION.md.",
     "earth_1g_half_win_sp2_5mm": {
       "t_end_s": 1.0,
       "d_max_cm": 0.8301,
@@ -500,23 +514,23 @@
       "v_end_cm3": 12.643,
       "eroded_max": 118,
       "max_rel_mass_err": 0.0,
-      "gate1_pass": false,
+      "gate1_pass": null,
       "gate1_frac_in_scatter": 0.25,
       "gate1_rel_rmse": 0.21924651542486293,
-      "gate2_pass": false,
-      "gate2_r2_pass": true,
+      "gate2_pass": null,
+      "gate2_r2_pass": null,
       "gate2_a_cm": 0.17068862594219536,
       "gate2_b_inv_s": 99.3695357176586,
       "gate2_r2": 0.867119323744361,
-      "gate3_pass": false,
+      "gate3_pass": null,
       "gate3_dvdt_cm3_s": 9.724060691650585,
       "gate3_rel_err": 7.458742649752046,
       "gate3_r2_vol": 0.7999188639117004,
-      "gate6_pass": true
+      "gate6_pass": null
     },
     "gate4_half_win_sp2_5mm_gravity_sweep": {
-      "pass": true,
-      "exponent_pass": true,
+      "pass": null,
+      "exponent_pass": null,
       "p_sim": -1.2760130361840565,
       "p_exp": -0.7632806874832577,
       "mono_depth": true,
@@ -581,10 +595,12 @@
         }
       }
     },
-    "gate6_pass": true,
+    "gate6_pass": null,
     "max_rel_mass_err": 0.0
   },
   "half_window_sp2_0mm_fine": {
+    "status": "withdrawn",
+    "reason": "Run with --partial-porosity-erosion before the intact-volume fix: the gas saw the full bed and gained mass and pressure at exchanges. Pending a re-run; see the withdrawal entry in examples/VALIDATION.md.",
     "earth_1g_half_win_sp2_0mm": {
       "t_end_s": 0.515,
       "d_max_cm": 0.6813,
@@ -596,19 +612,19 @@
       "v_end_cm3": 5.077,
       "eroded_max": 262,
       "max_rel_mass_err": 0.0,
-      "gate1_pass": false,
+      "gate1_pass": null,
       "gate1_frac_in_scatter": 0.75,
       "gate1_rel_rmse": 0.09746033659186061,
-      "gate2_pass": false,
-      "gate2_r2_pass": true,
+      "gate2_pass": null,
+      "gate2_r2_pass": null,
       "gate2_a_cm": 0.2306799988259443,
       "gate2_b_inv_s": 38.099159814158284,
       "gate2_r2": 0.9450645984385668,
-      "gate3_pass": false,
+      "gate3_pass": null,
       "gate3_dvdt_cm3_s": 8.037117364447498,
       "gate3_rel_err": 5.991308424276717,
       "gate3_r2_vol": 0.9357618156661875,
-      "gate6_pass": true
+      "gate6_pass": null
     },
     "hyper_18g_half_win_sp2_0mm": {
       "t_end_s": 0.41,
@@ -624,7 +640,7 @@
       "r2_log": 0.687902771401814,
       "dvdt_cm3_s": 0.3168764655066025,
       "r2_vol": 0.30439950660458825,
-      "gate6_pass": true
+      "gate6_pass": null
     },
     "hyper_18g_half_win_sp2_0mm_scale5": {
       "t_end_s": 0.27,
@@ -640,7 +656,7 @@
       "r2_log": 0.9529979675070817,
       "dvdt_cm3_s": 2.3906455862977607,
       "r2_vol": 0.8303471884928656,
-      "gate6_pass": true
+      "gate6_pass": null
     },
     "hyper_18g_half_win_sp2_0mm_finejet": {
       "t_end_s": 0.15,
@@ -656,12 +672,14 @@
       "r2_log": 0.6255599111183995,
       "dvdt_cm3_s": 1.5472727272727236,
       "r2_vol": 0.532026084571608,
-      "gate6_pass": true
+      "gate6_pass": null
     },
-    "gate6_pass": true,
+    "gate6_pass": null,
     "max_rel_mass_err": 0.0
   },
   "half_window_sp2_0mm_decoupled_fdetach_sink": {
+    "status": "withdrawn",
+    "reason": "Run with --partial-porosity-erosion before the intact-volume fix: the gas saw the full bed and gained mass and pressure at exchanges. Pending a re-run; see the withdrawal entry in examples/VALIDATION.md.",
     "earth_1g_sp2_0mm_decoupled_scale1": {
       "t_end_s": 0.755,
       "d_max_cm": 0.7243999999999999,
@@ -676,7 +694,7 @@
       "r2_log": 0.9530018287546774,
       "dvdt_cm3_s": 7.020962256203492,
       "r2_vol": 0.9666526802600806,
-      "gate6_pass": true,
+      "gate6_pass": null,
       "t_matched_s": 0.515,
       "dvdt_matched_cm3_s": 7.9989567604667196,
       "baseline_coupled_dvdt_matched_cm3_s": 8.037117364447498,
@@ -687,7 +705,7 @@
       "v_at_t_matched_cm3": 5.213,
       "dvdt_exp_cm3_s": 1.149587012430935,
       "dvdt_rel_err": 5.958113369384713,
-      "gate3_pass": false
+      "gate3_pass": null
     },
     "earth_1g_sp2_0mm_decoupled_scale2_5": {
       "t_end_s": 0.425,
@@ -703,7 +721,7 @@
       "r2_log": 0.9487934838382918,
       "dvdt_cm3_s": 9.509071770334923,
       "r2_vol": 0.9467672221512224,
-      "gate6_pass": true,
+      "gate6_pass": null,
       "t_matched_s": 0.425,
       "dvdt_matched_cm3_s": 9.509071770334923,
       "baseline_coupled_dvdt_matched_cm3_s": 9.18594395078605,
@@ -714,7 +732,7 @@
       "v_at_t_matched_cm3": 4.824,
       "dvdt_exp_cm3_s": 1.149587012430935,
       "dvdt_rel_err": 7.271728601236446,
-      "gate3_pass": false
+      "gate3_pass": null
     },
     "hyper_18g_sp2_0mm_decoupled_scale1": {
       "t_end_s": 0.5,
@@ -730,7 +748,7 @@
       "r2_log": 0.6305917873910617,
       "dvdt_cm3_s": 0.29363911450868035,
       "r2_vol": 0.3310666108365483,
-      "gate6_pass": true,
+      "gate6_pass": null,
       "t_matched_s": 0.41,
       "dvdt_matched_cm3_s": 0.4285758361100822,
       "baseline_coupled_dvdt_matched_cm3_s": 0.3168764655066025,
@@ -767,7 +785,7 @@
       "r2_log": 0.7879798205857591,
       "dvdt_cm3_s": 1.850355152094283,
       "r2_vol": 0.8979217961767604,
-      "gate6_pass": true,
+      "gate6_pass": null,
       "t_matched_s": 0.41,
       "dvdt_matched_cm3_s": 1.4461125509070714,
       "baseline_coupled_dvdt_matched_cm3_s": 0.3168764655066025,
@@ -790,7 +808,7 @@
       "baseline_coupled_d_at_0p25_cm": 0.1944,
       "stall_broken_d_gt_1p25_sp": false
     },
-    "gate6_pass": true,
+    "gate6_pass": null,
     "max_rel_mass_err": 0.0
   }
 }

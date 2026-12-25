@@ -57,7 +57,7 @@ centerline $r = 0$ and to represent all four landing legs directly.
   `--shields-rate-scale <f>`) to enable the sub-grid grain-scale Shields shear-stress
   closure (`SubgridShieldsSinkPlugin` + `apply_subgrid_shields_step` using a
   reusable allocation-free `SubgridShieldsScratch` SoA buffer), continuous
-  partial-parcel porosity refresh (`refresh_porosity_preserve_intrinsic_partial_erosion`),
+  intact parcel volumes in the exported points (`register_sph_partial_erosion`),
   and partial-erosion crater surface weighting (`CraterConfig::account_partial_erosion`).
   Default runs keep this off so all baseline gates remain unchanged.
 - **Prescribed Stage A descent profile:** Constant-deceleration terminal descent
@@ -116,9 +116,11 @@ past $t_{\text{td}} = 0.600\text{ s}$]) and **`mini-2`**
 | **Gate 5** | MPI rank-count invariance (`np = 1, 2, 4`, active moving lander + nozzle + granular bed) | Max rel diff $\le 10^{-11}$ across all 7 conserved gas/nozzle/interphase metrics | **`7.45e-13`** (`m_gas`, `pz_gas`, `e_gas`, `noz_m`, `noz_pz`, `f_drag_z`, `f_pgrad_z`; `mini-2`) | **PASS** |
 | **Neg. Ctrl** | Severed coupling (`GranularDragLaw::Zero` + `include_pressure_grad = false`, verified with `--subgrid-shields --partial-porosity-erosion` disabled in severed mode) | Pre-touchdown crater depth $d_{\text{pre-td}} < 1.0\text{ cm}$ | **$d_{\text{pre-td}} = 0.009\text{ cm}$**, $F_{\text{pad,max}} = 345.9\text{ N}$, mass err `0.000e0` (`mini-2`) | **PASS** |
 | **Stage B** | Stretch: 3-D lateral-offset ($x_0=+12\text{ cm}$) 4-legged lander + two-way SPH vehicle dynamics (`t_end = 1.20 s`) | $F_{\text{pad,max}} > mg$ ($130.6\text{ N}$), bed brakes $v_z$, and vehicle settles ($|v_{\text{final}}| < 0.05\text{ m/s}$, $F_{\text{final}} > 0.5\,mg$) | $F_{\text{pad,max}} = 225.3\text{ N} > 130.6\text{ N}$; $v_z$ brakes from $-0.467\text{ m/s}$ (rebound $+0.003\text{ m/s}$) and settles to **`-0.0311 m/s`** at $z_{\text{pad}} = -3.92\text{ cm}$ with $F_{\text{final}} = 111.3\text{ N}$ ($85.2\%\,mg$) (`mini-2`) | **PASS** |
-| **Partial Erosion (Opt-In)** | Stage A with `--subgrid-shields --partial-porosity-erosion` (`refresh_porosity_preserve_intrinsic_partial_erosion` + `CraterConfig::account_partial_erosion`) | SPH mass err $\le 10^{-12}$, strict positivity, Metzger $R^2 \ge 0.85$, $d_{\text{td}} > 1\text{ cm}$, $F_{\text{pad}} > 0$ | SPH mass err **`0.000e0`**; $a=26.56\text{ cm}, b=6.44\text{ s}^{-1}$, **$R^2 = 0.992$**; $d_{\text{td}}=39.21\text{ cm}$, $d_{\text{final}}=42.60\text{ cm}$ ($7.26\text{ cm}$ floor clearance, zero floor contact), $R_{\text{final}}=20.98\text{ cm}$, $V_{\text{final}}=3.20\times 10^{-2}\text{ m}^3$; $F_{\text{pad,post-td,max}} = 297.6\text{ N}$; $\min T = 12.10\text{ K}$, $0$ NaNs (`mini-1`) | **PASS** |
+| **Partial Erosion (Opt-In)** | Stage A with `--subgrid-shields --partial-porosity-erosion` (`CraterConfig::account_partial_erosion`) | SPH mass err $\le 10^{-12}$, strict positivity, Metzger $R^2 \ge 0.85$, $d_{\text{td}} > 1\text{ cm}$, $F_{\text{pad}} > 0$ | SPH mass err **`0.000e0`**; $a=26.56\text{ cm}, b=6.44\text{ s}^{-1}$, **$R^2 = 0.992$**; $d_{\text{td}}=39.21\text{ cm}$, $d_{\text{final}}=42.60\text{ cm}$ ($7.26\text{ cm}$ floor clearance, zero floor contact), $R_{\text{final}}=20.98\text{ cm}$, $V_{\text{final}}=3.20\times 10^{-2}\text{ m}^3$; $F_{\text{pad,post-td,max}} = 297.6\text{ N}$; $\min T = 12.10\text{ K}$, $0$ NaNs (`mini-1`) | **WITHDRAWN**, re-run pending (recorded: PASS) |
 
-- **Overall verdict:** **8 / 8 PASS** — zero relaxed pass bands, bit-exact `0.000e0` SPH mass conservation across all 10 runs.
+- **Overall verdict:** **7 / 7 PASS, 1 WITHDRAWN** — zero relaxed pass bands, bit-exact `0.000e0` SPH mass conservation. The withdrawn partial-erosion run is also one of the 10 runs counted in Gates 1 and 4; both hold on the other 9.
+
+> **WITHDRAWN (2026-12-25), pending a re-run.** Every run marked WITHDRAWN here used `--partial-porosity-erosion`, which deposited the full bed again on each CFD stage: the gas never saw the eroded bed, and exchanges added gas mass and pressure. Numbers are kept as a record only and support no verdict. Reason and scope: [`VALIDATION.md`](../VALIDATION.md#withdrawal-2026-12-25-partial-porosity-erosion-results).
 
 ### Mission-Scale Context (Context Only — Never Pass/Fail)
 
@@ -126,13 +128,15 @@ From the coordinator's verified PSI literature brief (`psi_crater_benchmarks_bri
 - **MSL sky-crane craters** (Vizcaino & Mehta 2015, NTRS 20150002954): Goulburn $1.09\times 10^{-2}\text{ m}^3$, Burnside $5.38\times 10^{-2}\text{ m}^3$.
 - **InSight** (NTRS 20190030385): mean crater $\sim 0.53\text{ m}$ diameter, $\sim 0.18\text{ m}$ deep.
 - **MSL / M2020 erosion-onset altitudes** (Rabinovitch et al., JSR): $\sim 70\text{ m}$ and $\sim 64\text{ m}$.
-Our subscale generic Mars lander produces a crater of $d = 0.34\text{ m}$ ($0.37\text{ m}$ at touchdown), $2R = 0.40\text{ m}$, $V = 1.87\times 10^{-2}\text{ m}^3$ ($3.20\times 10^{-2}\text{ m}^3$ under opt-in partial-parcel erosion) — same order of magnitude as InSight diameter ($0.53\text{ m}$) and between MSL Goulburn ($1.09\times 10^{-2}\text{ m}^3$) and Burnside ($5.38\times 10^{-2}\text{ m}^3$), though at much smaller vehicle/altitude scale and with cohesionless coarse SPH regolith simulant (strictly qualitative context, not a validation gate).
+Our subscale generic Mars lander produces a crater of $d = 0.34\text{ m}$ ($0.37\text{ m}$ at touchdown), $2R = 0.40\text{ m}$, $V = 1.87\times 10^{-2}\text{ m}^3$ (the partial-erosion volume $3.20\times 10^{-2}\text{ m}^3$ is withdrawn) — same order of magnitude as InSight diameter ($0.53\text{ m}$) and between MSL Goulburn ($1.09\times 10^{-2}\text{ m}^3$) and Burnside ($5.38\times 10^{-2}\text{ m}^3$), though at much smaller vehicle/altitude scale and with cohesionless coarse SPH regolith simulant (strictly qualitative context, not a validation gate).
 
 ---
 
 ## Validation Plots
 
 ![Stage A crater growth, Metzger fit, trajectory, and footpad reaction](plots/stage_a_crater_and_scaling.png)
+
+The "Partial Shields" curves in this figure are **WITHDRAWN**.
 
 ![Gate 3 resolution convergence, negative control, and Gates 1 & 5](plots/resolution_convergence_and_gates.png)
 
@@ -142,7 +146,7 @@ Our subscale generic Mars lander produces a crater of $d = 0.34\text{ m}$ ($0.37
 
 ## Honest Assessment of Weaknesses
 
-1. **Hydrostatic settling, crater-footprint integration, and SPH fine wall-cap:** Pairing acoustic-timescale `HydrostaticSettleConfig::for_bed` (`1410` damped + `235` verify steps, `vrms = 0.0029 m/s` on Earth 1-g and `0.0008 m/s` on Mars), crater-footprint volume integration (`CraterConfig::r_volume_max = Some(0.45)`, strictly inside the footpad circle), and exact domain-fitting `extract_bed_surface` column widths (`col_wx`, `col_wy`, commit `49efde2`) across all 10 CSVs eliminates the Earth 1-g whole-bed bounce (**$p = -1.106$** in `[-1.50, -0.50]`), cuts severed-control pre-TD drift to **`0.009 cm`**, eliminates all baseline and partial-erosion floor contact (`7.88 cm` and `7.26 cm` clearance), and tightens Gate 3 CFD convergence to **`4.59%`** depth / **`9.70%`** radius. Note that `stage_a_sph_fine` (`sp = 3.0 cm`, exact 32-column grid) remains wall-capped at `t = 0.720 s` (past `t_td = 0.600 s`), so Gate 3b evaluates SPH convergence at `t_cmp = 0.72 s` rather than `0.85 s`.
+1. **Hydrostatic settling, crater-footprint integration, and SPH fine wall-cap:** Pairing acoustic-timescale `HydrostaticSettleConfig::for_bed` (`1410` damped + `235` verify steps, `vrms = 0.0029 m/s` on Earth 1-g and `0.0008 m/s` on Mars), crater-footprint volume integration (`CraterConfig::r_volume_max = Some(0.45)`, strictly inside the footpad circle), and exact domain-fitting `extract_bed_surface` column widths (`col_wx`, `col_wy`, commit `49efde2`) across all 10 CSVs eliminates the Earth 1-g whole-bed bounce (**$p = -1.106$** in `[-1.50, -0.50]`), cuts severed-control pre-TD drift to **`0.009 cm`**, eliminates baseline floor contact (`7.88 cm` clearance; the partial-erosion `7.26 cm` is withdrawn), and tightens Gate 3 CFD convergence to **`4.59%`** depth / **`9.70%`** radius. Note that `stage_a_sph_fine` (`sp = 3.0 cm`, exact 32-column grid) remains wall-capped at `t = 0.720 s` (past `t_td = 0.600 s`), so Gate 3b evaluates SPH convergence at `t_cmp = 0.72 s` rather than `0.85 s`.
 2. **Quasi-steady CFD refresh vs fully time-accurate stepping in Stage A/B:** Full $0.85\text{–}1.20\text{ s}$ Stage A/B runs refresh CFD with $25$ explicit RK3 steps ($\sim 1$ supersonic jet transit time) per $5\text{ ms}$ coupling interval rather than $\sim 150{,}000$ continuous explicit CFD steps; exact time-accurate coupled stepping with full mass/momentum/energy closure ($\le 1.1\times 10^{-13}$) and active moving-IBM cell cover/uncover (`n_covered = 36, n_fresh = 32`) is verified in Gate 1 (`budget`, 90 full RK3 steps) and Gate 5 (`mpi`, 40 full RK3 steps on a static deposited bed).
 3. **Inviscid Euler + coarse 3-D nozzle discretization:** No RANS SST turbulence model is active in the volume-averaged gas phase, and even with upstream subcell area weighting in `MovingNozzle` (`dev_field_efvm 0de19d05`), the coarse `16×16×24` budget grid yields $\sim 5.5\%$ higher discrete circular nozzle mass flux than the analytic $\pi R_e^2$ value ($\dot{m}_{\text{sim}} = 0.1137$ vs $0.1078\text{ kg/s}$).
 4. **Coarse-grained continuum SPH parcels:** Using $\text{sp} = 3.0\text{–}4.5\text{ cm}$ continuum SPH parcels with $d_p = 2.5\text{ mm}$ drag diameter models collective granular motion via $\mu(I)$ rheology rather than grain-resolved discrete contact.

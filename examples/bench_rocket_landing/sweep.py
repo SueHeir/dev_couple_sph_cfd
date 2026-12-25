@@ -39,7 +39,7 @@ H_BED = 0.50
 
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from _common import load_csv
+from _common import load_csv, mark_withdrawn, stamp_withdrawn
 
 
 def load_json(path: Path):
@@ -360,7 +360,7 @@ def evaluate_gates():
         min_p_pe = float(np.min(sa_pe["min_p"]))
         min_t_pe = float(np.min(sa_pe["min_t"]))
         r2_pe_ok = fit_pe is not None and fit_pe["r2"] >= 0.85
-        summary["gates"]["partial_erosion_opt_in"] = {
+        summary["gates"]["partial_erosion_opt_in"] = mark_withdrawn({
             "d_at_td_m": d_td_pe,
             "r_at_td_m": r_td_pe,
             "v_at_td_m3": v_td_pe,
@@ -383,7 +383,7 @@ def evaluate_gates():
                 and d_td_pe > 0.01
                 and f_post_pe > 0.0
             ),
-        }
+        })
 
     # Mission-scale context (never pass/fail)
     summary["context"] = {
@@ -479,6 +479,7 @@ def plot_stage_a_and_scaling(summary):
 
     fig.suptitle("Stage A: Descending Rocket Plume–Regolith Cratering & Footpad Touchdown", fontsize=13, fontweight="bold")
     fig.tight_layout()
+    stamp_withdrawn(fig, "the Partial Shields curves (see README)")
     fig.savefig(PLOTS_DIR / "stage_a_crater_and_scaling.png", dpi=160)
     plt.close(fig)
 
@@ -946,6 +947,9 @@ def main():
     all_pass = True
     print("\n=== bench_rocket_landing VALIDATION SUMMARY ===")
     for name, gate in summary["gates"].items():
+        if gate.get("status") == "withdrawn":
+            print(f"  {name:28s}: WITHDRAWN")
+            continue
         ok = bool(gate.get("pass", False))
         all_pass = all_pass and ok
         print(f"  {name:28s}: {'PASS' if ok else 'FAIL'}")

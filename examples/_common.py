@@ -9,6 +9,12 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
+PARTIAL_EROSION_WITHDRAWAL = (
+    "Run with --partial-porosity-erosion before the intact-volume fix: the gas saw "
+    "the full bed and gained mass and pressure at exchanges. Pending a re-run; see "
+    "the withdrawal entry in examples/VALIDATION.md."
+)
+
 
 def ensure_results(
     csv_path: Path,
@@ -46,3 +52,26 @@ def load_csv(path: Path):
     if not rows:
         return None
     return {k: np.array([r[k] for r in rows], dtype=float) for k in rows[0]}
+
+
+def mark_withdrawn(result: dict, reason: str = PARTIAL_EROSION_WITHDRAWAL) -> dict:
+    """Return `result` flagged as withdrawn, with every verdict in it set to None."""
+
+    def blank(value):
+        if not isinstance(value, dict):
+            return value
+        return {
+            k: None if k == "pass" or k.endswith("_pass") else blank(v)
+            for k, v in value.items()
+        }
+
+    return {"status": "withdrawn", "reason": reason, **blank(result)}
+
+
+def stamp_withdrawn(fig, what: str) -> None:
+    """Write a withdrawal notice across the top of a figure."""
+    fig.text(
+        0.5, 0.995, f"WITHDRAWN pending re-run: {what}",
+        ha="center", va="top", fontsize=9, fontweight="bold", color="white",
+        bbox={"facecolor": "#b00020", "edgecolor": "none", "pad": 3},
+    )

@@ -129,6 +129,8 @@
       "pass": true
     },
     "partial_erosion_opt_in": {
+      "status": "withdrawn",
+      "reason": "Run with --partial-porosity-erosion before the intact-volume fix: the gas saw the full bed and gained mass and pressure at exchanges. Pending a re-run; see the withdrawal entry in examples/VALIDATION.md.",
       "d_at_td_m": 0.392075,
       "r_at_td_m": 0.214242,
       "v_at_td_m3": 0.031827861,
@@ -147,7 +149,7 @@
       "min_rho": 0.00127508,
       "min_p": 507.367,
       "min_t": 12.1,
-      "pass": true
+      "pass": null
     }
   },
   "context": {

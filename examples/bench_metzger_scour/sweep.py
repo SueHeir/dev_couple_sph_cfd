@@ -31,6 +31,9 @@ import numpy as np
 from scipy.optimize import curve_fit
 
 HERE = pathlib.Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parent))
+from _common import mark_withdrawn, stamp_withdrawn
+
 DATA_DIR = HERE / "data" / "zenodo_10611667"
 SUMMARY_JSON = HERE / "data" / "zenodo_summary.json"
 OUT_DIR = HERE / "out"
@@ -881,6 +884,8 @@ def main():
                 "gate6_pass": bool(float(np.max(p_ctrl["mass_err"])) <= 1e-12),
                 "gate7_pass": bool(float(np.max(p_ctrl["d"])) < 1e-3 and int(np.max(p_ctrl["eroded"])) == 0),
             }
+        still_valid = ("pope_sst_noshields_sp4mm", "pope_sst_noshields_sp2_5mm", "pope_partial_severed_control")
+        pope_summary = {k: v if k in still_valid else mark_withdrawn(v) for k, v in pope_summary.items()}
         results["pope_and_partial_erosion_comparison"] = pope_summary
         (HERE / "results_summary.json").write_text(json.dumps(results, indent=2) + "\n")
 
@@ -978,6 +983,7 @@ def main():
             fontweight="bold",
         )
         fig.tight_layout()
+        stamp_withdrawn(fig, "the partial-erosion curves (see README)")
         fig.savefig(PLOTS_DIR / "crater_1g_pope_and_fine_sp.png")
         plt.close(fig)
 
@@ -1150,6 +1156,8 @@ def main():
                 "gate7_pass": bool(float(np.max(hw_ctrl["d"])) < 1e-3 and int(np.max(hw_ctrl["eroded"])) == 0),
             }
 
+        still_valid = ("earth_1g_full3d_noshields_sp2_5mm_snapped", "ctrl_severed_half_win_pope_partial")
+        hw_summary = {k: v if k in still_valid else mark_withdrawn(v) for k, v in hw_summary.items()}
         results["half_window_and_gravity_pope_partial"] = hw_summary
         (HERE / "results_summary.json").write_text(json.dumps(results, indent=2) + "\n")
 
@@ -1248,6 +1256,7 @@ def main():
             fontweight="bold",
         )
         fig.tight_layout()
+        stamp_withdrawn(fig, "the partial-erosion curves (see README)")
         fig.savefig(PLOTS_DIR / "crater_half_window_and_gravity_pope_partial.png")
         plt.close(fig)
 
@@ -1285,7 +1294,7 @@ def main():
             sp25_summary["gate6_pass"] = bool(max_m_err_25 <= 1e-12)
             sp25_summary["max_rel_mass_err"] = max_m_err_25
 
-        results["half_window_sp2_5mm_dt_invariant_settle"] = sp25_summary
+        results["half_window_sp2_5mm_dt_invariant_settle"] = mark_withdrawn(sp25_summary)
         (HERE / "results_summary.json").write_text(json.dumps(results, indent=2) + "\n")
 
         fig, axes = plt.subplots(2, 2, figsize=(13.6, 9.6), dpi=150)
@@ -1369,6 +1378,7 @@ def main():
             fontweight="bold",
         )
         fig.tight_layout()
+        stamp_withdrawn(fig, "all partial-erosion runs shown (see README)")
         fig.savefig(PLOTS_DIR / "crater_half_window_sp2_5mm_gravity.png")
         plt.close(fig)
 
@@ -1422,7 +1432,7 @@ def main():
             sp20_summary["gate6_pass"] = bool(max(m_errs_20) <= 1e-12)
             sp20_summary["max_rel_mass_err"] = max(m_errs_20)
 
-        results["half_window_sp2_0mm_fine"] = sp20_summary
+        results["half_window_sp2_0mm_fine"] = mark_withdrawn(sp20_summary)
         (HERE / "results_summary.json").write_text(json.dumps(results, indent=2) + "\n")
 
         fig, axes = plt.subplots(2, 2, figsize=(13.6, 9.6), dpi=150)
@@ -1534,6 +1544,7 @@ def main():
             fontweight="bold",
         )
         fig.tight_layout()
+        stamp_withdrawn(fig, "all partial-erosion runs shown (see README)")
         fig.savefig(PLOTS_DIR / "crater_half_window_sp2_0mm_vs_sp2_5mm.png")
         plt.close(fig)
 
@@ -1604,7 +1615,7 @@ def main():
         m_errs_dec = [float(np.max(sim["mass_err"])) for _, _, sim, _ in dec_loaded]
         dec_summary["gate6_pass"] = bool(max(m_errs_dec) <= 1e-12)
         dec_summary["max_rel_mass_err"] = max(m_errs_dec)
-        results["half_window_sp2_0mm_decoupled_fdetach_sink"] = dec_summary
+        results["half_window_sp2_0mm_decoupled_fdetach_sink"] = mark_withdrawn(dec_summary)
         (HERE / "results_summary.json").write_text(json.dumps(results, indent=2) + "\n")
 
         fig, axes = plt.subplots(1, 2, figsize=(13.6, 5.2), dpi=150)
@@ -1644,6 +1655,7 @@ def main():
         fig.suptitle("Metzger Scour: Decoupled Pinned -F_detach Sink (half-window, sp = 2.0 mm; grey line = 1 sp)",
                      fontweight="bold")
         fig.tight_layout()
+        stamp_withdrawn(fig, "all partial-erosion runs shown (see README)")
         fig.savefig(PLOTS_DIR / "crater_sp2_0mm_decoupled_fdetach_sink.png")
         plt.close(fig)
 

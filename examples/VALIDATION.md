@@ -881,6 +881,8 @@ Hardened the bottom floor boundary in [`examples/bench_psi_fluidized_landing/mai
 
 ## Addendum (2026-12-08): `bench_metzger_scour` — Half-Window Pope (1978) + Partial-Parcel Erosion, 4-Gravity Sweep & Integer-Snapped `H_BED`
 
+> **WITHDRAWN (2026-12-25), pending a re-run:** all partial-erosion results below, including Gate 4. The run without the closure and the severed control stand. See the [withdrawal entry](#withdrawal-2026-12-25-partial-porosity-erosion-results).
+
 Snapped `H_BED` in [`examples/bench_metzger_scour/main.rs`](bench_metzger_scour/main.rs) to an exact integer multiple of `sp` (`snapped_bed_height(sp) = round(H_BED / sp) * sp`: `4.80 cm` at `sp = 4.0 mm`, `4.75 cm` = 19 layers at `sp = 2.5 mm`) and executed a 7-run half-window + 4-gravity + snapped-`sp = 2.5 mm` campaign on Apple Silicon Mac minis (`Elizabeths-Mac-Mini` and `Elizabeths-Mac-Mini-2`, `aarch64-apple-darwin`, `--release`, Pope SST + `--subgrid-shields --partial-porosity-erosion`, two-way RK sink, `--cfd-init-substeps 600`) without relaxing any pre-registered pass band:
 
 - **Gate 1 & Gate 2 (1-g half-window depth & log fit — HONEST FAIL, improved):** Half-window `sp = 4.0 mm` (`t = 1.000 s`, `wall = 963 s`) cuts Gate 1 `rel_rmse` by **-40%** vs full 3-D (`0.314 → 0.187`, `frac_in_scatter = 25.0% < 80%`, `d_max = 1.220 cm`, `d_end = 0.812 cm`) and raises Gate 2 `R²` (`0.450 → 0.672`); half-window `sp = 2.5 mm` (`t = 0.515 s`, `wall = 2413 s`) reaches `rel_rmse = 0.247` (`-69%` vs full 3-D `sp = 2.5 mm`) and `R² = 0.807` (`< 0.85`).
@@ -891,6 +893,8 @@ Snapped `H_BED` in [`examples/bench_metzger_scour/main.rs`](bench_metzger_scour/
 - **Committed plot & machine-readable summary:** [`crater_half_window_and_gravity_pope_partial.png`](bench_metzger_scour/plots/crater_half_window_and_gravity_pope_partial.png) and [`results_summary.json`](bench_metzger_scour/results_summary.json).
 
 ## Addendum (2026-12-08): `bench_rocket_landing` — Deep-Bed ($H_{\text{bed}} = 0.50\text{ m}$) Sub-cell `MovingNozzle` & Partial-Parcel Shields Refresh
+
+> **WITHDRAWN (2026-12-25), pending a re-run:** the opt-in `stage_a_partial_erosion` PASS. The other gates stand. See the [withdrawal entry](#withdrawal-2026-12-25-partial-porosity-erosion-results).
 
 Refreshed the full [`examples/bench_rocket_landing/`](bench_rocket_landing/README.md) 10-run validation suite, convergence ladder, Earth 1-g scaling, Stage B two-way vehicle dynamics, and opt-in partial-parcel Shields erosion under upstream `dev_field_efvm` sub-cell `MovingNozzle` (`0de19d05`) with deeper bed depth $H_{\text{bed}} = 0.50\text{ m}$ ($14{,}157$ free SPH parcels at `sp = 3.6 cm`, 3-layer frozen SPH floor) and gravity-scaled pre-ignition hydrostatic settling for $g > 5\text{ m/s}^2$ (`1400` steps, damp `0.90` every `25` steps). Executed in `--release` on **`Elizabeths-Mac-Mini`** (`mini-1`, `aarch64-apple-darwin`: `stage_a_partial_erosion`, `stage_a_cfd_coarse`, `stage_a_sph_coarse`, `severed`), **`Elizabeths-Mac-Mini-2`** (`mini-2`, `aarch64-apple-darwin`: `budget`, MPI `np = 1, 2, 4`, `stage_a_med`, `stage_a_cfd_fine`, `stage_a_sph_fine`, `stage_b_offset`), and **`elizabeth-hpc`** (`x86_64-unknown-linux-gnu` via `qsub -q build` job `10646` for the re-settled `stage_a_earth1g` run after both Mac minis stayed 4/4 occupied for 50 min; wall-capped at $t = 0.650\text{ s}$, past touchdown $t_{\text{td}} = 0.600\text{ s}$).
 
@@ -909,6 +913,8 @@ Refreshed the full [`examples/bench_rocket_landing/`](bench_rocket_landing/READM
 
 ## Addendum (2026-12-08): `bench_metzger_scour` — Extended `sp = 2.5 mm` (`t_end = 1.0 s`) & Fine `sp = 2.0 mm` Half-Window 1-g / Hyper-g Sweeps
 
+> **WITHDRAWN (2026-12-25), pending a re-run:** every result below. See the [withdrawal entry](#withdrawal-2026-12-25-partial-porosity-erosion-results).
+
 Follow-up half-window (`32×16×36`, Pope SST + `--subgrid-shields --partial-porosity-erosion`, two-way RK sink, `dt`-invariant physical settling, raised `wall_top = z_dom_hi`, `--cfd-init-substeps 600`) sweeps in [`examples/bench_metzger_scour/`](bench_metzger_scour/README.md) executed in `--release` on **`Elizabeths-Mac-Mini`** (`mini-1`) and **`Elizabeths-Mac-Mini-2`** (`mini-2`, `aarch64-apple-darwin`), with zero pass-band relaxation:
 
 - **Extended `sp = 2.5 mm` Earth 1-g (`t_end = 1.000 s`, `wall = 4882 s`, `mini-1`) & Hyper-g (`t_end = 0.885 s` wall cap, `wall = 5022 s`, `mini-2`):**
@@ -922,6 +928,8 @@ Follow-up half-window (`32×16×36`, Pope SST + `--subgrid-shields --partial-por
 
 ## Addendum (2026-12-08): `bench_rocket_landing` — Acoustic-Timescale Settling & Crater-Footprint Volume Integration (Gate 2 PASS, 8/8 PASS)
 
+> **WITHDRAWN (2026-12-25), pending a re-run:** the partial-erosion gate counted in 8/8, leaving 7/7 PASS and 1 withdrawn. See the [withdrawal entry](#withdrawal-2026-12-25-partial-porosity-erosion-results).
+
 Resolved the Gate 2 Earth 1-g whole-bed elastic bounce (`p = +0.008` honest FAIL above) on $H_{\text{bed}} = 0.50\text{ m}$ without widening any pass band by pairing `HydrostaticSettleConfig::for_bed` (`1410` damped + `235` undamped verification steps, `vrms = 0.0029 m/s` at 1-g, `0.0008 m/s` at Mars) with optional crater-footprint volume integration (`CraterConfig::r_volume_max = Some(0.45)`, strictly inside the footpad circle and excluding truncated outer-edge columns on `[-0.60, 0.60]^2`; default `None` preserves existing callers). Re-ran `stage_a_earth1g`, `stage_a_sph_coarse`, and `stage_a_sph_fine` (wall-capped at $t = 0.725\text{ s}$, past $t_{\text{td}} = 0.600\text{ s}$) on **`Elizabeths-Mac-Mini`** (`mini-1`, `aarch64-apple-darwin`) and `stage_a_med` on **`Elizabeths-Mac-Mini-2`** (`mini-2`, `aarch64-apple-darwin`); `sph_cfd` unit tests (`64 passed, 0 failed`) verified `r_volume_max` enclosure/clipping.
 
 - **Gate 2 (Metzger crater growth, Earth 1-g gravity scaling & footpad touchdown — PASS):** Mars `stage_a_med` reaches $d_{\text{td}} = 36.76\text{ cm}$ ($12.76\text{ cm}$ floor clearance, zero floor contact), Metzger **$R^2 = 0.989$** ($a = 21.58\text{ cm}, b = 9.33\text{ s}^{-1}$), $dV/dt_{\text{Mars}} = 0.03843\text{ m}^3/\text{s}$, $F_{\text{pad,post-td,max}} = 268.7\text{ N}$; Earth 1-g `stage_a_earth1g` eliminates the whole-bed bounce (`V(0) = 0`, `n_eroded(0) = 0`, `max n_eroded = 522` vs `9927`), giving $d_{\text{td}} = 16.17\text{ cm} < 36.76\text{ cm}$ and $dV/dt_{\text{Earth}} = 0.01419\text{ m}^3/\text{s}$, i.e., **$p = -1.031 \in [-1.50, -0.50]$**.
@@ -929,6 +937,8 @@ Resolved the Gate 2 Earth 1-g whole-bed elastic bounce (`p = +0.008` honest FAIL
 - **Overall verdict:** **8 / 8 PASS** via `examples/bench_rocket_landing/sweep.py --skip-video` (exit `0`, zero relaxed pass bands, bit-exact `0.000e0` SPH mass error across all 10 runs). Updated [`results_summary.json`](bench_rocket_landing/results_summary.json) and static plots.
 
 ## Addendum (2026-12-09): `bench_rocket_landing` — Full Consistent Refresh Under `HydrostaticSettleConfig::for_bed`, `r_volume_max = Some(0.45)` & Fixed `extract_bed_surface` Column Widths
+
+> **WITHDRAWN (2026-12-25), pending a re-run:** the opt-in `stage_a_partial_erosion` PASS, leaving 7/7 PASS and 1 withdrawn. See the [withdrawal entry](#withdrawal-2026-12-25-partial-porosity-erosion-results).
 
 Completed the full consistent refresh of [`examples/bench_rocket_landing/`](bench_rocket_landing/README.md) on the Mac fleet (`aarch64-apple-darwin`, `--release`) under `HydrostaticSettleConfig::for_bed`, `CraterConfig::r_volume_max = Some(0.45)`, and exact domain-fitting `extract_bed_surface` column widths (`col_wx`, `col_wy`, commit `49efde2`) so all 10 CSVs share an identical settling, footprint, and column-width configuration: **`Elizabeths-Mac-Mini`** (`mini-1`: `stage_a_cfd_coarse`, `stage_a_cfd_fine`, `stage_a_partial_erosion`, `stage_a_sph_coarse`, plus `stage_a_sph_fine` [exact 32-column grid at `sp = 3.0 cm`, wall-capped at `t = 0.720 s`]) and **`Elizabeths-Mac-Mini-2`** (`mini-2`: `stage_a_med` + 1080p MP4 frames, `stage_a_earth1g`, `stage_b_offset`, `severed`, plus `budget` and Gate 5 MPI `np = 1, 2, 4`).
 
@@ -938,6 +948,8 @@ Completed the full consistent refresh of [`examples/bench_rocket_landing/`](benc
 - **Overall verdict:** **8 / 8 PASS** via `examples/bench_rocket_landing/sweep.py` (exit `0`, zero relaxed pass bands, bit-exact `0.000e0` SPH mass conservation across all 10/10 runs, `0` NaNs). Regenerated [`results_summary.json`](bench_rocket_landing/results_summary.json), all static plots, keyframes, and both 1080p MP4s ([`rocket_landing_1080p.mp4`](bench_rocket_landing/plots/rocket_landing_1080p.mp4) `2.41 MB`, [`crater_closeup_1080p.mp4`](bench_rocket_landing/plots/crater_closeup_1080p.mp4) `2.93 MB`).
 
 ## Addendum (2026-12-09): `bench_metzger_scour` — Extended Lunar/Mars `sp = 2.5 mm` & Earth `sp = 2.0 mm` Windows + Hyper-g Saltation-Stall Investigation
+
+> **WITHDRAWN (2026-12-25), pending a re-run:** every result below. See the [withdrawal entry](#withdrawal-2026-12-25-partial-porosity-erosion-results).
 
 Follow-up half-window runs in [`examples/bench_metzger_scour/`](bench_metzger_scour/README.md) executed in `--release` on **`Elizabeths-Mac-Mini`** (`mini-1`) and **`Elizabeths-Mac-Mini-2`** (`mini-2`, `aarch64-apple-darwin`), with zero pass-band relaxation:
 
@@ -955,6 +967,8 @@ Follow-up half-window runs in [`examples/bench_metzger_scour/`](bench_metzger_sc
 
 ## Addendum (2026-12-09): `bench_metzger_scour` — Deep-Crater Positivity Fix & Full `t = 1.000 s` Lunar `sp = 2.5 mm` Gate 4 PASS
 
+> **WITHDRAWN (2026-12-25), pending a re-run:** the Gate 4 PASS (`p = -1.2760`) and the Lunar run. The solver positivity fix and its unit tests stand. See the [withdrawal entry](#withdrawal-2026-12-25-partial-porosity-erosion-results).
+
 - **Root cause & fix (`sph_cfd::volfrac`):** Under `--partial-porosity-erosion`, fully eroded/lofted parcels (`ξ_i = 1.0`) deposit zero intact solid volume into `PorosityField` (`ε = 1.0`, `1 - ε = 0.0`). Previously `solve_point_implicit_granular_speed` evaluated point-implicit stiffness using `β = (1 - ε)(β/φ) = 0`, collapsing to un-damped explicit drag on Weiss–Smith pseudo-`dt` so clustered lofted parcels in the free-gas plume overshot and reversed gas velocity (`u = 30.0 → -36.98 m/s` in one stage), triggering the `k = 140` (`t = 0.700 s`, `cfd_nan = 9389`, `sph_nan = 0`) non-finite state. Fixed in both serial and MPI granular drag (`solve_point_implicit_granular_speed_with_phi` using `φ_eff = (1 - ε).max(φ_drag)` where `φ_drag = Σ_p w_{p,c} V_p / V_c`), complemented by face-averaged porous-interface diffusive CFL clamping in `max_volume_averaged_diffusive_lambda` and a Newton's-3rd-law-preserving collective cell momentum guard in `assemble_subgrid_shields_sink_global_with_dt`, with unit/regression tests (`lofted_parcels_partial_porosity_point_implicit_no_overshoot`, `diffusive_lambda_accounts_for_porous_interface_face_mu_t`).
 - **Refreshed `hw_lunar_sp25` run (`Elizabeths-Mac-Mini-2`, `aarch64-apple-darwin`, `--release`, `wall = 4673 s`, full uniform 5 ms rows to `t_end = 1.000 s`):** Completes cleanly with `0` NaNs and `906` lofted parcels, reaching `d_end = 2.736 cm`, `W_end = 11.44 cm`, `V_end = 42.11 cm³`, `dV/dt = 36.06 cm³/s`, `R² = 0.970`, and bit-exact `mass_err = 0.000e0` (**Gate 6 PASS**).
 - **Gate 4 (4-gravity `sp = 2.5 mm` half-window sweep, `t_cmp = 0.885 s`) — PASS (`p = -1.2760` in unchanged `[-1.30, -0.50]` band):** Strictly monotonic in depth (`2.756 > 1.784 > 0.724 > 0.377 cm`) and volumetric erosion rate (`36.06 > 26.59 > 9.72 > 1.49 cm³/s`), zero pass-band relaxation. Refreshed [`lunar_017g_half_win_pope_partial_sp2_5mm.csv`](bench_metzger_scour/out/lunar_017g_half_win_pope_partial_sp2_5mm.csv), [`crater_half_window_sp2_5mm_gravity.png`](bench_metzger_scour/plots/crater_half_window_sp2_5mm_gravity.png), and [`results_summary.json`](bench_metzger_scour/results_summary.json).
@@ -970,8 +984,34 @@ Follow-up half-window runs in [`examples/bench_metzger_scour/`](bench_metzger_sc
 
 ## Addendum (2026-12-09): `bench_metzger_scour` — Decoupled Pinned `-F_detach` Sink Test for the Hyper-g `sp = 2.0 mm` Stall (honest negative result)
 
+> **WITHDRAWN (2026-12-25), pending a re-run:** all four runs and the conclusion that the hypothesis is falsified. The Newton-3 tests stand. See the [withdrawal entry](#withdrawal-2026-12-25-partial-porosity-erosion-results).
+
 - **Code (`sph_cfd::volfrac::shields_erosion`):** New opt-in `SubgridShieldsConfig::decouple_pinned_detach_sink` (CLI `--decouple-fdetach-sink`, default `false`, active only with `partial_porosity_erosion`). Fully eroded (`ξ_i >= 1`) parcels exert zero Shields force and zero CFD sink in all three paths (`evaluate_subgrid_shields_erosion`, the global RK sink and the MPI RK sink). Eroding parcels exchange only `F_salt`. The kernels are unchanged SoA loops with no new allocations. Unit test `decouple_pinned_detach_sink_frees_lower_layer_and_preserves_newton3_and_zero_alloc` checks Newton-3 to `< 1e-13` and zero scratch reallocation. MPI test `mpi_shields_sink` gains a `partial_decoupled_mixed` case that is invariant across 1/2/4/8 ranks (`fx = 2.863988824822088e-1`, spread `≤ 2e-15` relative). Both pass on elizabeth-hpc (`x86_64-linux`).
 - **Runs (half-window `32×16×36`, `sp = 2.0 mm`, Pope SST + partial erosion, `mini-1` / `mini-2`, `aarch64-apple-darwin`, `mass_err = 0.000e0`, Gate 6 PASS):**
   - Hyper-g decoupled at `rate_scale = 1.0` and `2.5` (`t_end = 0.500 s`): depth still stalls at `0.97 / 1.04 sp` (`d(0.5 s) = 0.182 / 0.208 cm`, below the Zenodo Hyper-g envelope `[0.243, 0.441] cm`), and `tau_max` stays `0.71 Pa`, the same as the coupled run. **Hyper-g is not closed**, and the prior pinned-sink root-cause hypothesis is falsified.
   - 1-g decoupled at `rate_scale = 1.0` (`t_end = 0.755 s`) and `2.5` (`t_end = 0.425 s`): `dV/dt = 8.00 / 9.51 cm³/s` against the coupled `8.04 / 9.19 cm³/s` over matched windows (`-0.5% / +3.5%`). There is no Gate 3 over-prediction, but Gate 3 remains an honest **FAIL** (unchanged `±50%` band).
 - **Artifacts:** [`crater_sp2_0mm_decoupled_fdetach_sink.png`](bench_metzger_scour/plots/crater_sp2_0mm_decoupled_fdetach_sink.png), the `half_window_sp2_0mm_decoupled_fdetach_sink` block in [`results_summary.json`](bench_metzger_scour/results_summary.json), and `out/*_decoupled*.csv`. Confounds are stated in the bench README item 6.
+
+## Withdrawal (2026-12-25): partial-porosity-erosion results
+
+**Status: WITHDRAWN, pending a re-run.** Every recorded result from a run with `--partial-porosity-erosion` active is withdrawn. No gate, tolerance or configuration changed.
+
+- **Defect:** the porosity refresh deposited the intact volume `(1 - ξ) V_p` and rescaled the gas to match, but each CFD stage then deposited the full volume `V_p` again. The gas flowed through an un-eroded bed, drag acted on the full volume, and exchanges added gas mass and pressure. In the transient driver, the porosity-rate term also counted the refresh a second time.
+- **Closed box, gas at rest, `ξ = 0.5`, before the fix:** mean pressure rose from `101,325` to `297,289 Pa` and gas mass from `1.280e-4` to `2.750e-4 kg` in 5 transient exchanges. The quasi-steady driver used for Metzger raised pressure by `8 %` at the first exchange. Both now hold pressure to `1e-9` and gas mass to `1e-11` relative on 1, 2 and 4 ranks (`mpi_partial_erosion_closed_box`).
+- **Withdrawn, `bench_metzger_scour`:** the two "Pope SST + partial Shields" rows; all half-window sweeps at `sp = 4.0`, `2.5` and `2.0 mm`, including **Gate 4 PASS (`p = -1.2760`)**, its earlier FAIL values, the Gate 2 `R²` sub-gate passes, the `--shields-rate-scale` and fine-jet runs; the decoupled-sink runs and their conclusion; five plots.
+- **Withdrawn, `bench_rocket_landing`:** the "Partial Erosion (Opt-In)" PASS and its curves in `stage_a_crater_and_scaling.png`. The suite is now 7/7 PASS with 1 withdrawn.
+- **Not affected:** runs without the flag, including the pre-registered Metzger gate table, the discrete Shields runs and all other rocket gates (short Metzger and rocket runs with the flag off give identical CSVs before and after the fix); severed controls, where the closure is inactive; and the MPI sink tests, which call the closure directly.
+
+Size of the effect, one before/after pair per gravity (half-window `32×16×36`, `sp = 4.0 mm`, `--cfd-init-substeps 140`, `x86_64-linux`, stopped by a wall cap near `t = 0.9 s`, so not a replacement for the withdrawn runs):
+
+| Quantity | Earth before | Earth after | Lunar before | Lunar after |
+|---|---|---|---|---|
+| Depth at `t = 0.50 s` [cm] | `0.54` | `0.51` | `2.19` | `1.93` |
+| Depth at `t = 0.88 s` [cm] | `0.87` | `0.67` | `2.53` | `2.75` |
+| Volume at `t = 0.88 s` [cm³] | `6.55` | `5.23` | `40.29` | `44.13` |
+| `dV/dt`, `t = 0.10–0.88 s` [cm³/s] | `7.78` | `7.23` | `53.3` | `55.6` |
+| Largest depth difference [cm] | `0.37` | | `0.43` | |
+
+The Lunar–Earth exponent from these rates moves from `-1.087` to `-1.152`. That shift (`-0.065`) is larger than the `0.024` margin by which Gate 4 passed, so the PASS cannot be assumed to survive. Part of the difference may be sensitivity of the avalanching bed to any small change; that was not separated.
+
+**To restore a verdict:** re-run the affected cases with the fixed code, regenerate the summaries and plots, and remove the withdrawal marks.
