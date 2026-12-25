@@ -848,11 +848,7 @@ fn main() {
         // porosity update so moving grains do not inject artificial Δp = -(Δε/ε) p_amb
         // pressure shocks into the low-permeability bed between steady refreshes.
         if k > 0 {
-            refresh_porosity_preserve_intrinsic_with_scratch(
-                &parent,
-                pcfg,
-                &mut porosity_scratch,
-            );
+            refresh_porosity_preserve_intrinsic_with_scratch(&parent, pcfg, &mut porosity_scratch);
         }
 
         // Advance CFD to quasi-steady equilibrium for current crater geometry

@@ -371,11 +371,7 @@ fn mpi_porosity_refresh_scratch_matches_allocating_bit_exact() {
             set_local_points_and_progress(&app_scratch, "cfd", local_pts, &local_prog);
 
             refresh_porosity_preserve_intrinsic(&app_alloc, pcfg);
-            refresh_porosity_preserve_intrinsic_with_scratch(
-                &app_scratch,
-                pcfg,
-                &mut scratch,
-            );
+            refresh_porosity_preserve_intrinsic_with_scratch(&app_scratch, pcfg, &mut scratch);
 
             let label = format!("{klabel}_partial_step{step}_np{size}_r{rank}");
             assert_local_state_bit_exact(&app_alloc, &app_scratch, "cfd", &label);

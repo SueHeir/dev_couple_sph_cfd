@@ -20,9 +20,9 @@ use std::path::PathBuf;
 
 use cfd_state::{CfdState, SolidMask};
 use cfd_turbulence::SstState;
-use field_core::{FieldRegistry, FvMesh, UniformMesh};
 #[cfg(feature = "mpi-routing")]
 use field_core::UniformMeshConfig;
+use field_core::{FieldRegistry, FvMesh, UniformMesh};
 use grass_app::prelude::*;
 #[cfg(feature = "mpi-routing")]
 use grass_mpi::CommResource;
@@ -33,8 +33,8 @@ use sph_core::prelude::*;
 use super::{deposit_solid_fraction_mpi, GlobalUniformGrid, MpiCouplingBuffers};
 use super::{
     deposit_solid_fraction, for_each_free_parcel, inspect_subapp_resource, read_subapp_resource,
-    PeriPoint, PeriPointSet, PorosityConfig, PorosityField, PorosityRateTracker,
-    SphPartialErosion, SphVolFracSpec, SubgridShieldsSinkField,
+    PeriPoint, PeriPointSet, PorosityConfig, PorosityField, PorosityRateTracker, SphPartialErosion,
+    SphVolFracSpec, SubgridShieldsSinkField,
 };
 
 /// Reusable buffer for allocation-free porosity refreshes.
@@ -143,10 +143,7 @@ fn deposit_porosity(
                 let mpi_bufs = bufs_b
                     .downcast_mut::<MpiCouplingBuffers>()
                     .expect("MpiCouplingBuffers downcast failed");
-                let global = mpi_bufs
-                    .global_grid
-                    .clone()
-                    .unwrap_or_else(fallback_grid);
+                let global = mpi_bufs.global_grid.clone().unwrap_or_else(fallback_grid);
                 let _ = deposit_solid_fraction_mpi(
                     mesh,
                     &global,
@@ -651,11 +648,11 @@ where
 
 #[cfg(test)]
 mod tests {
+    use super::super::intact_fraction;
     use super::*;
     use cfd_state::ConsVar;
     use field_core::{FieldData, StructuredMesh, UniformMeshConfig};
     use grass_multi::MultiAppExt;
-    use super::super::intact_fraction;
     use peri_cfd::deposit::{BoundaryWrap, DepositionKernel};
 
     fn build_test_parent(cfd_name: &str, with_sink: bool, with_sst: bool, with_mask: bool) -> App {
@@ -879,11 +876,7 @@ mod tests {
         set_points_and_progress(&app_scratch, "cfd", &pts0, Some(&prog0));
 
         refresh_porosity_preserve_intrinsic(&app_alloc, pcfg);
-        refresh_porosity_preserve_intrinsic_with_scratch(
-            &app_scratch,
-            pcfg,
-            &mut scratch,
-        );
+        refresh_porosity_preserve_intrinsic_with_scratch(&app_scratch, pcfg, &mut scratch);
         assert_cfd_state_bit_exact(&app_alloc, &app_scratch, "cfd", "step0");
 
         let cap_eps = scratch.eps_old.capacity();
@@ -897,11 +890,7 @@ mod tests {
         set_points_and_progress(&app_scratch, "cfd", &pts1, Some(&prog1));
 
         refresh_porosity_preserve_intrinsic(&app_alloc, pcfg);
-        refresh_porosity_preserve_intrinsic_with_scratch(
-            &app_scratch,
-            pcfg,
-            &mut scratch,
-        );
+        refresh_porosity_preserve_intrinsic_with_scratch(&app_scratch, pcfg, &mut scratch);
         assert_cfd_state_bit_exact(&app_alloc, &app_scratch, "cfd", "step1");
         assert_eq!(scratch.eps_old.capacity(), cap_eps);
         assert_eq!(scratch.eps_old.as_ptr(), ptr_eps);
@@ -913,11 +902,7 @@ mod tests {
         set_points_and_progress(&app_scratch, "cfd", &pts2, Some(&prog2));
 
         refresh_porosity_preserve_intrinsic(&app_alloc, pcfg);
-        refresh_porosity_preserve_intrinsic_with_scratch(
-            &app_scratch,
-            pcfg,
-            &mut scratch,
-        );
+        refresh_porosity_preserve_intrinsic_with_scratch(&app_scratch, pcfg, &mut scratch);
         assert_cfd_state_bit_exact(&app_alloc, &app_scratch, "cfd", "step2_shrink");
         assert_eq!(scratch.eps_old.capacity(), cap_eps);
         assert_eq!(scratch.eps_old.as_ptr(), ptr_eps);
@@ -929,11 +914,7 @@ mod tests {
         set_points_and_progress(&app_scratch, "cfd", &pts3, Some(&prog3));
 
         refresh_porosity_preserve_intrinsic(&app_alloc, pcfg);
-        refresh_porosity_preserve_intrinsic_with_scratch(
-            &app_scratch,
-            pcfg,
-            &mut scratch,
-        );
+        refresh_porosity_preserve_intrinsic_with_scratch(&app_scratch, pcfg, &mut scratch);
         assert_cfd_state_bit_exact(&app_alloc, &app_scratch, "cfd", "step3_full_erosion");
         assert_eq!(scratch.eps_old.capacity(), cap_eps);
         assert_eq!(scratch.eps_old.as_ptr(), ptr_eps);

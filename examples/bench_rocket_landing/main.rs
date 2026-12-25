@@ -892,11 +892,7 @@ fn run_landing_simulation(cfg: &RocketArgs, two_way: bool, severed: bool) {
             sync_subgrid_shields_progress_to_cfd(&parent);
         }
         if k > 0 {
-            refresh_porosity_preserve_intrinsic_with_scratch(
-                &parent,
-                pcfg,
-                &mut porosity_scratch,
-            );
+            refresh_porosity_preserve_intrinsic_with_scratch(&parent, pcfg, &mut porosity_scratch);
         }
 
         // Advance CFD (initial plume establishment at k=0, then refresh per coupling step)
