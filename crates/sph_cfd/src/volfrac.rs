@@ -89,13 +89,10 @@ pub mod setup;
 pub use setup::{
     build_sph_bed_app, parse_args, parse_args_from, parse_args_with, predeposit_initial_porosity,
     predeposit_initial_porosity_in, refresh_porosity_preserve_intrinsic,
-    refresh_porosity_preserve_intrinsic_in, refresh_porosity_preserve_intrinsic_partial_erosion,
-    refresh_porosity_preserve_intrinsic_partial_erosion_in,
-    refresh_porosity_preserve_intrinsic_partial_erosion_with_scratch,
-    refresh_porosity_preserve_intrinsic_partial_erosion_with_scratch_in,
-    refresh_porosity_preserve_intrinsic_with_scratch,
-    refresh_porosity_preserve_intrinsic_with_scratch_in, PorosityRefreshScratch, RunArgs,
-    SphBedConfig, SphBedMaterial, SphInsertBox,
+    refresh_porosity_preserve_intrinsic_in, refresh_porosity_preserve_intrinsic_with_scratch,
+    refresh_porosity_preserve_intrinsic_with_scratch_in, coupled_mass_inventory,
+    CoupledMassInventory, PorosityRefreshBalance, PorosityRefreshScratch, RunArgs, SphBedConfig,
+    SphBedMaterial, SphInsertBox,
 };
 pub mod settle;
 pub use settle::{
@@ -114,10 +111,10 @@ pub use shields_erosion::{
 pub use shields_erosion::{
     apply_subgrid_shields_step, assemble_subgrid_shields_sink_global_with_dt,
     bed_shear_stress_rough_wall, compute_porosity_gradient, evaluate_subgrid_shields_erosion,
-    grain_scale_recession_velocity, register_sph_subgrid_erosion_data,
-    slope_adjusted_shields_tau_cr, subgrid_shields_sink_system,
-    sync_subgrid_shields_progress_to_cfd, ShieldsErosionLaw, SphSubgridErosionData,
-    SubgridShieldsConfig, SubgridShieldsDiagnostics, SubgridShieldsScratch,
+    grain_scale_recession_velocity, register_sph_partial_erosion,
+    register_sph_subgrid_erosion_data, slope_adjusted_shields_tau_cr, subgrid_shields_sink_system,
+    sync_subgrid_shields_progress_to_cfd, ShieldsErosionLaw, SphPartialErosion,
+    SphSubgridErosionData, SubgridShieldsConfig, SubgridShieldsDiagnostics, SubgridShieldsScratch,
     SubgridShieldsSinkField, SubgridShieldsSinkPlugin, VON_KARMAN_KAPPA,
 };
 pub mod turbulence;
@@ -431,9 +428,8 @@ fn stage_weight_and_reset(scheme: StageWeightScheme, stage: RkStage) -> (f64, bo
 ///
 /// Passing `phi_eff = (1 - ε).max(φ_drag)` where `φ_drag = Σ_p w_{p,c} V_p / V_c`
 /// is the actual drag-producing parcel solid fraction in the cell ensures
-/// point-implicit stability even when `PorosityField` omits eroded/lofted
-/// parcels (`ε = 1.0`, `1 - ε = 0`) under partial-porosity erosion or clamps
-/// `ε` at `eps_min`.
+/// point-implicit stability even when `1 - ε` understates it, for example where
+/// `ε` is clamped at `eps_min`.
 #[inline]
 #[allow(clippy::too_many_arguments)]
 pub fn solve_point_implicit_granular_speed_with_phi(
@@ -630,8 +626,7 @@ pub fn assemble_granular_exchange_global_with_dt(
 
     // Actual cell-level drag solid volume fraction `φ_drag[c] = Σ_p w_{p,c} V_p / V_c`
     // so point-implicit stabilization stays strictly contractive even when
-    // `PorosityField` omits eroded/lofted parcels (partial-porosity erosion,
-    // where `1 - ε_c = 0` in free gas) or clamps `ε` at `eps_min`.
+    // `ε` is clamped at `eps_min`.
     let phi_drag = if use_point_implicit {
         let mut buf = vec![0.0f64; state.rhs.len()];
         for p in points {
@@ -1584,6 +1579,52 @@ impl Plugin for GranularDragPlugin {
 pub struct SphVolFracSpec {
     /// Solid grain material density `ρ_s` [kg/m³], so `V_p = m_p / ρ_s`.
     pub rho_s: f64,
+    /// Whether exported volumes are the intact part `(1 - ξ_p) V_p` of each parcel.
+    pub partial_erosion: bool,
+}
+
+/// Fraction of a parcel's solid volume still in the bed at erosion progress `ξ`.
+#[inline]
+pub fn intact_fraction(progress: f64) -> f64 {
+    (1.0 - progress).clamp(0.0, 1.0)
+}
+
+/// Visit every free SPH parcel as `(row, point)`, with the volume the gas must see.
+///
+/// Every deposit, drag and pressure-gradient path takes its solid volume from here.
+fn for_each_free_parcel(
+    atoms: &Atom,
+    reg: &AtomDataRegistry,
+    rho_s: f64,
+    partial_erosion: bool,
+    mut visit: impl FnMut(usize, PeriPoint),
+) {
+    let sph = reg.expect::<SphAtom>("for_each_free_parcel: SphAtom not registered");
+    let erosion = partial_erosion.then(|| {
+        reg.expect::<SphSubgridErosionData>(
+            "partial erosion needs the SphSubgridErosionData column",
+        )
+    });
+    let inv_rho_s = 1.0 / rho_s;
+    for i in 0..atoms.nlocal() as usize {
+        if sph.is_boundary[i] > 0.5 {
+            continue;
+        }
+        let parcel_volume = sph.particle_mass[i] * inv_rho_s;
+        let volume = match &erosion {
+            Some(e) => parcel_volume * intact_fraction(e.progress[i]),
+            None => parcel_volume,
+        };
+        visit(
+            i,
+            PeriPoint {
+                id: atoms.tag[i] as u64,
+                pos: [atoms.pos[i][0], atoms.pos[i][1], atoms.pos[i][2]],
+                vel: [atoms.vel[i][0], atoms.vel[i][1], atoms.vel[i][2]],
+                volume,
+            },
+        );
+    }
 }
 
 /// Resource on `SphNs` holding the fluid forces imported from `CfdNs`, paired
@@ -1596,9 +1637,8 @@ pub struct SphVolFracForces {
     pub forces: Vec<PointForce>,
 }
 
-/// Parent `Export` system: read free SPH particles (`sph.is_boundary[i] <= 0.5`)
-/// from `SphNs` and write them as [`PeriPoint`]s (`volume = m_p / ρ_s`) into
-/// `PeriPointSet` on `CfdNs`, recording their `Atom` indices for force import.
+/// Parent `Export` system: write free SPH parcels into `PeriPointSet` on `CfdNs`,
+/// recording their `Atom` rows for force import.
 pub fn export_sph_points(
     atoms: MultiRes<Atom, SphNs>,
     reg: MultiRes<AtomDataRegistry, SphNs>,
@@ -1606,24 +1646,31 @@ pub fn export_sph_points(
     mut sph_forces: MultiResMut<SphVolFracForces, SphNs>,
     mut dst: MultiResMut<PeriPointSet, CfdNs>,
 ) {
-    let sph = reg.expect::<SphAtom>("export_sph_points: SphAtom not registered");
-    let n = atoms.nlocal() as usize;
-    let inv_rho_s = 1.0 / spec.rho_s;
-
     dst.points.clear();
     sph_forces.atom_indices.clear();
-    for i in 0..n {
-        if sph.is_boundary[i] > 0.5 {
-            continue;
-        }
-        dst.points.push(PeriPoint {
-            id: atoms.tag[i] as u64,
-            pos: [atoms.pos[i][0], atoms.pos[i][1], atoms.pos[i][2]],
-            vel: [atoms.vel[i][0], atoms.vel[i][1], atoms.vel[i][2]],
-            volume: sph.particle_mass[i] * inv_rho_s,
-        });
+    for_each_free_parcel(&atoms, &reg, spec.rho_s, spec.partial_erosion, |i, p| {
+        dst.points.push(p);
         sph_forces.atom_indices.push(i);
-    }
+    });
+}
+
+/// Parent `Export` system under partial erosion: write each free parcel's full solid
+/// volume and erosion progress into [`SubgridShieldsSinkField`], in `PeriPointSet` order.
+pub fn export_parcel_erosion(
+    atoms: MultiRes<Atom, SphNs>,
+    reg: MultiRes<AtomDataRegistry, SphNs>,
+    spec: MultiRes<SphVolFracSpec, SphNs>,
+    mut sink: MultiResMut<SubgridShieldsSinkField, CfdNs>,
+) {
+    let erosion = reg.expect::<SphSubgridErosionData>("export_parcel_erosion");
+    let mut volumes = sink.parcel_volumes.take().unwrap_or_default();
+    volumes.clear();
+    sink.progress.clear();
+    for_each_free_parcel(&atoms, &reg, spec.rho_s, false, |i, p| {
+        volumes.push(p.volume);
+        sink.progress.push(erosion.progress[i]);
+    });
+    sink.parcel_volumes = Some(volumes);
 }
 
 /// Migration-safe per-atom [`AtomData`] column carrying the imported CFD
@@ -1753,28 +1800,15 @@ pub fn apply_sph_volfrac_forces_system(
     }
 }
 
-/// Helper: extract free SPH particles directly from an SPH sub-App as
-/// [`PeriPoint`]s (`volume = m_p / ρ_s`), skipping frozen boundary particles.
+/// Free SPH parcels of a standalone SPH sub-App, with the solid volume the gas must see.
 pub fn extract_sph_peri_points(app: &App, rho_s: f64) -> Vec<PeriPoint> {
     let atoms = app.get_resource_ref::<Atom>().expect("Atom");
     let reg = app
         .get_resource_ref::<AtomDataRegistry>()
         .expect("AtomDataRegistry");
-    let sph = reg.expect::<SphAtom>("extract_sph_peri_points: SphAtom");
-    let n = atoms.nlocal() as usize;
-    let inv_rho_s = 1.0 / rho_s;
-    let mut pts = Vec::with_capacity(n);
-    for i in 0..n {
-        if sph.is_boundary[i] > 0.5 {
-            continue;
-        }
-        pts.push(PeriPoint {
-            id: atoms.tag[i] as u64,
-            pos: [atoms.pos[i][0], atoms.pos[i][1], atoms.pos[i][2]],
-            vel: [atoms.vel[i][0], atoms.vel[i][1], atoms.vel[i][2]],
-            volume: sph.particle_mass[i] * inv_rho_s,
-        });
-    }
+    let partial_erosion = app.get_resource_ref::<SphPartialErosion>().is_some();
+    let mut pts = Vec::with_capacity(atoms.nlocal() as usize);
+    for_each_free_parcel(&atoms, &reg, rho_s, partial_erosion, |_, p| pts.push(p));
     pts
 }
 
@@ -1795,7 +1829,11 @@ pub fn couple_sph_cfd_volfrac(
     cfd_substeps: usize,
     sph_substeps: usize,
 ) -> App {
-    sph_app.add_resource(SphVolFracSpec { rho_s });
+    let partial_erosion = sph_app.get_resource_ref::<SphPartialErosion>().is_some();
+    sph_app.add_resource(SphVolFracSpec {
+        rho_s,
+        partial_erosion,
+    });
     if sph_app
         .get_resource_ref::<SphVolFracForces>()
         .is_none()
@@ -1840,6 +1878,13 @@ pub fn couple_sph_cfd_volfrac(
             cfd_app.add_resource(MpiCouplingBuffers::default());
         }
     }
+    if partial_erosion
+        && cfd_app
+            .get_resource_ref::<SubgridShieldsSinkField>()
+            .is_none()
+    {
+        cfd_app.add_resource(SubgridShieldsSinkField::default());
+    }
     cfd_app.add_update_system(deposit_points_system, MeshScheduleSet::PreHalo);
     cfd_app.add_update_system(interpolate_gas_system, MeshScheduleSet::Output);
 
@@ -1848,6 +1893,9 @@ pub fn couple_sph_cfd_volfrac(
     parent.add_subapp("cfd", cfd_app);
 
     parent.add_update_system(export_sph_points, VolFracCouplePhase::Export);
+    if partial_erosion {
+        parent.add_update_system(export_parcel_erosion, VolFracCouplePhase::Export);
+    }
     if cfd_substeps > 0 {
         parent.add_update_system(
             tick_n_times::<CfdNs>(cfd_substeps),

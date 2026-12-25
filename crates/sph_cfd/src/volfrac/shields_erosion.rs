@@ -162,10 +162,10 @@ pub struct SubgridShieldsConfig {
     pub apply_cfd_reaction: bool,
     /// Enable continuous partial-parcel porosity erosion:
     ///
-    /// - Surface parcels with `0 < ξ_i < 1` deposit only their remaining intact
-    ///   bed volume `(1 - ξ_i) V_p` into `PorosityField` (via
-    ///   `refresh_porosity_preserve_intrinsic_partial_erosion`), removing the
-    ///   discrete `sp / v_e` incubation lag.
+    /// - Surface parcels with `0 < ξ_i < 1` export only their remaining intact
+    ///   bed volume `(1 - ξ_i) V_p`, which the gas porosity, drag and pressure
+    ///   gradient all use, removing the discrete `sp / v_e` incubation lag.
+    ///   Requires [`register_sph_partial_erosion`] on the SPH sub-App.
     /// - During `0 <= ξ_i < 1`, a continuous grain-scale saltation momentum-exchange
     ///   force `F_salt = ṁ_ero (u_salt d̂ - v_p)` with `ṁ_ero = m_p (v_e / sp)`
     ///   acts between gas and bed, ramping smoothly into full parcel detachment
@@ -238,6 +238,8 @@ pub struct SubgridShieldsScratch {
     pub progress_buf: Vec<f64>,
     /// Reusable per-free-particle erosion force staging buffer.
     pub force_buf: Vec<[f64; 3]>,
+    /// Exported points restored to their full parcel volume.
+    pub parcel_points: Vec<PeriPoint>,
     /// Reusable per-cell buffered momentum+energy sink `[rho_u, rho_v, rho_w, rho_e]`
     /// subtracted into `CfdState.rhs` after the particle loop so particle ordering
     /// never affects `u_g_pred`.
@@ -280,6 +282,9 @@ pub struct SubgridShieldsScratch {
 pub struct SubgridShieldsSinkField {
     /// Per-local-free-parcel erosion progress `ξ_i` aligned with `PeriPointSet::points`.
     pub progress: Vec<f64>,
+    /// Full parcel volumes aligned with `PeriPointSet::points`, or `None` when the
+    /// points already carry them.
+    pub parcel_volumes: Option<Vec<f64>>,
     /// Entrainment force `F_ero` \[N\] from the latest RK stage.
     pub stage_forces: Vec<[f64; 3]>,
     /// Stage-weighted entrainment force `F_ero` \[N\] accumulated across RK stages.
@@ -300,6 +305,7 @@ impl Default for SubgridShieldsSinkField {
     fn default() -> Self {
         Self {
             progress: Vec::new(),
+            parcel_volumes: None,
             stage_forces: Vec::new(),
             step_forces: Vec::new(),
             last_diag: SubgridShieldsDiagnostics::default(),
@@ -404,6 +410,34 @@ impl soil_core::AtomData for SphSubgridErosionData {
     ) {
         soil_core::apply_permutation_in_place(&mut self.progress, perm, n, visited);
     }
+}
+
+/// Marker resource on `SphNs`: exported parcel volumes shrink with erosion progress.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct SphPartialErosion;
+
+/// Points carrying full parcel volumes, so Shields forces act on the whole parcel mass.
+fn full_parcel_points<'a>(
+    points: &'a [PeriPoint],
+    parcel_volumes: Option<&[f64]>,
+    buf: &'a mut Vec<PeriPoint>,
+) -> &'a [PeriPoint] {
+    let Some(volumes) = parcel_volumes else {
+        return points;
+    };
+    assert_eq!(
+        volumes.len(),
+        points.len(),
+        "parcel volumes are out of step with the exported points"
+    );
+    buf.clear();
+    buf.extend(
+        points
+            .iter()
+            .zip(volumes)
+            .map(|(p, &volume)| PeriPoint { volume, ..*p }),
+    );
+    buf
 }
 
 /// Smooth laminar + Nikuradse rough-wall turbulent log-law bed shear stress
@@ -1550,13 +1584,19 @@ pub fn subgrid_shields_sink_system(
     let global = GlobalUniformGrid::from_serial_mesh(&mesh);
 
     let mut stage_forces = std::mem::take(&mut sink.stage_forces);
+    let mut parcel_buf = std::mem::take(&mut scratch.parcel_points);
+    let parcel_points = full_parcel_points(
+        &points.points,
+        sink.parcel_volumes.as_deref(),
+        &mut parcel_buf,
+    );
     let diag = assemble_subgrid_shields_sink_global_with_dt(
         &mesh,
         &global,
         &mut state,
         &por,
         eos.0.as_ref(),
-        &points.points,
+        parcel_points,
         &sink.progress,
         *porosity_cfg,
         &cfg,
@@ -1580,6 +1620,7 @@ pub fn subgrid_shields_sink_system(
 
     sink.stage_forces = stage_forces;
     sink.last_diag = diag;
+    scratch.parcel_points = parcel_buf;
 }
 
 // ─── MPI-distributed PostFlux Shields momentum sink (`feature = "mpi-routing"`) ─
@@ -2376,6 +2417,12 @@ pub fn subgrid_shields_sink_mpi_system(
         ..
     } = *runtime;
     let mut stage_forces = std::mem::take(&mut scratch.stage_forces_scratch);
+    let mut parcel_buf = std::mem::take(&mut scratch.parcel_points);
+    let parcel_points = full_parcel_points(
+        &points.points,
+        sink.parcel_volumes.as_deref(),
+        &mut parcel_buf,
+    );
     let diag = if let Some(comm_res) = comm.as_deref() {
         assemble_subgrid_shields_sink_mpi_with_dt(
             &mesh,
@@ -2383,7 +2430,7 @@ pub fn subgrid_shields_sink_mpi_system(
             &mut state,
             &por,
             eos.0.as_ref(),
-            &points.points,
+            parcel_points,
             &sink.progress,
             *porosity_cfg,
             &cfg,
@@ -2404,7 +2451,7 @@ pub fn subgrid_shields_sink_mpi_system(
             &mut state,
             &por,
             eos.0.as_ref(),
-            &points.points,
+            parcel_points,
             &sink.progress,
             *porosity_cfg,
             &cfg,
@@ -2431,6 +2478,7 @@ pub fn subgrid_shields_sink_mpi_system(
     sink.stage_forces.extend_from_slice(&stage_forces);
     sink.last_diag = diag;
     scratch.stage_forces_scratch = stage_forces;
+    scratch.parcel_points = parcel_buf;
 }
 
 /// Plugin registering the sub-grid Shields two-way momentum-reaction sink in
@@ -2533,6 +2581,15 @@ pub fn sync_subgrid_shields_progress_to_cfd(parent: &App) {
     };
 }
 
+/// Register erosion progress and make exported parcel volumes shrink with it.
+///
+/// Call before [`super::couple_sph_cfd_volfrac`] when
+/// [`SubgridShieldsConfig::partial_porosity_erosion`] is set.
+pub fn register_sph_partial_erosion(sph_app: &mut App) {
+    register_sph_subgrid_erosion_data(sph_app);
+    sph_app.add_resource(SphPartialErosion);
+}
+
 /// Register the migration-safe [`SphSubgridErosionData`] `AtomData` column on
 /// an SPH sub-App before passing it to [`super::couple_sph_cfd_volfrac`].
 pub fn register_sph_subgrid_erosion_data(sph_app: &mut App) {
@@ -2587,6 +2644,13 @@ pub fn apply_subgrid_shields_step(
         .expect("SubApps not registered");
     let sph_sub = subs.find("sph").expect("sph sub-App");
     let cfd_sub = subs.find("cfd").expect("cfd sub-App");
+    assert_eq!(
+        cfg.partial_porosity_erosion,
+        sph_sub
+            .resource_cell(TypeId::of::<SphPartialErosion>())
+            .is_some(),
+        "partial_porosity_erosion and register_sph_partial_erosion must be used together"
+    );
 
     // 1. Gather erosion progress aligned with `SphVolFracForces::atom_indices`.
     let sph_ff_cell = sph_sub
@@ -2657,12 +2721,19 @@ pub fn apply_subgrid_shields_step(
 
     let mut progress_local = std::mem::take(&mut scratch.progress_buf);
     let mut forces_local = std::mem::take(&mut scratch.force_buf);
+    let mut parcel_buf = std::mem::take(&mut scratch.parcel_points);
+    let sink_ref = sink_cell.map(|c| c.borrow());
+    let parcel_volumes = sink_ref
+        .as_ref()
+        .and_then(|b| b.downcast_ref::<SubgridShieldsSinkField>())
+        .and_then(|s| s.parcel_volumes.as_deref());
+    let parcel_points = full_parcel_points(&pts.points, parcel_volumes, &mut parcel_buf);
     let mut diag = evaluate_subgrid_shields_erosion(
         mesh,
         &mut state,
         &por,
         eos.0.as_ref(),
-        &pts.points,
+        parcel_points,
         pcfg,
         &eval_cfg,
         dt_phys,
@@ -2681,7 +2752,7 @@ pub fn apply_subgrid_shields_step(
     }
 
     if use_rk_sink_forces {
-        let sink_b = sink_cell.unwrap().borrow();
+        let sink_b = sink_ref.as_ref().unwrap();
         let sink = sink_b.downcast_ref::<SubgridShieldsSinkField>().unwrap();
         if let Some(mut fcol) = sph_reg.get_mut::<SphVolFracForceData>() {
             for (k, &atom_idx) in ff.atom_indices.iter().enumerate() {
@@ -2707,6 +2778,7 @@ pub fn apply_subgrid_shields_step(
 
     scratch.progress_buf = progress_local;
     scratch.force_buf = forces_local;
+    scratch.parcel_points = parcel_buf;
     diag
 }
 

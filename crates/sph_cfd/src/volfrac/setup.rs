@@ -8,11 +8,8 @@
 //!   `PorosityField` from the exported `PeriPointSet` while preserving
 //!   intrinsic gas (and optional SST) state `U_intr = U_ε / ε`, respecting any
 //!   registered IBM `SolidMask`.
-//! - [`refresh_porosity_preserve_intrinsic_partial_erosion`] /
-//!   [`refresh_porosity_preserve_intrinsic_partial_erosion_with_scratch`]:
-//!   partial-erosion porosity refresh weighting each parcel's intact volume by
-//!   `(1 - ξ_i).clamp(0, 1)` from [`SubgridShieldsSinkField::progress`], with
-//!   reusable [`PorosityRefreshScratch`] buffers to avoid per-step allocations.
+//! - [`coupled_mass_inventory`]: intact bed, eroded ejecta and gas mass of a
+//!   coupled parent App.
 //! - [`SphBedConfig`] / [`SphBedMaterial`] / [`build_sph_bed_app`]:
 //!   declarative builder for μ(I) granular SPH bed sub-Apps.
 //! - [`RunArgs`] / [`parse_args`] / [`parse_args_with`]: shared CLI argument
@@ -24,6 +21,8 @@ use std::path::PathBuf;
 use cfd_state::{CfdState, SolidMask};
 use cfd_turbulence::SstState;
 use field_core::{FieldRegistry, FvMesh, UniformMesh};
+#[cfg(feature = "mpi-routing")]
+use field_core::UniformMeshConfig;
 use grass_app::prelude::*;
 #[cfg(feature = "mpi-routing")]
 use grass_mpi::CommResource;
@@ -33,39 +32,78 @@ use sph_core::prelude::*;
 #[cfg(feature = "mpi-routing")]
 use super::{deposit_solid_fraction_mpi, GlobalUniformGrid, MpiCouplingBuffers};
 use super::{
-    deposit_solid_fraction, PeriPoint, PeriPointSet, PorosityConfig, PorosityField,
-    SubgridShieldsSinkField,
+    deposit_solid_fraction, for_each_free_parcel, inspect_subapp_resource, read_subapp_resource,
+    PeriPoint, PeriPointSet, PorosityConfig, PorosityField, PorosityRateTracker,
+    SphPartialErosion, SphVolFracSpec, SubgridShieldsSinkField,
 };
 
-/// Reusable scratch buffers for allocation-free porosity refreshes via
-/// [`refresh_porosity_preserve_intrinsic_with_scratch`],
-/// [`refresh_porosity_preserve_intrinsic_with_scratch_in`],
-/// [`refresh_porosity_preserve_intrinsic_partial_erosion_with_scratch`], and
-/// [`refresh_porosity_preserve_intrinsic_partial_erosion_with_scratch_in`].
-///
-/// Retaining one instance across coupling steps eliminates per-step heap
-/// allocations of the previous cell porosity (`eps_old`) and the
-/// intact-volume-scaled point staging buffer (`scaled_pts`), keeping the
-/// coupling hot loop allocation-free and ready for a future device-buffer path.
+/// Reusable buffer for allocation-free porosity refreshes.
 #[derive(Clone, Debug, Default)]
 pub struct PorosityRefreshScratch {
-    /// Previous cell porosity `ε_old` copied from `PorosityField::eps` prior to
-    /// re-depositing solid fraction.
+    /// Cell porosity `ε_old` before re-depositing the solid fraction.
     pub eps_old: Vec<f64>,
-    /// Staged parcel buffer with intact solid volume
-    /// `p.volume * (1 - ξ_i).clamp(0, 1)` for partial-erosion deposition.
-    pub scaled_pts: Vec<PeriPoint>,
 }
 
 impl PorosityRefreshScratch {
-    /// Pre-allocate scratch buffers for `n_cells` CFD cells and `n_points`
-    /// local parcels.
-    pub fn with_capacity(n_cells: usize, n_points: usize) -> Self {
+    /// Pre-allocate for `n_cells` CFD cells.
+    pub fn with_capacity(n_cells: usize) -> Self {
         Self {
             eps_old: Vec::with_capacity(n_cells),
-            scaled_pts: Vec::with_capacity(n_points),
         }
     }
+}
+
+/// What one porosity refresh added to this rank's owned cells (negative = removed).
+///
+/// Holding the intrinsic gas state fixed while the void grows takes gas from outside
+/// the box, so a closed gas budget must include these terms.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct PorosityRefreshBalance {
+    /// Deposited solid volume added \[m³\].
+    pub solid_volume_added: f64,
+    /// Gas mass added \[kg\].
+    pub gas_mass_added: f64,
+    /// Gas total energy added \[J\].
+    pub gas_energy_added: f64,
+}
+
+/// Rank-local solid and gas mass of a coupled parent App.
+///
+/// `intact_kg + eroded_kg` is the free SPH mass. Eroded mass stays on its parcel as
+/// ejecta that occupies no gas volume, and rejoins the bed if its progress resets.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct CoupledMassInventory {
+    /// Solid mass that the gas sees as bed \[kg\].
+    pub intact_kg: f64,
+    /// Solid mass eroded from the bed but still carried by its parcel \[kg\].
+    pub eroded_kg: f64,
+    /// Gas mass in owned cells \[kg\].
+    pub gas_kg: f64,
+}
+
+/// Measure the [`CoupledMassInventory`] of an App built by [`super::couple_sph_cfd_volfrac`].
+pub fn coupled_mass_inventory(parent: &App) -> CoupledMassInventory {
+    let mut inv = CoupledMassInventory::default();
+    inspect_subapp_resource(parent, "sph", |atoms: &Atom| {
+        inspect_subapp_resource(parent, "sph", |reg: &AtomDataRegistry| {
+            let spec: SphVolFracSpec = read_subapp_resource(parent, "sph");
+            let sph = reg.expect::<SphAtom>("SphAtom");
+            for_each_free_parcel(atoms, reg, spec.rho_s, spec.partial_erosion, |i, p| {
+                let intact = p.volume * spec.rho_s;
+                inv.intact_kg += intact;
+                inv.eroded_kg += sph.particle_mass[i] - intact;
+            });
+        });
+    });
+    inspect_subapp_resource(parent, "cfd", |mesh: &UniformMesh| {
+        inspect_subapp_resource(parent, "cfd", |reg: &FieldRegistry| {
+            let state = reg.expect::<CfdState>("CfdState");
+            for c in (0..mesh.n_cells_total()).filter(|&c| mesh.is_local_cell(c)) {
+                inv.gas_kg += state.u[c].rho * mesh.cell_volume(c);
+            }
+        });
+    });
+    inv
 }
 
 fn deposit_porosity(
@@ -86,6 +124,20 @@ fn deposit_porosity(
             let comm = comm_b
                 .downcast_ref::<CommResource>()
                 .expect("CommResource downcast failed");
+            let fallback_grid = || {
+                if comm.size() <= 1 {
+                    return GlobalUniformGrid::from_serial_mesh(mesh);
+                }
+                let cfg_cell = cfd_sub
+                    .resource_cell(TypeId::of::<UniformMeshConfig>())
+                    .expect("a decomposed deposit needs UniformMeshConfig or a global grid")
+                    .borrow();
+                GlobalUniformGrid::from_mesh_config(
+                    cfg_cell
+                        .downcast_ref::<UniformMeshConfig>()
+                        .expect("UniformMeshConfig downcast failed"),
+                )
+            };
             if let Some(bufs_cell) = cfd_sub.resource_cell(TypeId::of::<MpiCouplingBuffers>()) {
                 let mut bufs_b = bufs_cell.borrow_mut();
                 let mpi_bufs = bufs_b
@@ -94,7 +146,7 @@ fn deposit_porosity(
                 let global = mpi_bufs
                     .global_grid
                     .clone()
-                    .unwrap_or_else(|| GlobalUniformGrid::from_serial_mesh(mesh));
+                    .unwrap_or_else(fallback_grid);
                 let _ = deposit_solid_fraction_mpi(
                     mesh,
                     &global,
@@ -106,7 +158,7 @@ fn deposit_porosity(
                 );
                 return;
             }
-            let global = GlobalUniformGrid::from_serial_mesh(mesh);
+            let global = fallback_grid();
             let mut mpi_bufs = MpiCouplingBuffers::default();
             let _ = deposit_solid_fraction_mpi(
                 mesh,
@@ -125,15 +177,24 @@ fn deposit_porosity(
     let _ = deposit_solid_fraction(mesh, points, por, pcfg);
 }
 
+fn owned_solid_volume(mesh: &UniformMesh, por: &PorosityField) -> f64 {
+    (0..mesh.n_cells_total())
+        .filter(|&c| mesh.is_local_cell(c))
+        .map(|c| por.phi[c] * mesh.cell_volume(c))
+        .sum()
+}
+
 fn rescale_state_preserve_intrinsic(
+    mesh: &UniformMesh,
     reg: &FieldRegistry,
     por: &mut PorosityField,
     eps_old: &[f64],
-    n: usize,
     pcfg: PorosityConfig,
-) {
+) -> (f64, f64) {
+    let n = mesh.n_cells_total();
     let mut state = reg.expect_mut::<CfdState>("CfdState");
     let mask_opt = reg.get::<SolidMask>();
+    let (mut mass_added, mut energy_added) = (0.0, 0.0);
 
     for c in 0..n {
         if let Some(ref mask) = mask_opt {
@@ -145,7 +206,13 @@ fn rescale_state_preserve_intrinsic(
         }
         let eo = eps_old[c].clamp(pcfg.eps_min, 1.0);
         let en = por.eps[c].clamp(pcfg.eps_min, 1.0);
-        state.u[c] = state.u[c] * (en / eo);
+        let before = state.u[c];
+        state.u[c] = before * (en / eo);
+        if mesh.is_local_cell(c) {
+            let vc = mesh.cell_volume(c);
+            mass_added += (state.u[c].rho - before.rho) * vc;
+            energy_added += (state.u[c].rho_e - before.rho_e) * vc;
+        }
     }
 
     if let Some(mut sst) = reg.get_mut::<SstState>() {
@@ -160,6 +227,7 @@ fn rescale_state_preserve_intrinsic(
             sst.q[c] = sst.q[c] * (en / eo);
         }
     }
+    (mass_added, energy_added)
 }
 
 /// Deposit the initial settled free SPH bed porosity into the `"cfd"` sub-App
@@ -183,7 +251,9 @@ pub fn predeposit_initial_porosity_in(
     let sph_sub = subs
         .find(sph_name)
         .unwrap_or_else(|| panic!("sub-App '{sph_name}' not found in SubApps"));
-    let inv_rho_s = 1.0 / rho_s;
+    let partial_erosion = sph_sub
+        .resource_cell(TypeId::of::<SphPartialErosion>())
+        .is_some();
     let pts = {
         let atom_c = sph_sub
             .resource_cell(TypeId::of::<Atom>())
@@ -197,18 +267,8 @@ pub fn predeposit_initial_porosity_in(
         let reg = reg_c
             .downcast_ref::<AtomDataRegistry>()
             .expect("AtomDataRegistry downcast failed");
-        let sph = reg.expect::<SphAtom>("SphAtom");
         let mut v = Vec::new();
-        for i in 0..atoms.nlocal() as usize {
-            if sph.is_boundary[i] <= 0.5 {
-                v.push(PeriPoint {
-                    id: atoms.tag[i] as u64,
-                    pos: [atoms.pos[i][0], atoms.pos[i][1], atoms.pos[i][2]],
-                    vel: [atoms.vel[i][0], atoms.vel[i][1], atoms.vel[i][2]],
-                    volume: sph.particle_mass[i] * inv_rho_s,
-                });
-            }
-        }
+        for_each_free_parcel(atoms, reg, rho_s, partial_erosion, |_, p| v.push(p));
         v
     };
 
@@ -230,7 +290,7 @@ pub fn predeposit_initial_porosity_in(
         .downcast_ref::<FieldRegistry>()
         .expect("FieldRegistry downcast failed");
     let mut por = reg.expect_mut::<PorosityField>("PorosityField");
-    let _ = deposit_solid_fraction(mesh, &pts, &mut por, pcfg);
+    deposit_porosity(&subs, cfd_name, mesh, &pts, &mut por, pcfg);
     let mut state = reg.expect_mut::<CfdState>("CfdState");
     let n = mesh.n_cells_total();
     for (u, &eps) in state.u.iter_mut().zip(por.eps.iter()).take(n) {
@@ -250,8 +310,11 @@ pub fn predeposit_initial_porosity_in(
 ///
 /// Allocates temporary scratch storage per call; prefer
 /// [`refresh_porosity_preserve_intrinsic_with_scratch`] inside coupling loops.
-pub fn refresh_porosity_preserve_intrinsic(parent: &App, pcfg: PorosityConfig) {
-    refresh_porosity_preserve_intrinsic_in(parent, "cfd", pcfg);
+pub fn refresh_porosity_preserve_intrinsic(
+    parent: &App,
+    pcfg: PorosityConfig,
+) -> PorosityRefreshBalance {
+    refresh_porosity_preserve_intrinsic_in(parent, "cfd", pcfg)
 }
 
 /// Sub-App-name-parameterized variant of [`refresh_porosity_preserve_intrinsic`].
@@ -259,9 +322,9 @@ pub fn refresh_porosity_preserve_intrinsic_in(
     parent: &App,
     cfd_name: &str,
     pcfg: PorosityConfig,
-) {
+) -> PorosityRefreshBalance {
     let mut scratch = PorosityRefreshScratch::default();
-    refresh_porosity_preserve_intrinsic_with_scratch_in(parent, cfd_name, pcfg, &mut scratch);
+    refresh_porosity_preserve_intrinsic_with_scratch_in(parent, cfd_name, pcfg, &mut scratch)
 }
 
 /// Scratch-reusing variant of [`refresh_porosity_preserve_intrinsic`] that
@@ -270,18 +333,21 @@ pub fn refresh_porosity_preserve_intrinsic_with_scratch(
     parent: &App,
     pcfg: PorosityConfig,
     scratch: &mut PorosityRefreshScratch,
-) {
-    refresh_porosity_preserve_intrinsic_with_scratch_in(parent, "cfd", pcfg, scratch);
+) -> PorosityRefreshBalance {
+    refresh_porosity_preserve_intrinsic_with_scratch_in(parent, "cfd", pcfg, scratch)
 }
 
 /// Sub-App-name-parameterized variant of
 /// [`refresh_porosity_preserve_intrinsic_with_scratch`].
+///
+/// Under partial erosion the rescale already accounts for the whole porosity change,
+/// so the [`PorosityRateTracker`] is rebased and adds no `-p ∂ε/∂t` work for it.
 pub fn refresh_porosity_preserve_intrinsic_with_scratch_in(
     parent: &App,
     cfd_name: &str,
     pcfg: PorosityConfig,
     scratch: &mut PorosityRefreshScratch,
-) {
+) -> PorosityRefreshBalance {
     let subs = parent
         .get_resource_ref::<SubApps>()
         .expect("parent App missing SubApps resource");
@@ -313,117 +379,37 @@ pub fn refresh_porosity_preserve_intrinsic_with_scratch_in(
     let mut por = reg.expect_mut::<PorosityField>("PorosityField");
     scratch.eps_old.clear();
     scratch.eps_old.extend_from_slice(&por.eps);
+    let solid_before = owned_solid_volume(mesh, &por);
     deposit_porosity(&subs, cfd_name, mesh, &pts.points, &mut por, pcfg);
+    let (gas_mass_added, gas_energy_added) =
+        rescale_state_preserve_intrinsic(mesh, reg, &mut por, &scratch.eps_old, pcfg);
 
-    let n = mesh.n_cells_total();
-    rescale_state_preserve_intrinsic(reg, &mut por, &scratch.eps_old, n, pcfg);
-}
-
-/// Re-deposit `PorosityField` from the CFD sub-App's exported [`PeriPointSet`]
-/// weighting each parcel's intact bed volume by `(1 - ξ_i).clamp(0, 1)` from
-/// [`SubgridShieldsSinkField::progress`] (if registered), while preserving
-/// intrinsic gas state `U_intr = U_ε / ε` and leaving `PeriPointSet::points`
-/// (true parcel solid volume for drag/reaction) untouched.
-///
-/// Allocates temporary `eps_old` and `scaled_pts` buffers per call; prefer
-/// [`refresh_porosity_preserve_intrinsic_partial_erosion_with_scratch`] inside
-/// coupling loops.
-pub fn refresh_porosity_preserve_intrinsic_partial_erosion(parent: &App, pcfg: PorosityConfig) {
-    refresh_porosity_preserve_intrinsic_partial_erosion_in(parent, "cfd", pcfg);
-}
-
-/// Sub-App-name-parameterized variant of
-/// [`refresh_porosity_preserve_intrinsic_partial_erosion`].
-pub fn refresh_porosity_preserve_intrinsic_partial_erosion_in(
-    parent: &App,
-    cfd_name: &str,
-    pcfg: PorosityConfig,
-) {
-    let mut scratch = PorosityRefreshScratch::default();
-    refresh_porosity_preserve_intrinsic_partial_erosion_with_scratch_in(
-        parent,
-        cfd_name,
-        pcfg,
-        &mut scratch,
-    );
-}
-
-/// Scratch-reusing variant of
-/// [`refresh_porosity_preserve_intrinsic_partial_erosion`] that eliminates
-/// per-coupling-step `eps_old` and `scaled_pts` heap allocations.
-pub fn refresh_porosity_preserve_intrinsic_partial_erosion_with_scratch(
-    parent: &App,
-    pcfg: PorosityConfig,
-    scratch: &mut PorosityRefreshScratch,
-) {
-    refresh_porosity_preserve_intrinsic_partial_erosion_with_scratch_in(
-        parent, "cfd", pcfg, scratch,
-    );
-}
-
-/// Sub-App-name-parameterized variant of
-/// [`refresh_porosity_preserve_intrinsic_partial_erosion_with_scratch`].
-pub fn refresh_porosity_preserve_intrinsic_partial_erosion_with_scratch_in(
-    parent: &App,
-    cfd_name: &str,
-    pcfg: PorosityConfig,
-    scratch: &mut PorosityRefreshScratch,
-) {
-    let subs = parent
-        .get_resource_ref::<SubApps>()
-        .expect("parent App missing SubApps resource");
-    let cfd_sub = subs
-        .find(cfd_name)
-        .unwrap_or_else(|| panic!("sub-App '{cfd_name}' not found in SubApps"));
-    let mesh_c = cfd_sub
-        .resource_cell(TypeId::of::<UniformMesh>())
-        .expect("CFD sub-App missing UniformMesh")
-        .borrow();
-    let reg_c = cfd_sub
-        .resource_cell(TypeId::of::<FieldRegistry>())
-        .expect("CFD sub-App missing FieldRegistry")
-        .borrow();
-    let pts_c = cfd_sub
-        .resource_cell(TypeId::of::<PeriPointSet>())
-        .expect("CFD sub-App missing PeriPointSet")
-        .borrow();
-    let mesh = mesh_c
-        .downcast_ref::<UniformMesh>()
-        .expect("UniformMesh downcast failed");
-    let reg = reg_c
-        .downcast_ref::<FieldRegistry>()
-        .expect("FieldRegistry downcast failed");
-    let pts = pts_c
-        .downcast_ref::<PeriPointSet>()
-        .expect("PeriPointSet downcast failed");
-
-    let mut por = reg.expect_mut::<PorosityField>("PorosityField");
-    scratch.eps_old.clear();
-    scratch.eps_old.extend_from_slice(&por.eps);
-
-    if let Some(sink_cell) = cfd_sub.resource_cell(TypeId::of::<SubgridShieldsSinkField>()) {
-        let sink_b = sink_cell.borrow();
-        let sink = sink_b
-            .downcast_ref::<SubgridShieldsSinkField>()
-            .expect("SubgridShieldsSinkField downcast failed");
-        scratch.scaled_pts.clear();
-        scratch
-            .scaled_pts
-            .extend(pts.points.iter().enumerate().map(|(k, p)| {
-                let xi = sink.progress.get(k).copied().unwrap_or(0.0);
-                let intact = (1.0 - xi).clamp(0.0, 1.0);
-                PeriPoint {
-                    volume: p.volume * intact,
-                    ..*p
-                }
-            }));
-        deposit_porosity(&subs, cfd_name, mesh, &scratch.scaled_pts, &mut por, pcfg);
-    } else {
-        deposit_porosity(&subs, cfd_name, mesh, &pts.points, &mut por, pcfg);
+    let partial_erosion = cfd_sub
+        .resource_cell(TypeId::of::<SubgridShieldsSinkField>())
+        .is_some_and(|cell| {
+            cell.borrow()
+                .downcast_ref::<SubgridShieldsSinkField>()
+                .is_some_and(|sink| sink.parcel_volumes.is_some())
+        });
+    if partial_erosion {
+        if let Some(cell) = cfd_sub.resource_cell(TypeId::of::<PorosityRateTracker>()) {
+            let mut tracker_b = cell.borrow_mut();
+            let tracker = tracker_b
+                .downcast_mut::<PorosityRateTracker>()
+                .expect("PorosityRateTracker downcast failed");
+            if tracker.initialized {
+                tracker.eps_prev.clone_from(&por.eps);
+                tracker.eps_curr.clone_from(&por.eps);
+                tracker.step_dt = 0.0;
+            }
+        }
     }
 
-    let n = mesh.n_cells_total();
-    rescale_state_preserve_intrinsic(reg, &mut por, &scratch.eps_old, n, pcfg);
+    PorosityRefreshBalance {
+        solid_volume_added: owned_solid_volume(mesh, &por) - solid_before,
+        gas_mass_added,
+        gas_energy_added,
+    }
 }
 
 /// μ(I) granular SPH material parameters for [`build_sph_bed_app`].
@@ -669,6 +655,7 @@ mod tests {
     use cfd_state::ConsVar;
     use field_core::{FieldData, StructuredMesh, UniformMeshConfig};
     use grass_multi::MultiAppExt;
+    use super::super::intact_fraction;
     use peri_cfd::deposit::{BoundaryWrap, DepositionKernel};
 
     fn build_test_parent(cfd_name: &str, with_sink: bool, with_sst: bool, with_mask: bool) -> App {
@@ -775,17 +762,17 @@ mod tests {
                 .borrow_mut()
                 .downcast_mut::<PeriPointSet>()
                 .unwrap()
-                .points = points.to_vec();
-        }
-        if let Some(prog) = progress {
-            let sink_c = cfd_sub
-                .resource_cell(TypeId::of::<SubgridShieldsSinkField>())
-                .unwrap();
-            sink_c
-                .borrow_mut()
-                .downcast_mut::<SubgridShieldsSinkField>()
-                .unwrap()
-                .progress = prog.to_vec();
+                .points = points
+                .iter()
+                .enumerate()
+                .map(|(k, p)| {
+                    let xi = progress.and_then(|x| x.get(k)).copied().unwrap_or(0.0);
+                    PeriPoint {
+                        volume: p.volume * intact_fraction(xi),
+                        ..*p
+                    }
+                })
+                .collect();
         }
     }
 
@@ -880,12 +867,6 @@ mod tests {
         // values leak across refreshes.
         let mut scratch = PorosityRefreshScratch {
             eps_old: vec![99.0, -5.0, 0.123, 42.0, 7.0],
-            scaled_pts: vec![PeriPoint {
-                id: 9999,
-                pos: [0.01, 0.01, 0.01],
-                vel: [0.0; 3],
-                volume: 1.0,
-            }],
         };
 
         // Step 0: 16 points, progress shorter than points (tail defaults to xi = 0)
@@ -897,8 +878,8 @@ mod tests {
         set_points_and_progress(&app_alloc, "cfd", &pts0, Some(&prog0));
         set_points_and_progress(&app_scratch, "cfd", &pts0, Some(&prog0));
 
-        refresh_porosity_preserve_intrinsic_partial_erosion(&app_alloc, pcfg);
-        refresh_porosity_preserve_intrinsic_partial_erosion_with_scratch(
+        refresh_porosity_preserve_intrinsic(&app_alloc, pcfg);
+        refresh_porosity_preserve_intrinsic_with_scratch(
             &app_scratch,
             pcfg,
             &mut scratch,
@@ -907,9 +888,7 @@ mod tests {
 
         let cap_eps = scratch.eps_old.capacity();
         let ptr_eps = scratch.eps_old.as_ptr();
-        let cap_pts = scratch.scaled_pts.capacity();
-        let ptr_pts = scratch.scaled_pts.as_ptr();
-        assert!(cap_eps > 0 && cap_pts >= pts0.len());
+        assert!(cap_eps > 0);
 
         // Step 1: same point count, moved particles & evolved progress -> zero realloc.
         let pts1 = make_sample_points(16, 0.0017, 0.0009);
@@ -917,8 +896,8 @@ mod tests {
         set_points_and_progress(&app_alloc, "cfd", &pts1, Some(&prog1));
         set_points_and_progress(&app_scratch, "cfd", &pts1, Some(&prog1));
 
-        refresh_porosity_preserve_intrinsic_partial_erosion(&app_alloc, pcfg);
-        refresh_porosity_preserve_intrinsic_partial_erosion_with_scratch(
+        refresh_porosity_preserve_intrinsic(&app_alloc, pcfg);
+        refresh_porosity_preserve_intrinsic_with_scratch(
             &app_scratch,
             pcfg,
             &mut scratch,
@@ -926,8 +905,6 @@ mod tests {
         assert_cfd_state_bit_exact(&app_alloc, &app_scratch, "cfd", "step1");
         assert_eq!(scratch.eps_old.capacity(), cap_eps);
         assert_eq!(scratch.eps_old.as_ptr(), ptr_eps);
-        assert_eq!(scratch.scaled_pts.capacity(), cap_pts);
-        assert_eq!(scratch.scaled_pts.as_ptr(), ptr_pts);
 
         // Step 2: shrink point count (9 < 16) -> no stale tail points deposited, zero realloc.
         let pts2 = make_sample_points(9, 0.0031, 0.0014);
@@ -935,28 +912,24 @@ mod tests {
         set_points_and_progress(&app_alloc, "cfd", &pts2, Some(&prog2));
         set_points_and_progress(&app_scratch, "cfd", &pts2, Some(&prog2));
 
-        refresh_porosity_preserve_intrinsic_partial_erosion(&app_alloc, pcfg);
-        refresh_porosity_preserve_intrinsic_partial_erosion_with_scratch(
+        refresh_porosity_preserve_intrinsic(&app_alloc, pcfg);
+        refresh_porosity_preserve_intrinsic_with_scratch(
             &app_scratch,
             pcfg,
             &mut scratch,
         );
         assert_cfd_state_bit_exact(&app_alloc, &app_scratch, "cfd", "step2_shrink");
-        assert_eq!(scratch.scaled_pts.len(), pts2.len());
         assert_eq!(scratch.eps_old.capacity(), cap_eps);
         assert_eq!(scratch.eps_old.as_ptr(), ptr_eps);
-        assert_eq!(scratch.scaled_pts.capacity(), cap_pts);
-        assert_eq!(scratch.scaled_pts.as_ptr(), ptr_pts);
 
-        // Step 3: fully eroded (xi = 1.0 for all parcels) -> eps = 1.0, phi = 0.0 everywhere,
-        // and PeriPointSet::points true parcel volumes remain untouched.
+        // Step 3: fully eroded (xi = 1.0 for all parcels) -> eps = 1.0, phi = 0.0 everywhere.
         let pts3 = make_sample_points(14, 0.0005, 0.002);
         let prog3 = vec![1.0; 14];
         set_points_and_progress(&app_alloc, "cfd", &pts3, Some(&prog3));
         set_points_and_progress(&app_scratch, "cfd", &pts3, Some(&prog3));
 
-        refresh_porosity_preserve_intrinsic_partial_erosion(&app_alloc, pcfg);
-        refresh_porosity_preserve_intrinsic_partial_erosion_with_scratch(
+        refresh_porosity_preserve_intrinsic(&app_alloc, pcfg);
+        refresh_porosity_preserve_intrinsic_with_scratch(
             &app_scratch,
             pcfg,
             &mut scratch,
@@ -964,8 +937,6 @@ mod tests {
         assert_cfd_state_bit_exact(&app_alloc, &app_scratch, "cfd", "step3_full_erosion");
         assert_eq!(scratch.eps_old.capacity(), cap_eps);
         assert_eq!(scratch.eps_old.as_ptr(), ptr_eps);
-        assert_eq!(scratch.scaled_pts.capacity(), cap_pts);
-        assert_eq!(scratch.scaled_pts.as_ptr(), ptr_pts);
 
         let subs = app_scratch.get_resource_ref::<SubApps>().unwrap();
         let cfd = subs.find("cfd").unwrap();
@@ -975,11 +946,6 @@ mod tests {
         for c in 0..por.eps.len() {
             assert!((por.eps[c] - 1.0).abs() < 1e-15);
             assert!(por.phi[c].abs() < 1e-15);
-        }
-        let pts_c = cfd.resource_cell(TypeId::of::<PeriPointSet>()).unwrap().borrow();
-        let pts_after = pts_c.downcast_ref::<PeriPointSet>().unwrap();
-        for (a, b) in pts_after.points.iter().zip(pts3.iter()) {
-            assert_eq!(a.volume.to_bits(), b.volume.to_bits());
         }
     }
 
@@ -995,28 +961,24 @@ mod tests {
         let sub_name = "gas_cfd";
         let app_alloc = build_test_parent(sub_name, false, true, true);
         let app_scratch = build_test_parent(sub_name, false, true, true);
-        let mut scratch = PorosityRefreshScratch::with_capacity(64, 16);
+        let mut scratch = PorosityRefreshScratch::with_capacity(64);
 
         let pts0 = make_sample_points(12, 0.0, 0.0);
         set_points_and_progress(&app_alloc, sub_name, &pts0, None);
         set_points_and_progress(&app_scratch, sub_name, &pts0, None);
 
-        // Partial-erosion entrypoint without SubgridShieldsSinkField falls back to
-        // unscaled points and must match bit-exact.
-        refresh_porosity_preserve_intrinsic_partial_erosion_in(&app_alloc, sub_name, pcfg);
-        refresh_porosity_preserve_intrinsic_partial_erosion_with_scratch_in(
+        refresh_porosity_preserve_intrinsic_in(&app_alloc, sub_name, pcfg);
+        refresh_porosity_preserve_intrinsic_with_scratch_in(
             &app_scratch,
             sub_name,
             pcfg,
             &mut scratch,
         );
-        assert_cfd_state_bit_exact(&app_alloc, &app_scratch, sub_name, "no_sink_partial");
-        assert!(scratch.scaled_pts.is_empty());
+        assert_cfd_state_bit_exact(&app_alloc, &app_scratch, sub_name, "no_sink_first");
 
         let cap_eps = scratch.eps_old.capacity();
         let ptr_eps = scratch.eps_old.as_ptr();
 
-        // Standard (non-partial-erosion) scratch overload on custom sub-App name.
         let pts1 = make_sample_points(10, 0.0023, 0.0011);
         set_points_and_progress(&app_alloc, sub_name, &pts1, None);
         set_points_and_progress(&app_scratch, sub_name, &pts1, None);

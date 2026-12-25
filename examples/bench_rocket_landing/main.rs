@@ -24,7 +24,7 @@
 //! - Pass `--subgrid-shields` (optionally `--shields-one-way`, `--shields-rate-scale <f>`) to
 //!   enable the grain-scale Shields shear-stress erosion closure (`sph_cfd::volfrac::shields_erosion`).
 //! - Pass `--partial-porosity-erosion` (implies `--subgrid-shields`) to enable continuous
-//!   partial-parcel porosity erosion via `refresh_porosity_preserve_intrinsic_partial_erosion`
+//!   partial-parcel porosity erosion via `register_sph_partial_erosion`
 //!   and `CraterConfig::account_partial_erosion`, removing discrete parcel-layer incubation lag
 //!   while keeping SPH mass conservation bit-exact.
 //!
@@ -764,7 +764,9 @@ fn run_landing_simulation(cfg: &RocketArgs, two_way: bool, severed: bool) {
         None,
     );
     let mut sph = build_sph_lander_app(cfg, cfg.x_offset, [1, 1, 1], Z_PAD_INIT);
-    if shields_cfg.enabled {
+    if shields_cfg.enabled && shields_cfg.partial_porosity_erosion {
+        register_sph_partial_erosion(&mut sph);
+    } else if shields_cfg.enabled {
         register_sph_subgrid_erosion_data(&mut sph);
     }
     let mut parent = couple_sph_cfd_volfrac(sph, cfd, RHO_S, pcfg, 0, 0);
@@ -890,19 +892,11 @@ fn run_landing_simulation(cfg: &RocketArgs, two_way: bool, severed: bool) {
             sync_subgrid_shields_progress_to_cfd(&parent);
         }
         if k > 0 {
-            if shields_cfg.enabled && shields_cfg.partial_porosity_erosion {
-                refresh_porosity_preserve_intrinsic_partial_erosion_with_scratch(
-                    &parent,
-                    pcfg,
-                    &mut porosity_scratch,
-                );
-            } else {
-                refresh_porosity_preserve_intrinsic_with_scratch(
-                    &parent,
-                    pcfg,
-                    &mut porosity_scratch,
-                );
-            }
+            refresh_porosity_preserve_intrinsic_with_scratch(
+                &parent,
+                pcfg,
+                &mut porosity_scratch,
+            );
         }
 
         // Advance CFD (initial plume establishment at k=0, then refresh per coupling step)

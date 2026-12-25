@@ -16,7 +16,7 @@ use grass_app::prelude::*;
 use grass_multi::SubApps;
 use sph_core::prelude::{Atom, AtomDataRegistry, SphAtom};
 
-use super::SphSubgridErosionData;
+use super::{intact_fraction, SphSubgridErosionData};
 
 /// Configuration for 3-D SPH bed crater surface extraction and metrics.
 #[derive(Clone, Copy, Debug)]
@@ -234,7 +234,7 @@ fn extract_bed_surface(parent: &App, cfg: &CraterConfig) -> BedSurface {
                 let intact = erosion_opt
                     .as_ref()
                     .and_then(|e| e.progress.get(i).copied())
-                    .map(|xi| (1.0 - xi).clamp(0.0, 1.0))
+                    .map(intact_fraction)
                     .unwrap_or(1.0);
                 let vp = m * inv_rho_s * intact;
                 mass_free_kg += m;

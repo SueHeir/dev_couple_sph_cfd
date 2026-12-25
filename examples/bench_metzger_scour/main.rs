@@ -726,7 +726,9 @@ fn main() {
     }
 
     let mut sph = build_metzger_sph_bed_app(&cfg);
-    if cfg.subgrid_shields {
+    if shields_cfg.enabled && shields_cfg.partial_porosity_erosion {
+        register_sph_partial_erosion(&mut sph);
+    } else if cfg.subgrid_shields {
         register_sph_subgrid_erosion_data(&mut sph);
     }
     // cfd_substeps = 0 in parent schedule because we drive CFD via quasi-steady
@@ -846,19 +848,11 @@ fn main() {
         // porosity update so moving grains do not inject artificial Δp = -(Δε/ε) p_amb
         // pressure shocks into the low-permeability bed between steady refreshes.
         if k > 0 {
-            if shields_cfg.enabled && shields_cfg.partial_porosity_erosion {
-                refresh_porosity_preserve_intrinsic_partial_erosion_with_scratch(
-                    &parent,
-                    pcfg,
-                    &mut porosity_scratch,
-                );
-            } else {
-                refresh_porosity_preserve_intrinsic_with_scratch(
-                    &parent,
-                    pcfg,
-                    &mut porosity_scratch,
-                );
-            }
+            refresh_porosity_preserve_intrinsic_with_scratch(
+                &parent,
+                pcfg,
+                &mut porosity_scratch,
+            );
         }
 
         // Advance CFD to quasi-steady equilibrium for current crater geometry

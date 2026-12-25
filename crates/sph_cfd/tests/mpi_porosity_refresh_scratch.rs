@@ -1,8 +1,7 @@
 #![cfg(feature = "mpi-routing")]
 //! Multi-rank (1/2/4-rank) OpenMPI bit-exact parity test comparing the
 //! reusable [`PorosityRefreshScratch`] overloads against the allocating
-//! entrypoints (`refresh_porosity_preserve_intrinsic_partial_erosion[_in]` and
-//! `refresh_porosity_preserve_intrinsic[_in]`).
+//! entrypoints (`refresh_porosity_preserve_intrinsic[_in]`).
 //!
 //! Run on 1, 2, and 4 ranks:
 //!
@@ -24,11 +23,11 @@ use field_core::{
 use grass_app::prelude::*;
 use grass_multi::{MultiAppExt, SubApps};
 use sph_cfd::volfrac::{
-    refresh_porosity_preserve_intrinsic_in, refresh_porosity_preserve_intrinsic_partial_erosion,
-    refresh_porosity_preserve_intrinsic_partial_erosion_with_scratch,
+    intact_fraction, refresh_porosity_preserve_intrinsic, refresh_porosity_preserve_intrinsic_in,
+    refresh_porosity_preserve_intrinsic_with_scratch,
     refresh_porosity_preserve_intrinsic_with_scratch_in, BoundaryWrap, CommHandle,
     DepositionKernel, GlobalUniformGrid, MpiCouplingBuffers, PeriPoint, PeriPointSet,
-    PorosityConfig, PorosityField, PorosityPlugin, PorosityRefreshScratch, SubgridShieldsSinkField,
+    PorosityConfig, PorosityField, PorosityPlugin, PorosityRefreshScratch,
 };
 
 fn build_mpi_parent(
@@ -47,7 +46,6 @@ fn build_mpi_parent(
         )
         .add_plugins(PorosityPlugin::pure_gas());
     cfd_app.add_resource(PeriPointSet::default());
-    cfd_app.add_resource(SubgridShieldsSinkField::default());
     let mut mpi_bufs = MpiCouplingBuffers::default();
     mpi_bufs.set_global_grid(global.clone());
     cfd_app.add_resource(mpi_bufs);
@@ -212,17 +210,14 @@ fn set_local_points_and_progress(
             .borrow_mut()
             .downcast_mut::<PeriPointSet>()
             .unwrap()
-            .points = points.to_vec();
-    }
-    {
-        let sink_c = cfd
-            .resource_cell(TypeId::of::<SubgridShieldsSinkField>())
-            .unwrap();
-        sink_c
-            .borrow_mut()
-            .downcast_mut::<SubgridShieldsSinkField>()
-            .unwrap()
-            .progress = progress.to_vec();
+            .points = points
+            .iter()
+            .enumerate()
+            .map(|(k, p)| PeriPoint {
+                volume: p.volume * intact_fraction(progress.get(k).copied().unwrap_or(0.0)),
+                ..*p
+            })
+            .collect();
     }
 }
 
@@ -339,18 +334,10 @@ fn mpi_porosity_refresh_scratch_matches_allocating_bit_exact() {
         // Pre-seed scratch with stale data to verify clean overwrite on every rank.
         let mut scratch = PorosityRefreshScratch {
             eps_old: vec![-7.0, 123.4, 0.01],
-            scaled_pts: vec![PeriPoint {
-                id: 77777,
-                pos: [0.015, 0.015, 0.015],
-                vel: [0.0; 3],
-                volume: 1.0,
-            }],
         };
 
         let mut cap_eps = 0usize;
         let mut ptr_eps = std::ptr::null::<f64>();
-        let mut cap_pts = 0usize;
-        let mut ptr_pts = std::ptr::null::<PeriPoint>();
 
         // 4 coupling steps with moving parcels, varying partial-erosion progress,
         // and shrinking/re-growing parcel counts across ranks.
@@ -383,8 +370,8 @@ fn mpi_porosity_refresh_scratch_matches_allocating_bit_exact() {
             set_local_points_and_progress(&app_alloc, "cfd", local_pts, &local_prog);
             set_local_points_and_progress(&app_scratch, "cfd", local_pts, &local_prog);
 
-            refresh_porosity_preserve_intrinsic_partial_erosion(&app_alloc, pcfg);
-            refresh_porosity_preserve_intrinsic_partial_erosion_with_scratch(
+            refresh_porosity_preserve_intrinsic(&app_alloc, pcfg);
+            refresh_porosity_preserve_intrinsic_with_scratch(
                 &app_scratch,
                 pcfg,
                 &mut scratch,
@@ -396,20 +383,16 @@ fn mpi_porosity_refresh_scratch_matches_allocating_bit_exact() {
             if step == 0 {
                 cap_eps = scratch.eps_old.capacity();
                 ptr_eps = scratch.eps_old.as_ptr();
-                cap_pts = scratch.scaled_pts.capacity();
-                ptr_pts = scratch.scaled_pts.as_ptr();
                 assert!(cap_eps > 0);
             } else {
                 // Step 0 has the maximum global/local point count (64), so subsequent
-                // steps must not reallocate either scratch buffer.
+                // steps must not reallocate the scratch buffer.
                 assert_eq!(scratch.eps_old.capacity(), cap_eps, "{label}: eps_old realloc");
                 assert_eq!(scratch.eps_old.as_ptr(), ptr_eps, "{label}: eps_old ptr moved");
-                assert_eq!(scratch.scaled_pts.capacity(), cap_pts, "{label}: scaled_pts realloc");
-                assert_eq!(scratch.scaled_pts.as_ptr(), ptr_pts, "{label}: scaled_pts ptr moved");
             }
         }
 
-        // Also verify the non-partial-erosion `_in` scratch overload under MPI.
+        // Also verify the `_in` scratch overload under MPI.
         refresh_porosity_preserve_intrinsic_in(&app_alloc, "cfd", pcfg);
         refresh_porosity_preserve_intrinsic_with_scratch_in(&app_scratch, "cfd", pcfg, &mut scratch);
         let std_label = format!("{klabel}_standard_np{size}_r{rank}");
