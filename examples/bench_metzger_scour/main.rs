@@ -651,7 +651,10 @@ fn main() {
     if shields_cfg.enabled && shields_cfg.apply_cfd_reaction {
         cfd.add_plugins(SubgridShieldsSinkPlugin::new(shields_cfg));
     } else if shields_cfg.enabled && shields_cfg.partial_porosity_erosion {
-        cfd.add_resource(SubgridShieldsSinkField::default());
+        cfd.add_resource(SubgridShieldsSinkField {
+            release_eroded: shields_cfg.releases_eroded(),
+            ..Default::default()
+        });
     }
     cfd.add_plugins(QuasiSteadyAdvancePlugin::<UniformMesh>::new())
         .add_plugins(SolverPlugin::<UniformMesh>::new(SolverConfig {

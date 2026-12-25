@@ -186,10 +186,10 @@ pub struct SubgridShieldsConfig {
     ///   grain-scale saltation momentum rate `F_salt = ṁ_ero (u_salt d̂ - v_p)`
     ///   with exact equal-and-opposite `-F_salt` deposited into `CfdState.rhs`
     ///   (preserving exact Newton's 3rd law and `∫_0^1 F_salt dt = m_p Δv`).
-    /// - Fully eroded parcels (`ξ_i >= 1`) whose intact porosity volume is
-    ///   already zero exert zero Shields force and zero CFD momentum sink
-    ///   (resetting `ξ_i -> 0` only once swept into dilute airborne motion
-    ///   `ε > eps_surf_max && |v| > 0.2 m/s`).
+    /// - Fully eroded parcels (`ξ_i >= 1`) have no bed left to erode, so `F_salt` ends.
+    ///   Their loose grains feel granular drag on the whole parcel volume, with the
+    ///   equal-and-opposite sink on the gas, until they are swept into dilute airborne
+    ///   motion (`ε > eps_surf_max && |v| > 0.2 m/s`) and `ξ_i -> 0`.
     ///
     /// Default: `false` (preserves prior `F_salt + F_detach` behavior).
     pub decouple_pinned_detach_sink: bool,
@@ -224,6 +224,13 @@ impl Default for SubgridShieldsConfig {
             partial_porosity_erosion: false,
             decouple_pinned_detach_sink: false,
         }
+    }
+}
+
+impl SubgridShieldsConfig {
+    /// Whether fully eroded parcels move under granular drag instead of `F_detach`.
+    pub fn releases_eroded(&self) -> bool {
+        self.partial_porosity_erosion && self.decouple_pinned_detach_sink
     }
 }
 
@@ -285,6 +292,8 @@ pub struct SubgridShieldsSinkField {
     /// Full parcel volumes aligned with `PeriPointSet::points`, or `None` when the
     /// points already carry them.
     pub parcel_volumes: Option<Vec<f64>>,
+    /// Let granular drag act on the whole volume of fully eroded parcels.
+    pub release_eroded: bool,
     /// Entrainment force `F_ero` \[N\] from the latest RK stage.
     pub stage_forces: Vec<[f64; 3]>,
     /// Stage-weighted entrainment force `F_ero` \[N\] accumulated across RK stages.
@@ -306,6 +315,7 @@ impl Default for SubgridShieldsSinkField {
         Self {
             progress: Vec::new(),
             parcel_volumes: None,
+            release_eroded: false,
             stage_forces: Vec::new(),
             step_forces: Vec::new(),
             last_diag: SubgridShieldsDiagnostics::default(),
@@ -719,7 +729,7 @@ pub fn evaluate_subgrid_shields_erosion(
     compute_porosity_gradient(mesh, porosity, &mut scratch.grad_eps);
 
     let mut min_tau_cr = f64::INFINITY;
-    let decouple_detach = cfg.partial_porosity_erosion && cfg.decouple_pinned_detach_sink;
+    let decouple_detach = cfg.releases_eroded();
 
     for (idx, p) in points.iter().enumerate() {
         let sx = axis_stencil(
@@ -801,10 +811,7 @@ pub fn evaluate_subgrid_shields_erosion(
             continue;
         }
 
-        // Decoupled pinned-detach sink: once a parcel's intact sub-grid thickness
-        // is fully eroded (`ξ_i >= 1`), it must not continue injecting `-F_detach`
-        // (or double-counted `-F_salt`) into the coarse wall-jet cell over newly
-        // exposed lower layers (`ξ_j < 1`).
+        // Released grains (`ξ_i >= 1`) exchange momentum through granular drag only.
         if decouple_detach && xi_cur >= 1.0 {
             continue;
         }
@@ -1100,7 +1107,7 @@ fn compute_parcel_shields_reaction_force(
     if tau_b <= tau_cr || u_t_mag <= 1e-12 {
         return (tau_b, tau_cr, None);
     }
-    if cfg.partial_porosity_erosion && cfg.decouple_pinned_detach_sink && xi >= 1.0 {
+    if cfg.releases_eroded() && xi >= 1.0 {
         return (tau_b, tau_cr, None);
     }
 
@@ -1242,7 +1249,7 @@ pub fn assemble_subgrid_shields_sink_global_with_dt(
 
     let use_pi = point_implicit && dt > 0.0;
     let mut min_tau_cr = f64::INFINITY;
-    let decouple_detach = cfg.partial_porosity_erosion && cfg.decouple_pinned_detach_sink;
+    let decouple_detach = cfg.releases_eroded();
 
     for (idx, p) in points.iter().enumerate() {
         let xi = progress.get(idx).copied().unwrap_or(0.0);
@@ -1928,7 +1935,7 @@ pub fn assemble_subgrid_shields_sink_mpi_with_dt(
     scratch.cand_normals.clear();
     scratch.cand_ref_points.clear();
 
-    let decouple_detach = cfg.partial_porosity_erosion && cfg.decouple_pinned_detach_sink;
+    let decouple_detach = cfg.releases_eroded();
 
     for (k, p) in local_points.iter().enumerate() {
         let xi = local_progress.get(k).copied().unwrap_or(0.0);
@@ -2517,6 +2524,7 @@ impl Plugin for SubgridShieldsSinkPlugin {
             stage_weights: self.stage_weights,
             include_work: self.include_work,
             point_implicit: self.point_implicit,
+            release_eroded: self.config.releases_eroded(),
             ..SubgridShieldsSinkField::default()
         });
         #[cfg(feature = "mpi-routing")]
@@ -2706,6 +2714,18 @@ pub fn apply_subgrid_shields_step(
 
     let sink_cell = cfd_sub.resource_cell(TypeId::of::<SubgridShieldsSinkField>());
     let use_rk_sink_forces = cfg.apply_cfd_reaction && sink_cell.is_some();
+    if cfg.partial_porosity_erosion {
+        let releases = sink_cell.is_some_and(|cell| {
+            cell.borrow()
+                .downcast_ref::<SubgridShieldsSinkField>()
+                .is_some_and(|sink| sink.release_eroded)
+        });
+        assert_eq!(
+            cfg.releases_eroded(),
+            releases,
+            "decouple_pinned_detach_sink and SubgridShieldsSinkField::release_eroded must agree"
+        );
+    }
 
     let mut state = reg.expect_mut::<CfdState>("CfdState");
     let por = reg.expect::<PorosityField>("PorosityField");

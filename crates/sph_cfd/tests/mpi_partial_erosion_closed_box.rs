@@ -526,6 +526,72 @@ fn shields_force_acts_on_the_whole_parcel(comm: &CommHandle) {
     );
 }
 
+fn fully_eroded_parcels_are_carried_by_drag(comm: &CommHandle) {
+    let cfg = SubgridShieldsConfig {
+        partial_porosity_erosion: true,
+        decouple_pinned_detach_sink: true,
+        parcel_spacing: 0.005,
+        ..Default::default()
+    };
+    let mut parent = build_parent(
+        comm,
+        Case {
+            law: GranularDragLaw::DiFelice { diameter: 3.0e-4 },
+            gas_u: 50.0,
+            shields: Some(cfg),
+            ..Case::new(Driver::Transient)
+        },
+    );
+    inspect_subapp_resource(&parent, "sph", |atoms: &Atom| {
+        inspect_subapp_resource(&parent, "sph", |reg: &AtomDataRegistry| {
+            let mut col = reg.get_mut::<SphSubgridErosionData>().unwrap();
+            for i in 0..atoms.nlocal() as usize {
+                col.progress[i] = if atoms.pos[i][2] > 0.035 { 1.0 } else { 0.4 };
+            }
+        });
+    });
+    parent.run();
+    refresh_porosity_preserve_intrinsic(&parent, PCFG);
+    let start = gas(comm, &parent).momentum_x;
+    tick(&mut parent, "cfd", 3);
+    let lost = start - gas(comm, &parent).momentum_x;
+    parent.run();
+    apply_subgrid_shields_step(
+        &mut parent,
+        &cfg,
+        EXCHANGE_DT,
+        &mut SubgridShieldsScratch::default(),
+    );
+
+    let (mut given, mut weakest, mut eroded) = (0.0, f64::INFINITY, 0.0);
+    inspect_subapp_resource(&parent, "sph", |atoms: &Atom| {
+        inspect_subapp_resource(&parent, "sph", |reg: &AtomDataRegistry| {
+            let sph = reg.expect::<SphAtom>("SphAtom");
+            let force = reg.expect::<SphVolFracForceData>("SphVolFracForceData");
+            let progress = reg.expect::<SphSubgridErosionData>("SphSubgridErosionData");
+            for i in 0..atoms.nlocal() as usize {
+                given += force.force[i][0] * EXCHANGE_DT;
+                if progress.progress[i] >= 1.0 {
+                    eroded += 1.0;
+                    weakest = f64::min(weakest, force.force[i][0] / sph.particle_mass[i]);
+                }
+            }
+        });
+    });
+    let (given, weakest) = (comm.all_reduce_sum(given), comm.all_reduce_min(weakest));
+    let eroded = comm.all_reduce_sum(eroded);
+    if comm.is_root() {
+        println!(
+            "np={} {eroded} eroded parcels: weakest drag {weakest:.6e} m/s2, \
+             gas lost {lost:.12e}, parcels given {given:.12e}",
+            comm.size()
+        );
+    }
+    assert!(eroded > 0.0);
+    assert!(weakest > 9.81, "an eroded parcel is not carried: {weakest:e} m/s2");
+    assert_close("impulse given to the parcels", given, lost, 1e-9);
+}
+
 #[test]
 fn partial_erosion_is_consistent_in_a_closed_box() {
     let comm = CommHandle::new();
@@ -536,5 +602,6 @@ fn partial_erosion_is_consistent_in_a_closed_box() {
     flow_sees_the_eroded_bed(&comm);
     restart_keeps_the_eroded_bed(&comm);
     shields_force_acts_on_the_whole_parcel(&comm);
+    fully_eroded_parcels_are_carried_by_drag(&comm);
     comm.finalize();
 }

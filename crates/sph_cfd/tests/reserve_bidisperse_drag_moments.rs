@@ -64,6 +64,7 @@ fn exchange(gas_x: f64, parcels: &[(f64, f64, f64)]) -> (Vec<f64>, ConsVar) {
         &PointGranularDrag {
             laws,
             default_law: GranularDragLaw::Zero,
+            ..Default::default()
         },
         PorosityConfig {
             kernel: DepositionKernel::Trilinear,

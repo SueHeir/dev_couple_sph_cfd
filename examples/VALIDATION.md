@@ -1015,3 +1015,10 @@ Size of the effect, one before/after pair per gravity (half-window `32×16×36`,
 The Lunar–Earth exponent from these rates moves from `-1.087` to `-1.152`. That shift (`-0.065`) is larger than the `0.024` margin by which Gate 4 passed, so the PASS cannot be assumed to survive. Part of the difference may be sensitivity of the avalanching bed to any small change; that was not separated.
 
 **To restore a verdict:** re-run the affected cases with the fixed code, regenerate the summaries and plots, and remove the withdrawal marks.
+
+## Addendum (2026-12-25): force on fully eroded parcels with `--decouple-fdetach-sink`
+
+- **Defect:** once the gas saw only the intact volume, a parcel at `ξ >= 1` got no gas force at all with this flag, and could stay pinned. It affects no standing result: every run with the flag is already withdrawn.
+- **Rule now:** such a parcel is loose grains, so granular drag acts on its whole volume, with the equal and opposite sink (and work) on the gas. `F_salt` ends because no bed mass is left to erode. The parcel gets no `-V_p ∇p`: that force is balanced in the gas through `ε`, and loose grains displace no gas in this model.
+- **Test:** `mpi_partial_erosion_closed_box`, one gas step at `50 m/s` over a bed whose top layer is fully eroded. Before, the drag on every eroded parcel was `0`; now the weakest is `1.8e3 m/s²`. Impulse lost by the gas and given to the parcels agrees to `1e-9` or better on 1, 2 and 4 ranks.
+- **Not covered:** the hindrance factor uses the local `ε`, which ignores the loose grains themselves. No crater run was repeated with this rule.

@@ -387,6 +387,8 @@ pub struct PointGranularDrag {
     pub laws: Vec<GranularDragLaw>,
     /// Fallback law when `laws` is empty or shorter than `PeriPointSet::points`.
     pub default_law: GranularDragLaw,
+    /// Solid volume that feels drag, per point, where it differs from the exported volume.
+    pub volumes: Option<Vec<f64>>,
 }
 
 impl PointGranularDrag {
@@ -395,6 +397,7 @@ impl PointGranularDrag {
         Self {
             laws: Vec::new(),
             default_law: law,
+            volumes: None,
         }
     }
 
@@ -402,6 +405,12 @@ impl PointGranularDrag {
     #[inline]
     pub fn law_for(&self, idx: usize) -> GranularDragLaw {
         self.laws.get(idx).copied().unwrap_or(self.default_law)
+    }
+
+    /// Solid volume that feels drag for point `idx` with exported volume `exported`.
+    #[inline]
+    pub fn volume_for(&self, idx: usize, exported: f64) -> f64 {
+        self.volumes.as_ref().map_or(exported, |v| v[idx])
     }
 }
 
@@ -630,8 +639,9 @@ pub fn assemble_granular_exchange_global_with_dt(
     // `ε` is clamped at `eps_min`.
     let phi_drag = if use_point_implicit {
         let mut buf = vec![0.0f64; state.rhs.len()];
-        for p in points {
-            if p.volume <= 0.0 {
+        for (idx, p) in points.iter().enumerate() {
+            let volume = drag_laws.volume_for(idx, p.volume);
+            if volume <= 0.0 {
                 continue;
             }
             let sx = axis_stencil(
@@ -676,7 +686,7 @@ pub fn assemble_granular_exchange_global_with_dt(
                         let lk = gk - offset[2];
                         let w = wxy * wz;
                         let c = mesh.idx_raw(li + ng, lj + ng, lk + ng);
-                        buf[c] += w * p.volume / mesh.cell_volume(c);
+                        buf[c] += w * volume / mesh.cell_volume(c);
                     }
                 }
             }
@@ -781,6 +791,7 @@ pub fn assemble_granular_exchange_global_with_dt(
         }
 
         let law = drag_laws.law_for(idx);
+        let volume = drag_laws.volume_for(idx, p.volume);
         let eps_c = eps.clamp(1e-6, 1.0);
         let fault_scale = if drag_cfg.corrupt_eps_power {
             1.0 / eps_c
@@ -814,7 +825,7 @@ pub fn assemble_granular_exchange_global_with_dt(
                     drag_cfg.corrupt_eps_power,
                 );
                 let bop = law.beta_over_phi(eps_c, rho, drag_cfg.viscosity, w_new) * fault_scale;
-                let coeff = p.volume * bop * (w_new / w_pred);
+                let coeff = volume * bop * (w_new / w_pred);
                 [
                     coeff * u_rel_pred[0],
                     coeff * u_rel_pred[1],
@@ -826,7 +837,7 @@ pub fn assemble_granular_exchange_global_with_dt(
             let rel_speed =
                 (u_rel[0] * u_rel[0] + u_rel[1] * u_rel[1] + u_rel[2] * u_rel[2]).sqrt();
             let bop = law.beta_over_phi(eps_c, rho, drag_cfg.viscosity, rel_speed) * fault_scale;
-            let coeff = p.volume * bop;
+            let coeff = volume * bop;
             [coeff * u_rel[0], coeff * u_rel[1], coeff * u_rel[2]]
         };
 
@@ -971,6 +982,7 @@ pub struct GranularExchangeScratch {
     routed_closure_flat: Vec<f64>,
     drag_rhs_scratch: Vec<[f64; 4]>,
     phi_drag_scratch: Vec<f64>,
+    routed_volumes: Vec<f64>,
     stage_forces_scratch: Vec<PointForce>,
 }
 
@@ -1050,8 +1062,16 @@ pub fn assemble_granular_exchange_mpi_with_dt(
     if use_point_implicit {
         scratch.phi_drag_scratch.resize(state.rhs.len(), 0.0);
         scratch.phi_drag_scratch.fill(0.0);
-        for p in mpi_bufs.routed_points() {
-            if p.volume <= 0.0 {
+        if let Some(volumes) = &drag_laws.volumes {
+            scratch.routed_volumes.resize(n_routed, 0.0);
+            mpi_bufs.forward_exchange_closure(comm, 1, volumes, &mut scratch.routed_volumes);
+        }
+        for (idx, p) in mpi_bufs.routed_points().iter().enumerate() {
+            let volume = match drag_laws.volumes {
+                Some(_) => scratch.routed_volumes[idx],
+                None => p.volume,
+            };
+            if volume <= 0.0 {
                 continue;
             }
             let sx = axis_stencil(
@@ -1096,7 +1116,7 @@ pub fn assemble_granular_exchange_mpi_with_dt(
                         let lk = gk - offset[2];
                         let w = wxy * wz;
                         let c = mesh.idx_raw(li + ng, lj + ng, lk + ng);
-                        scratch.phi_drag_scratch[c] += w * p.volume / mesh.cell_volume(c);
+                        scratch.phi_drag_scratch[c] += w * volume / mesh.cell_volume(c);
                     }
                 }
             }
@@ -1222,6 +1242,7 @@ pub fn assemble_granular_exchange_mpi_with_dt(
         }
 
         let law = drag_laws.law_for(k);
+        let volume = drag_laws.volume_for(k, p.volume);
         let eps_c = eps.clamp(1e-6, 1.0);
         let fault_scale = if drag_cfg.corrupt_eps_power {
             1.0 / eps_c
@@ -1252,7 +1273,7 @@ pub fn assemble_granular_exchange_mpi_with_dt(
                     drag_cfg.corrupt_eps_power,
                 );
                 let bop = law.beta_over_phi(eps_c, rho, drag_cfg.viscosity, w_new) * fault_scale;
-                let coeff = p.volume * bop * (w_new / w_pred);
+                let coeff = volume * bop * (w_new / w_pred);
                 [
                     coeff * u_rel_pred[0],
                     coeff * u_rel_pred[1],
@@ -1264,7 +1285,7 @@ pub fn assemble_granular_exchange_mpi_with_dt(
             let rel_speed =
                 (u_rel[0] * u_rel[0] + u_rel[1] * u_rel[1] + u_rel[2] * u_rel[2]).sqrt();
             let bop = law.beta_over_phi(eps_c, rho, drag_cfg.viscosity, rel_speed) * fault_scale;
-            let coeff = p.volume * bop;
+            let coeff = volume * bop;
             [coeff * u_rel[0], coeff * u_rel[1], coeff * u_rel[2]]
         };
 
@@ -1657,11 +1678,17 @@ pub fn export_sph_points(
 
 /// Parent `Export` system under partial erosion: write each free parcel's full solid
 /// volume and erosion progress into [`SubgridShieldsSinkField`], in `PeriPointSet` order.
+///
+/// With [`SubgridShieldsSinkField::release_eroded`], a parcel at `ξ >= 1` is loose grains:
+/// all of its volume feels drag. It displaces no gas, so it gets no `-V ∇p`, whose
+/// reaction reaches the gas only through `ε`.
 pub fn export_parcel_erosion(
     atoms: MultiRes<Atom, SphNs>,
     reg: MultiRes<AtomDataRegistry, SphNs>,
     spec: MultiRes<SphVolFracSpec, SphNs>,
     mut sink: MultiResMut<SubgridShieldsSinkField, CfdNs>,
+    #[cfg(not(feature = "mpi-routing"))] mut drag: MultiResMut<PointGranularDrag, CfdNs>,
+    #[cfg(feature = "mpi-routing")] mut drag: MultiResMut<GranularDragMpiRuntime, CfdNs>,
 ) {
     let erosion = reg.expect::<SphSubgridErosionData>("export_parcel_erosion");
     let mut volumes = sink.parcel_volumes.take().unwrap_or_default();
@@ -1670,6 +1697,22 @@ pub fn export_parcel_erosion(
     for_each_free_parcel(&atoms, &reg, spec.rho_s, false, |i, p| {
         volumes.push(p.volume);
         sink.progress.push(erosion.progress[i]);
+    });
+    #[cfg(not(feature = "mpi-routing"))]
+    let laws = &mut *drag;
+    #[cfg(feature = "mpi-routing")]
+    let laws = &mut drag.laws;
+    laws.volumes = sink.release_eroded.then(|| {
+        let mut feels_drag = laws.volumes.take().unwrap_or_default();
+        feels_drag.clear();
+        feels_drag.extend(volumes.iter().zip(&sink.progress).map(|(&volume, &xi)| {
+            if xi >= 1.0 {
+                volume
+            } else {
+                volume * intact_fraction(xi)
+            }
+        }));
+        feels_drag
     });
     sink.parcel_volumes = Some(volumes);
 }
@@ -1918,12 +1961,21 @@ pub fn couple_sph_cfd_volfrac(
             cfd_app.add_resource(MpiCouplingBuffers::default());
         }
     }
-    if partial_erosion
-        && cfd_app
+    if partial_erosion {
+        if cfd_app
             .get_resource_ref::<SubgridShieldsSinkField>()
             .is_none()
-    {
-        cfd_app.add_resource(SubgridShieldsSinkField::default());
+        {
+            cfd_app.add_resource(SubgridShieldsSinkField::default());
+        }
+        #[cfg(not(feature = "mpi-routing"))]
+        if cfd_app.get_resource_ref::<PointGranularDrag>().is_none() {
+            cfd_app.add_resource(PointGranularDrag::default());
+        }
+        #[cfg(feature = "mpi-routing")]
+        if cfd_app.get_resource_ref::<GranularDragMpiRuntime>().is_none() {
+            cfd_app.add_resource(GranularDragMpiRuntime::default());
+        }
     }
     cfd_app.add_update_system(deposit_points_system, MeshScheduleSet::PreHalo);
     cfd_app.add_update_system(interpolate_gas_system, MeshScheduleSet::Output);
