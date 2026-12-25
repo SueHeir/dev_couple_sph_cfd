@@ -165,7 +165,7 @@ fn unequal_intervals_stop() {
 fn unequal_intervals_run_without_a_force_or_with_consent() {
     build(GranularDragLaw::Zero, 3, 2, CFD_DT).run();
     let mut parent = build(DRAG, 3, 2, CFD_DT);
-    allow_unequal_exchange_intervals(&mut parent);
+    allow_unequal_exchange_intervals(&mut parent, "one gas step, two equal SPH steps");
     parent.run();
 }
 

@@ -71,7 +71,7 @@ pub mod prelude {
         sonic_nozzle_bc_system, subgrid_shields_sink_system, sync_subgrid_shields_progress_to_cfd,
         volume_averaged_turb_cfl_clamp_system, volume_averaged_turb_viscous_system,
         BudgetSourceTracker, CompressibleNozzleState, CoupledMassInventory, CraterConfig,
-        CraterMetrics, ExchangeInterval, FloorZGuardConfig, FloorZGuardPlugin, GranularDragConfig,
+        CraterMetrics, ExchangeClock, ExchangeInterval, FloorZGuardConfig, FloorZGuardPlugin, GranularDragConfig,
         GranularDragLaw, GranularDragPlugin, HydrostaticDamping, HydrostaticSettleConfig,
         HydrostaticSettleStats, PipeJetNozzleBc, PipeJetNozzleConfig, PipeJetNozzlePlugin,
         PointGranularDrag, PorosityRefreshBalance, PorosityRefreshScratch, RunArgs,

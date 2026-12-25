@@ -1044,3 +1044,48 @@ Largest difference before against after, `x86_64-linux`, `t = 0–0.30 s` (befor
 | Total pad force | none | `0.001 N` of `27.3 N` |
 
 The part after touchdown was not compared.
+
+## Addendum (2026-12-25): time covered per exchange in the hand-driven loops
+
+Four drivers tick the gas and the SPH bed themselves, so the exchange-interval check cannot see them. Each holds the force of its last gas step on the parcels for a whole exchange, while the gas integrates far less time. **This is meant as a quasi-steady shortcut, but the shipped step counts are too small for it.** No physics, default or verdict changed here; each driver now declares the mismatch and prints the measured intervals as `EXCHANGE` lines.
+
+| Driver | Gas per exchange | SPH per exchange | SPH/gas | Gas before the bed is released | Kind of gas advance |
+|---|---|---|---|---|---|
+| `bench_metzger_scour` | `0.21 ms` pseudo-time (cap 20 steps) | `5.00 ms` | `24` | `140` steps, about `1.5 ms` | quasi-steady solver with a convergence check that the cap usually cuts off |
+| `bench_stubbs_sonic` | `0.078 ms` (cap 24 steps) | `4.98 ms` | `64` | `160` steps, about `0.5 ms` | same, without preconditioning |
+| `bench_rocket_landing`, Stage A and B | `0.126 ms` (25 steps) | `5.10 ms` | `41` | `100` steps, about `0.5 ms` | fixed step count, no convergence check |
+| `bench_psi_fluidized_landing`, plume cases | `0.125 ms` (25 steps) | `5.10 ms` | `41` | `90` steps, about `0.5 ms` | fixed step count, no convergence check |
+
+Default grids, first `0.05 s`, `x86_64-linux`. The gas step follows the CFL limit, so it shrinks on finer grids.
+
+- **Impulse and energy:** the parcels receive about `24`, `64` and `41` times the momentum, and drag work, that the integrated gas loses. Forces are equal and opposite at every stage, but coupled impulse and energy budgets of these runs do not close. SPH mass is unaffected. The budget modes use equal intervals and do close.
+- **When the shortcut is right:** the force per unit time is correct once the gas has settled for the current crater. The jet supplies the missing momentum. That needs the jet to reach the bed, and the pressure in the bed to settle, before the parcels move.
+- **What goes wrong:** the start-up is shorter than the jet's flight to the bed, so the jet arrives late on the SPH clock. In the recorded Stubbs runs at `8.5 g/s`, crater onset (`1 cm³`) moves with stand-off as `0.14, 0.215, 0.295, 0.37, 0.415 s` for `25, 40, 55, 70, 80 D`: that is the jet crossing the gap in slowed time, not cratering physics.
+- **SPH clock:** the step count per exchange is rounded, but the driver adds `5.00 ms`. The bed therefore runs `2 %` fast against the lander path and the time axis in the rocket and PSI drivers (`17 × 0.3 ms`), and `0.4 %` slow in Stubbs (`83 × 0.06 ms`).
+
+Effect of giving the gas more steps, with everything else unchanged:
+
+| Case | Quantity | Shipped | Longer start-up only | More steps per exchange |
+|---|---|---|---|---|
+| Stubbs, `8.5 g/s`, `55 D` | onset of `1 cm³` [s] | `0.295` | `0.010` (1600) | `0.015` (up to 1500) |
+| | depth at `0.10 s` [cm] | `0` | `4.9` | `5.9` |
+| | volume at `0.15 s` [cm³] | `0` | `199` | `271` |
+| Stubbs, `8.5 g/s`, `80 D` | depth at `0.10 s` [cm] | `0` | `4.1` (2400) | not run |
+| Metzger, Lunar, `sp = 4 mm` | onset of `0.1 cm³` [s] | `0.090` | `0.020` (600) | `0.030` (up to 200) |
+| | volume at `0.25 s` [cm³] | `5.5` | `6.5` | `8.0` |
+| Rocket Stage A, `18×18×27` | depth at `0.05 s` [cm] | `0.53` | `4.4` (1100) | `3.6` (400) |
+| | depth at `0.10 s` [cm] | `6.1` | `10.8` | `10.5` (400), `10.2` (100) |
+| | depth at `0.20 s` [cm] | `14.2` | not reached | `17.7` (100) |
+| PSI plume, `18×18×24`, `sp = 3.6 cm` | depth at `0.05 s` [cm] | `1.2` | not run | `3.3` (200) |
+| | depth at `0.10 s` [cm] | `6.8` | not run | `10.5` (200) |
+
+**Judgement.** The method is reasonable; the start-up is a mistake in all four drivers. In Metzger and the landers the per-exchange count matters as well. Recorded crater depths, onset times and growth rates carry this lag, so any verdict that uses early depth or a rate fitted from `t = 0` needs a re-run with a settled gas start before it is relied on:
+
+- `bench_stubbs_sonic` Gates 2–5, including the passing sub-bands and the early-depth ordering with stand-off.
+- `bench_metzger_scour` Gates 1–5.
+- `bench_rocket_landing` Gate 2, and Gate 3, where a fixed count gives finer grids less gas time.
+- `bench_psi_fluidized_landing` Gates 2 and 3, and its CFD resolution check for the same reason.
+
+They are not withdrawn here. **Limits:** one short run per setting, coarse lander grids, no run past touchdown, and the counts with more steps were not themselves shown to be converged.
+
+Other coupled drivers: `bench_vf_umf_fluidization`, `bench_vf_wall_jet_shields` and both budget modes use one gas step per equal SPH step, and the interval check enforces it. `bench_vf_momentum_conservation` and Gate B of `bench_vf_mpi_coupled_drag` move the parcels with the gas step itself. Gate C of `bench_vf_mpi_coupled_drag` already declares its `5.9×` mismatch. The remaining drivers keep the bed fixed or have no gas force.

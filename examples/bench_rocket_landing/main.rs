@@ -680,8 +680,8 @@ fn build_cfd_app(
 }
 
 /// Set CFD `SolverState.time` to `t_sim` (for active_window nozzle cut-off timing) and
-/// tick CFD `n_steps` full RK3 steps (3 sub-ticks per RK3 step).
-fn advance_cfd_steps(parent: &mut App, t_sim: f64, n_steps: usize) {
+/// tick CFD `n_steps` full RK3 steps (3 sub-ticks per RK3 step). Returns the gas time advanced.
+fn advance_cfd_steps(parent: &mut App, t_sim: f64, n_steps: usize) -> f64 {
     let cell = parent.get_mut_resource(TypeId::of::<SubApps>()).unwrap();
     let mut gd = cell.borrow_mut();
     let subs = gd.downcast_mut::<SubApps>().unwrap();
@@ -697,6 +697,12 @@ fn advance_cfd_steps(parent: &mut App, t_sim: f64, n_steps: usize) {
     for _ in 0..(n_steps * 3) {
         subs.tick("cfd");
     }
+    let cfd_sub = subs.find("cfd").expect("cfd");
+    let s_c = cfd_sub
+        .resource_cell(TypeId::of::<SolverState>())
+        .unwrap()
+        .borrow();
+    s_c.downcast_ref::<SolverState>().unwrap().time - t_sim
 }
 
 // ─── Stage A / Stage B / Severed Main Driver ─────────────────────────────────
@@ -853,6 +859,15 @@ fn run_landing_simulation(cfg: &RocketArgs, two_way: bool, severed: bool) {
         shields_cfg.partial_porosity_erosion, m0.n_free, z0_bed
     );
 
+    allow_unequal_exchange_intervals(
+        &mut parent,
+        &format!(
+            "{} CFL-limited gas steps per {:.1e} s of SPH; the gas has not settled, so the crater lags",
+            cfg.cfd_substeps,
+            sph_per_couple as f64 * cfg.dt_sph
+        ),
+    );
+    let mut clock = ExchangeClock::default();
     let mut min_rho_all = f64::INFINITY;
     let mut min_p_all = f64::INFINITY;
     let mut min_t_all = f64::INFINITY;
@@ -901,7 +916,10 @@ fn run_landing_simulation(cfg: &RocketArgs, two_way: bool, severed: bool) {
         } else {
             cfg.cfd_substeps
         };
-        advance_cfd_steps(&mut parent, t_sim, n_cfd);
+        let gas_time = advance_cfd_steps(&mut parent, t_sim, n_cfd);
+        if k > 0 {
+            clock.record(gas_time, sph_per_couple as f64 * cfg.dt_sph);
+        }
 
         // Import CFD interphase forces -> SPH
         parent.run();
@@ -1034,6 +1052,7 @@ fn run_landing_simulation(cfg: &RocketArgs, two_way: bool, severed: bool) {
         t_sim += cfg.couple_dt;
     }
 
+    println!("EXCHANGE mean: {clock}");
     let m_end = measure_crater(&parent, z0_bed, &crater_cfg);
     println!(
         "DONE mode={} tag={} t_end={:.3}s d_final={:.3}cm R_final={:.3}cm V_final={:.1}cm3 d_pre_td={:.3}cm Fpad_max={:.1}N min_rho={:.3e} min_p={:.2} min_T={:.2} max_merr={:.3e} wall={:.1}s",

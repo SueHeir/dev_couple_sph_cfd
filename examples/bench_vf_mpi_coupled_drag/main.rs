@@ -868,9 +868,11 @@ fn run_active_fluidize_mpi_case(
     };
 
     let mut parent = couple_sph_cfd_volfrac(sph, cfd, RHO_S, pcfg, 3, sph_substeps);
-    // This gate tests rank invariance, not impulse balance: the CFL-limited gas step is
-    // shorter than the SPH interval.
-    allow_unequal_exchange_intervals(&mut parent);
+    allow_unequal_exchange_intervals(
+        &mut parent,
+        "one CFL-limited gas step, shorter than the SPH interval; this gate tests rank \
+         invariance, not impulse balance",
+    );
 
     // Pre-deposit porosity across ranks so U_ε = ε U_intr is identical across 1/2/4/8 ranks.
     let local_init_pts = {

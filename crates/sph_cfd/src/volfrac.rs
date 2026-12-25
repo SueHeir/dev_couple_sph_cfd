@@ -1803,14 +1803,78 @@ pub struct ExchangeInterval {
 }
 
 /// Accept exchanges whose CFD and SPH intervals differ, giving up impulse balance.
-pub fn allow_unequal_exchange_intervals(parent: &mut App) {
+///
+/// Loops that tick the sub-Apps by hand must call this too, because
+/// [`check_exchange_interval`] cannot see them. Prints `basis`, which states what each
+/// side advances per exchange.
+pub fn allow_unequal_exchange_intervals(parent: &mut App, basis: &str) {
     parent
         .get_mut_resource(TypeId::of::<ExchangeInterval>())
-        .expect("the parent App does not schedule both CFD and SPH ticks")
+        .expect("the parent App was not built by couple_sph_cfd_volfrac")
         .borrow_mut()
         .downcast_mut::<ExchangeInterval>()
         .unwrap()
         .allow_unequal = true;
+    if is_root_rank(parent) {
+        println!("EXCHANGE unequal gas and SPH intervals, impulse not balanced: {basis}");
+    }
+}
+
+#[cfg(not(feature = "mpi-routing"))]
+fn is_root_rank(_parent: &App) -> bool {
+    true
+}
+
+#[cfg(feature = "mpi-routing")]
+fn is_root_rank(parent: &App) -> bool {
+    let Some(subs) = parent.get_resource_ref::<SubApps>() else {
+        return true;
+    };
+    let Some(cfd) = subs.find("cfd") else {
+        return true;
+    };
+    let Some(cell) = cfd.resource_cell(TypeId::of::<CommResource>()) else {
+        return true;
+    };
+    let comm = cell.borrow();
+    comm.downcast_ref::<CommResource>()
+        .is_none_or(|comm| comm.rank() == 0)
+}
+
+/// Time each side of a hand-driven loop has advanced since the first exchange.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct ExchangeClock {
+    /// Exchanges recorded.
+    pub exchanges: usize,
+    /// Gas time integrated \[s\], not the solver clock, which a driver may reset.
+    pub gas: f64,
+    /// SPH time integrated \[s\].
+    pub sph: f64,
+}
+
+impl ExchangeClock {
+    /// Add one exchange and print the intervals of the first one.
+    pub fn record(&mut self, gas: f64, sph: f64) {
+        self.exchanges += 1;
+        self.gas += gas;
+        self.sph += sph;
+        if self.exchanges == 1 {
+            println!("EXCHANGE first: {self}");
+        }
+    }
+}
+
+impl std::fmt::Display for ExchangeClock {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let n = self.exchanges.max(1) as f64;
+        write!(
+            f,
+            "gas {:.3e} s and SPH {:.3e} s per exchange (SPH/gas = {:.1})",
+            self.gas / n,
+            self.sph / n,
+            self.sph / self.gas
+        )
+    }
 }
 
 fn begin_exchange_interval(world: Multi, mut interval: ResMut<ExchangeInterval>) {
@@ -1922,6 +1986,12 @@ pub(crate) fn register_sph_force_column(sph_app: &mut App) {
 ///
 /// With both substep counts nonzero, each exchange must be one whole CFD step lasting
 /// as long as the SPH ticks; see [`check_exchange_interval`].
+///
+/// With a zero count the caller ticks that side, and nothing here compares the
+/// intervals. The imported force is the average over the last CFD step only. If the SPH
+/// side holds it for longer than the gas lost momentum to it, the coupled impulse and
+/// energy do not balance, and results are only valid where the gas is quasi-steady.
+/// Such a driver must call [`allow_unequal_exchange_intervals`].
 pub fn couple_sph_cfd_volfrac(
     mut sph_app: App,
     mut cfd_app: App,
@@ -1988,11 +2058,11 @@ pub fn couple_sph_cfd_volfrac(
     if partial_erosion {
         parent.add_update_system(export_parcel_erosion, VolFracCouplePhase::Export);
     }
+    parent.add_resource(ExchangeInterval {
+        sph_substeps,
+        ..Default::default()
+    });
     if cfd_substeps > 0 && sph_substeps > 0 {
-        parent.add_resource(ExchangeInterval {
-            sph_substeps,
-            ..Default::default()
-        });
         parent.add_update_system(begin_exchange_interval, VolFracCouplePhase::Export);
         parent.add_update_system(check_exchange_interval, VolFracCouplePhase::Import);
     }

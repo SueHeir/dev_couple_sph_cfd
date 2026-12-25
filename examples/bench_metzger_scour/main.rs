@@ -830,6 +830,15 @@ fn main() {
         n_couples, sph_per_couple
     );
 
+    let sph_interval = sph_per_couple as f64 * cfg.common.dt_sph;
+    allow_unequal_exchange_intervals(
+        &mut parent,
+        &format!(
+            "up to {} low-Mach pseudo-time gas steps per {:.1e} s of SPH; a short start-up delays the crater",
+            cfg.common.cfd_substeps, sph_interval
+        ),
+    );
+    let mut clock = ExchangeClock::default();
     let mut t_sim = 0.0;
     for k in 0..=n_couples {
         if t_wall0.elapsed().as_secs_f64() > cfg.common.max_secs {
@@ -862,6 +871,9 @@ fn main() {
             let subs = gd.downcast_mut::<SubApps>().unwrap();
             advance_subapp_quasi_steady(subs, "cfd", cfg.common.couple_dt, qcfg)
         };
+        if k > 0 {
+            clock.record(report.pseudo_time_elapsed, sph_interval);
+        }
 
         // Import CFD forces -> SPH
         parent.run();
@@ -974,6 +986,7 @@ fn main() {
         t_sim += cfg.common.couple_dt;
     }
 
+    println!("EXCHANGE mean: {clock}");
     let m_end = measure_crater(&parent, z0_bed, &crater_cfg);
     let rel_mass_err = (m_end.mass_free_kg - m_init).abs() / m_init.max(1e-30);
     println!(

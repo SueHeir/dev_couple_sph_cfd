@@ -715,7 +715,8 @@ fn build_cfd_app(
     cfd
 }
 
-fn advance_cfd_steps(parent: &mut App, t_sim: f64, n_steps: usize) {
+/// Tick `n_steps` RK3 steps from time `t_sim` and return the gas time advanced.
+fn advance_cfd_steps(parent: &mut App, t_sim: f64, n_steps: usize) -> f64 {
     let cell = parent.get_mut_resource(TypeId::of::<SubApps>()).unwrap();
     let mut gd = cell.borrow_mut();
     let subs = gd.downcast_mut::<SubApps>().unwrap();
@@ -731,6 +732,12 @@ fn advance_cfd_steps(parent: &mut App, t_sim: f64, n_steps: usize) {
     for _ in 0..(n_steps * 3) {
         subs.tick("cfd");
     }
+    let cfd_sub = subs.find("cfd").expect("cfd");
+    let s_c = cfd_sub
+        .resource_cell(TypeId::of::<SolverState>())
+        .unwrap()
+        .borrow();
+    s_c.downcast_ref::<SolverState>().unwrap().time - t_sim
 }
 
 // ─── Main Landing Simulation Driver (Cases A, B, C, D) ──────────────────────
@@ -914,6 +921,17 @@ fn run_landing_case(cfg: &FluidizedArgs, case: LandingCase) {
     let mut t_sim = t_start;
     let mut two_way_engaged = prefluidized;
 
+    if plume_enabled {
+        allow_unequal_exchange_intervals(
+            &mut parent,
+            &format!(
+                "{} CFL-limited gas steps per {:.1e} s of SPH; the gas has not settled, so the crater lags",
+                cfg.cfd_substeps,
+                sph_per_couple as f64 * cfg.dt_sph
+            ),
+        );
+    }
+    let mut clock = ExchangeClock::default();
     let mut min_rho_all = f64::INFINITY;
     let mut min_p_all = f64::INFINITY;
     let mut min_t_all = f64::INFINITY;
@@ -976,7 +994,10 @@ fn run_landing_case(cfg: &FluidizedArgs, case: LandingCase) {
             } else {
                 cfg.cfd_substeps
             };
-            advance_cfd_steps(&mut parent, t_sim, n_cfd);
+            let gas_time = advance_cfd_steps(&mut parent, t_sim, n_cfd);
+            if k > 0 {
+                clock.record(gas_time, sph_per_couple as f64 * cfg.dt_sph);
+            }
             parent.run();
         }
 
@@ -1134,6 +1155,9 @@ fn run_landing_case(cfg: &FluidizedArgs, case: LandingCase) {
         t_sim += cfg.couple_dt;
     }
 
+    if plume_enabled {
+        println!("EXCHANGE mean: {clock}");
+    }
     let theta_tip_deg = R_PAD.atan2(H_CM_ABOVE_PAD).to_degrees();
     let tip_margin = (1.0 - max_abs_theta_deg / theta_tip_deg).max(0.0);
     println!(

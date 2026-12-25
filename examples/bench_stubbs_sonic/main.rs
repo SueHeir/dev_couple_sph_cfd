@@ -678,6 +678,15 @@ fn main() {
     );
 
     let mut porosity_scratch = PorosityRefreshScratch::default();
+    let sph_interval = sph_per_couple as f64 * cfg.common.dt_sph;
+    allow_unequal_exchange_intervals(
+        &mut parent,
+        &format!(
+            "up to {} CFL-limited gas steps per {:.1e} s of SPH; a short start-up delays the crater",
+            cfg.common.cfd_substeps, sph_interval
+        ),
+    );
+    let mut clock = ExchangeClock::default();
     let mut t_sim = 0.0;
     for k in 0..=n_couples {
         if t_wall0.elapsed().as_secs_f64() > cfg.common.max_secs {
@@ -705,6 +714,9 @@ fn main() {
             let subs = gd.downcast_mut::<SubApps>().unwrap();
             advance_subapp_quasi_steady(subs, "cfd", cfg.common.couple_dt, qcfg)
         };
+        if k > 0 {
+            clock.record(report.pseudo_time_elapsed, sph_interval);
+        }
 
         // Import CFD forces -> SPH
         parent.run();
@@ -771,6 +783,7 @@ fn main() {
         t_sim += cfg.common.couple_dt;
     }
 
+    println!("EXCHANGE mean: {clock}");
     let m_end = measure_crater(&parent, z0_bed, &crater_cfg);
     if let Some(p) = cfg.profile_csv.as_ref() {
         if let Some(par) = p.parent() {
