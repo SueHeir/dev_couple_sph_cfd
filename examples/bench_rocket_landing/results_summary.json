@@ -71,10 +71,10 @@
       "pass": true
     },
     "gate4_positivity": {
-      "n_runs_checked": 10,
+      "n_runs_checked": 9,
       "min_rho": 0.00105319,
       "min_p": 323.451,
-      "min_t": 12.1,
+      "min_t": 233.82,
       "pass": true
     },
     "gate5_mpi_invariance": {

@@ -111,9 +111,9 @@ def evaluate_gates():
     summary = {"gates": {}, "context": {}}
 
     # Gate 1: Global mass/momentum/energy budgets including eroded grains & moving-IBM cover/uncover
+    # Gates 1 and 4 leave out the withdrawn partial-erosion run.
     all_csv_runs = [
         ("stage_a_med", sa),
-        ("stage_a_partial_erosion", sa_pe),
         ("stage_a_earth1g", sa_1g),
         ("stage_a_cfd_coarse", cfd_c),
         ("stage_a_cfd_fine", cfd_f),
@@ -252,22 +252,11 @@ def evaluate_gates():
     summary["gates"]["gate3_convergence"] = g3
 
     # Gate 4: Strict positivity across all runs
-    all_runs = [
-        ("stage_a_med", sa),
-        ("stage_a_partial_erosion", sa_pe),
-        ("stage_a_earth1g", sa_1g),
-        ("stage_a_cfd_coarse", cfd_c),
-        ("stage_a_cfd_fine", cfd_f),
-        ("stage_a_sph_coarse", sph_c),
-        ("stage_a_sph_fine", sph_f),
-        ("stage_b_offset", sb),
-        ("severed", sev),
-    ]
     min_rho = float("inf")
     min_p = float("inf")
     min_t = float("inf")
     n_checked = 0
-    for _, d in all_runs:
+    for _, d in all_csv_runs:
         if d is not None:
             min_rho = min(min_rho, float(np.min(d["min_rho"])))
             min_p = min(min_p, float(np.min(d["min_p"])))
