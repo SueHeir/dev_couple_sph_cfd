@@ -8,7 +8,7 @@ use sph_core::prelude::{Atom, AtomDataRegistry, SphAtom};
 
 fn measure(half_window: bool, dep_cut_spacing_frac: f64) -> CraterMetrics {
     let mut atoms = Atom::new();
-    let mut registry = AtomDataRegistry::new();
+    let registry = AtomDataRegistry::new();
     let mut running_total = 0;
     for sign in [1.0, -1.0] {
         if half_window && sign < 0.0 {
@@ -19,7 +19,7 @@ fn measure(half_window: bool, dep_cut_spacing_frac: f64) -> CraterMetrics {
                 for level in 0..10 - depth {
                     let i = atoms.nlocal() as usize;
                     running_total += 1;
-                    ParticleStore::new(&mut atoms, &mut registry)
+                    ParticleStore::new(&mut atoms, &registry)
                         .push_default_local(running_total)
                         .expect("insert local bed parcel");
                     atoms.pos[i] = [x, sign * y, f64::from(level) + 0.5];

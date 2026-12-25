@@ -3180,13 +3180,13 @@ mod tests {
                 rhs_mom[1] += vol * rhs.rho_v;
                 rhs_mom[2] += vol * rhs.rho_w;
             }
-            for d in 0..3 {
-                let err = (rhs_mom[d] + diag.total_sph_force[d]).abs();
+            for (d, rhs) in rhs_mom.iter().enumerate() {
+                let err = (rhs + diag.total_sph_force[d]).abs();
                 let scale = diag.total_sph_force[d].abs().max(1e-12);
                 assert!(
                     err / scale < 1e-13,
                     "momentum mismatch dim {d}: rhs={:.6e} sph={:.6e} err={:.3e}",
-                    rhs_mom[d],
+                    rhs,
                     diag.total_sph_force[d],
                     err
                 );
@@ -3360,13 +3360,13 @@ mod tests {
                 "stiff point-implicit sink reversed x-momentum in cell {c}: {rho_u_next:.3e}"
             );
         }
-        for d in 0..3 {
-            let err = (rhs_mom[d] + diag.total_sph_force[d]).abs();
+        for (d, rhs) in rhs_mom.iter().enumerate() {
+            let err = (rhs + diag.total_sph_force[d]).abs();
             let scale = diag.total_sph_force[d].abs().max(1e-12);
             assert!(
                 err / scale < 1e-13,
                 "RK sink Newton-3rd mismatch dim {d}: rhs={:.6e} sph={:.6e} err={:.3e}",
-                rhs_mom[d],
+                rhs,
                 diag.total_sph_force[d],
                 err
             );
@@ -3762,13 +3762,13 @@ mod tests {
                 rhs_mom[1] += vol * rhs.rho_v;
                 rhs_mom[2] += vol * rhs.rho_w;
             }
-            for d in 0..3 {
-                let err = (rhs_mom[d] + diag_p.total_sph_force[d]).abs();
+            for (d, rhs) in rhs_mom.iter().enumerate() {
+                let err = (rhs + diag_p.total_sph_force[d]).abs();
                 let scale = diag_p.total_sph_force[d].abs().max(1e-12);
                 assert!(
                     err / scale < 1e-13,
                     "xi={xi_init} dim {d}: RK sink Newton-3rd mismatch rhs={:.6e} sph={:.6e} err={:.3e}",
-                    rhs_mom[d],
+                    rhs,
                     diag_p.total_sph_force[d],
                     err
                 );
@@ -3959,8 +3959,8 @@ mod tests {
             rhs_mom[1] += vol * rhs.rho_v;
             rhs_mom[2] += vol * rhs.rho_w;
         }
-        for d in 0..3 {
-            let err = (rhs_mom[d] + diag_d.total_sph_force[d]).abs();
+        for (d, rhs) in rhs_mom.iter().enumerate() {
+            let err = (rhs + diag_d.total_sph_force[d]).abs();
             let scale = diag_d.total_sph_force[d].abs().max(1e-12);
             assert!(
                 err / scale < 1e-13,

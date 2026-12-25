@@ -193,7 +193,7 @@ fn rescale_state_preserve_intrinsic(
     let mask_opt = reg.get::<SolidMask>();
     let (mut mass_added, mut energy_added) = (0.0, 0.0);
 
-    for c in 0..n {
+    for (c, old) in eps_old.iter().enumerate().take(n) {
         if let Some(ref mask) = mask_opt {
             if mask.solid[c] {
                 por.eps[c] = 1.0;
@@ -201,7 +201,7 @@ fn rescale_state_preserve_intrinsic(
                 continue;
             }
         }
-        let eo = eps_old[c].clamp(pcfg.eps_min, 1.0);
+        let eo = old.clamp(pcfg.eps_min, 1.0);
         let en = por.eps[c].clamp(pcfg.eps_min, 1.0);
         let before = state.u[c];
         state.u[c] = before * (en / eo);
@@ -213,13 +213,13 @@ fn rescale_state_preserve_intrinsic(
     }
 
     if let Some(mut sst) = reg.get_mut::<SstState>() {
-        for c in 0..n {
+        for (c, old) in eps_old.iter().enumerate().take(n) {
             if let Some(ref mask) = mask_opt {
                 if mask.solid[c] {
                     continue;
                 }
             }
-            let eo = eps_old[c].clamp(pcfg.eps_min, 1.0);
+            let eo = old.clamp(pcfg.eps_min, 1.0);
             let en = por.eps[c].clamp(pcfg.eps_min, 1.0);
             sst.q[c] = sst.q[c] * (en / eo);
         }

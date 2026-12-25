@@ -8,7 +8,7 @@ const CASES: [(&str, Beta, f64, f64); 2] = [
 ];
 
 fn simpson(end: f64, panels: u32, f: impl Fn(f64) -> f64) -> f64 {
-    assert!(panels > 0 && panels % 2 == 0);
+    assert!(panels > 0 && panels.is_multiple_of(2));
     let h = end / f64::from(panels);
     let mut sum = f(0.0) + f(end);
     for i in 1..panels {

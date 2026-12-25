@@ -645,8 +645,8 @@ fn run_momentum_mpi_case(
             for (&idx, f) in forces.0.iter().zip(forces.1.iter()) {
                 let m = masses[idx];
                 let tot = f.total();
-                for d in 0..3 {
-                    atoms.vel[idx][d] += tot[d] * dt_cfd / m;
+                for (d, force) in tot.iter().enumerate() {
+                    atoms.vel[idx][d] += force * dt_cfd / m;
                     atoms.pos[idx][d] =
                         (atoms.pos[idx][d] + atoms.vel[idx][d] * dt_cfd).rem_euclid(0.04);
                 }

@@ -9,6 +9,9 @@ on:
 env:
   CARGO_TERM_COLOR: always
   CARGO_NET_GIT_FETCH_WITH_CLI: "true"
+  # Allow more ranks than cores: the first name is read by OpenMPI 4, the second by OpenMPI 5.
+  OMPI_MCA_rmaps_base_oversubscribe: "1"
+  PRTE_MCA_rmaps_default_mapping_policy: ":oversubscribe"
 
 jobs:
   coupling:
@@ -21,6 +24,8 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libopenmpi-dev openmpi-bin
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
       - uses: Swatinem/rust-cache@v2
       - name: Reject private and sibling-only dependencies
         run: |
@@ -34,9 +39,17 @@ jobs:
       - name: Check CI validation manifest
         run: python3 examples/ci_validation.py --list
       - name: Same-binary local and 3+2 MPI example
-        env:
-          OMPI_MCA_rmaps_base_oversubscribe: "1"
         run: |
           cargo run --example routed_sph_cfd --features mpi-routing
           cargo build --example routed_sph_cfd --features mpi-routing
-          timeout 60 mpirun --oversubscribe -np 5 target/debug/examples/routed_sph_cfd
+          timeout 60 mpirun -np 5 target/debug/examples/routed_sph_cfd
+      - name: Closed-box erosion and porosity refresh on 1, 2 and 4 ranks
+        run: |
+          set -euo pipefail
+          test_args=(-p sph_cfd --features mpi-routing --test mpi_partial_erosion_closed_box)
+          cargo test "${test_args[@]}" --no-run
+          bin=$(cargo test "${test_args[@]}" --no-run --message-format=json \
+            | jq -r 'select(.target.name? == "mpi_partial_erosion_closed_box") | .executable // empty')
+          for np in 1 2 4; do
+            timeout 300 mpirun -np "$np" "$bin" --nocapture
+          done

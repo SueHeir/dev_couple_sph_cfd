@@ -25,7 +25,7 @@ fn low_re_gap_has_a_positive_minimum_among_sampled_slips() {
 fn terminal_slips_straddle_the_gidaspow_switch() {
     let a = 0.8_f64;
     let b = f64::from_bits(a.to_bits() + 1);
-    for (eps, expected) in [(a, 2000.0), (b, 3851.726_942_382_231_3)] {
+    for (eps, expected) in [(a, 2000.0), (b, 3_851.726_942_382_231_3)] {
         let residual = |u: f64| u * beta(eps, u) - 7_075_000.0;
         let (mut lo, mut hi) = (1500.0, 5000.0);
         assert!(residual(lo) < 0.0 && residual(hi) > 0.0, "eps={eps}");

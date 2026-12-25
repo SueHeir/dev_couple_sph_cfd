@@ -7,9 +7,9 @@ use sph_core::prelude::{Atom, AtomDataRegistry, SphAtom};
 fn bed(parcels: &[(f64, f64, f64)]) -> App {
     let mut sph_app = App::new();
     let mut atoms = Atom::new();
-    let mut reg = AtomDataRegistry::new();
+    let reg = AtomDataRegistry::new();
     for (i, &(x, z, _)) in parcels.iter().enumerate() {
-        ParticleStore::new(&mut atoms, &mut reg)
+        ParticleStore::new(&mut atoms, &reg)
             .push_default_local((i + 1) as u64)
             .expect("insert local parcel");
         atoms.pos[i] = [x, 0.0, z];

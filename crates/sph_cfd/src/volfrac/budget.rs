@@ -125,16 +125,16 @@ impl BudgetSourceTracker {
         let has_deps_dt = por.deps_dt.len() >= n_total;
         let mut pg_mom = [0.0; 3];
         let mut comp_w = 0.0;
-        for c in 0..n_total {
+        for (c, ge) in grad_eps.iter().enumerate() {
             if !mesh.is_local_cell(c) || mask.is_some_and(|m| m.solid[c]) {
                 continue;
             }
             let vol = mesh.cell_volume(c);
             let u_intr = state.u[c] * (1.0 / por.eps[c]);
             let p = eos.pressure(&u_intr);
-            pg_mom[0] += vol * p * grad_eps[c][0];
-            pg_mom[1] += vol * p * grad_eps[c][1];
-            pg_mom[2] += vol * p * grad_eps[c][2];
+            pg_mom[0] += vol * p * ge[0];
+            pg_mom[1] += vol * p * ge[1];
+            pg_mom[2] += vol * p * ge[2];
             if has_deps_dt {
                 comp_w -= vol * p * por.deps_dt[c];
             }
@@ -145,8 +145,8 @@ impl BudgetSourceTracker {
             drag_w -= f.drag[0] * pt.vel[0] + f.drag[1] * pt.vel[1] + f.drag[2] * pt.vel[2];
         }
 
-        for d in 0..3 {
-            self.p_gradeps_mom[d] += w_dt * pg_mom[d];
+        for (d, pg) in pg_mom.iter().enumerate() {
+            self.p_gradeps_mom[d] += w_dt * pg;
             self.drag_mom_sink[d] += w_dt * iff.total_cfd_drag_sink[d];
         }
         self.drag_work_sink += w_dt * drag_w;
