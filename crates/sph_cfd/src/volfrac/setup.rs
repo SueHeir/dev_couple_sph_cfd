@@ -34,7 +34,7 @@ use super::{deposit_solid_fraction_mpi, GlobalUniformGrid, MpiCouplingBuffers};
 use super::{
     deposit_solid_fraction, for_each_free_parcel, inspect_subapp_resource, read_subapp_resource,
     PeriPoint, PeriPointSet, PorosityConfig, PorosityField, PorosityRateTracker, SphPartialErosion,
-    SphVolFracSpec, SubgridShieldsSinkField,
+    SphVolFracSpec,
 };
 
 /// Reusable buffer for allocation-free porosity refreshes.
@@ -337,8 +337,8 @@ pub fn refresh_porosity_preserve_intrinsic_with_scratch(
 /// Sub-App-name-parameterized variant of
 /// [`refresh_porosity_preserve_intrinsic_with_scratch`].
 ///
-/// Under partial erosion the rescale already accounts for the whole porosity change,
-/// so the [`PorosityRateTracker`] is rebased and adds no `-p ∂ε/∂t` work for it.
+/// The rescale already accounts for the whole porosity change, so the
+/// [`PorosityRateTracker`] is rebased and adds no `-p ∂ε/∂t` work for it.
 pub fn refresh_porosity_preserve_intrinsic_with_scratch_in(
     parent: &App,
     cfd_name: &str,
@@ -381,24 +381,15 @@ pub fn refresh_porosity_preserve_intrinsic_with_scratch_in(
     let (gas_mass_added, gas_energy_added) =
         rescale_state_preserve_intrinsic(mesh, reg, &mut por, &scratch.eps_old, pcfg);
 
-    let partial_erosion = cfd_sub
-        .resource_cell(TypeId::of::<SubgridShieldsSinkField>())
-        .is_some_and(|cell| {
-            cell.borrow()
-                .downcast_ref::<SubgridShieldsSinkField>()
-                .is_some_and(|sink| sink.parcel_volumes.is_some())
-        });
-    if partial_erosion {
-        if let Some(cell) = cfd_sub.resource_cell(TypeId::of::<PorosityRateTracker>()) {
-            let mut tracker_b = cell.borrow_mut();
-            let tracker = tracker_b
-                .downcast_mut::<PorosityRateTracker>()
-                .expect("PorosityRateTracker downcast failed");
-            if tracker.initialized {
-                tracker.eps_prev.clone_from(&por.eps);
-                tracker.eps_curr.clone_from(&por.eps);
-                tracker.step_dt = 0.0;
-            }
+    if let Some(cell) = cfd_sub.resource_cell(TypeId::of::<PorosityRateTracker>()) {
+        let mut tracker_b = cell.borrow_mut();
+        let tracker = tracker_b
+            .downcast_mut::<PorosityRateTracker>()
+            .expect("PorosityRateTracker downcast failed");
+        if tracker.initialized {
+            tracker.eps_prev.clone_from(&por.eps);
+            tracker.eps_curr.clone_from(&por.eps);
+            tracker.step_dt = 0.0;
         }
     }
 
@@ -648,7 +639,7 @@ where
 
 #[cfg(test)]
 mod tests {
-    use super::super::intact_fraction;
+    use super::super::{intact_fraction, SubgridShieldsSinkField};
     use super::*;
     use cfd_state::ConsVar;
     use field_core::{FieldData, StructuredMesh, UniformMeshConfig};

@@ -1022,3 +1022,24 @@ The Lunar–Earth exponent from these rates moves from `-1.087` to `-1.152`. Tha
 - **Rule now:** such a parcel is loose grains, so granular drag acts on its whole volume, with the equal and opposite sink (and work) on the gas. `F_salt` ends because no bed mass is left to erode. The parcel gets no `-V_p ∇p`: that force is balanced in the gas through `ε`, and loose grains displace no gas in this model.
 - **Test:** `mpi_partial_erosion_closed_box`, one gas step at `50 m/s` over a bed whose top layer is fully eroded. Before, the drag on every eroded parcel was `0`; now the weakest is `1.8e3 m/s²`. Impulse lost by the gas and given to the parcels agrees to `1e-9` or better on 1, 2 and 4 ranks.
 - **Not covered:** the hindrance factor uses the local `ε`, which ignores the loose grains themselves. No crater run was repeated with this rule.
+
+## Addendum (2026-12-25): porosity refresh no longer counted twice in transient runs
+
+- **Defect:** a porosity refresh rescales the gas to the new `ε`. In transient drivers with a moving bed, the next gas step then applied `-p ∂ε/∂t` for the same change. The earlier fix covered only `--partial-porosity-erosion`; now every refresh rebases the rate tracker.
+- **Test:** `mpi_partial_erosion_closed_box`, erosion off, gas at rest at `101,325 Pa`, bed moved by `0.5 mm` per exchange. Before, the first exchange gave `100,166–102,575 Pa`; now pressure holds to `1e-9` relative on 1, 2 and 4 ranks, with both the transient and the quasi-steady driver.
+- **Recorded runs that contain it:** `bench_rocket_landing` Stage A and Stage B, and the plume cases of `bench_psi_fluidized_landing`. **They predate this fix and are not withdrawn**, because the effect is in the last printed digits. The driver resets the gas clock every exchange, so the change is spread over about `4.9 ms` but acts for one gas step of about `5 µs`.
+- **Not affected:** `bench_metzger_scour` and `bench_stubbs_sonic` hold the rate at zero (identical CSVs over `0.10 s`, wall time aside), and drivers without a refresh.
+
+Largest difference before against after, `x86_64-linux`, `t = 0–0.30 s` (before touchdown), over 61 rows:
+
+| Quantity | Rocket Stage A (`24×24×36`, `sp = 3.6 cm`) | PSI plume (`24×24×32`, `sp = 3.6 cm`) |
+|---|---|---|
+| Crater depth | `1e-6 m` of `0.240 m` | `1e-6 m` of `0.260 m` |
+| Crater volume | `1.4e-8 m³` of `0.0129 m³` | `1.2e-8 m³` of `0.0137 m³` |
+| Crater radius, eroded count | none | none |
+| Minimum gas pressure | `0.002 Pa` | `0.003 Pa` |
+| Minimum gas density | `1.3e-7 kg/m³` | `1.1e-7 kg/m³` |
+| Gas temperature | `0.08 K` (maximum) | `0.01 K` (minimum) |
+| Total pad force | none | `0.001 N` of `27.3 N` |
+
+The part after touchdown was not compared.

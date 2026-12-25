@@ -122,6 +122,8 @@ past $t_{\text{td}} = 0.600\text{ s}$]) and **`mini-2`**
 
 > **WITHDRAWN (2026-12-25), pending a re-run.** Every run marked WITHDRAWN here used `--partial-porosity-erosion`, which deposited the full bed again on each CFD stage: the gas never saw the eroded bed, and exchanges added gas mass and pressure. Numbers are kept as a record only and support no verdict. Reason and scope: [`VALIDATION.md`](../VALIDATION.md#withdrawal-2026-12-25-partial-porosity-erosion-results).
 
+> **Recorded before the 2026-12-25 porosity-rate fix.** The Stage A and Stage B runs counted each porosity refresh a second time as a rate. Over a repeated `0.30 s` the fix changes depth by `1e-6 m` and gas pressure by `0.002 Pa`, so the results stand. Details: [`VALIDATION.md`](../VALIDATION.md#addendum-2026-12-25-porosity-refresh-no-longer-counted-twice-in-transient-runs).
+
 ### Mission-Scale Context (Context Only — Never Pass/Fail)
 
 From the coordinator's verified PSI literature brief (`psi_crater_benchmarks_brief_2026-12-07.md`):

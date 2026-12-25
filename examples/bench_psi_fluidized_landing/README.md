@@ -81,6 +81,8 @@ fine SPH baseline `sp = 3.0 cm` (24,064 particles, 20,800 free).
 
 - **Overall verdict:** **4 / 4 PASS** (zero relaxed pass bands: sub-cell area-preserving circular nozzle flux weighting in `MovingNozzle` and primary cases at `sp = 3.0 cm` eliminated symmetric pitch drift (`2.47° → 0.00°`, **Gate 3 PASS**) and cut CFD grid sensitivity **11.5×** (`29.09% → 2.54%`, monotonic `[6.77, 8.14, 8.35] cm`, **resolution PASS**); adding a reflective `z_low` floor guard (`FloorZGuardConfig` / `enforce_floor_z_guard` at `z_min = -H_BED - 1.0 * sp` in `PostInitialIntegration`) eliminated the 1-particle coarse-SPH (`sp = 4.5 cm`) floor leak on deep craters (`d = 35.78 cm` on the `40 cm` bed), achieving bit-exact **`0.000e0`** SPH mass conservation across all 8 runs + `budget` and **Gate 4 PASS**).
 
+> **Recorded before the 2026-12-25 porosity-rate fix.** The plume (Case B and C) runs counted each porosity refresh a second time as a rate. Over a repeated `0.30 s` the fix changes depth by `1e-6 m` and gas pressure by `0.003 Pa`, so the results stand. Details: [`VALIDATION.md`](../VALIDATION.md#addendum-2026-12-25-porosity-refresh-no-longer-counted-twice-in-transient-runs).
+
 ---
 
 ## Validation Plots

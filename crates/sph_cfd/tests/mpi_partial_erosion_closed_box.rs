@@ -1,4 +1,4 @@
-//! Partial erosion in a closed periodic/slip-wall box, on any number of ranks.
+//! Partial erosion and porosity refresh in a closed periodic/slip-wall box, on any number of ranks.
 //!
 //! ```bash
 //! cargo test -p sph_cfd --features mpi-routing --test mpi_partial_erosion_closed_box --no-run
@@ -53,6 +53,7 @@ struct Case {
     bed_density: f64,
     restart: &'static str,
     shields: Option<SubgridShieldsConfig>,
+    partial_erosion: bool,
 }
 
 impl Case {
@@ -64,6 +65,7 @@ impl Case {
             bed_density: 1590.0,
             restart: "",
             shields: None,
+            partial_erosion: true,
         }
     }
 }
@@ -80,6 +82,7 @@ fn build_parent(comm: &CommHandle, case: Case) -> App {
         bed_density,
         restart,
         shields,
+        partial_erosion,
     } = case;
     let [px, py, pz] = decomposition(comm.size());
     let dir = output_dir(comm).to_string_lossy().into_owned();
@@ -103,7 +106,9 @@ fn build_parent(comm: &CommHandle, case: Case) -> App {
     sph.add_plugins(CorePlugins)
         .add_plugins(SphDefaultPlugins)
         .add_plugins(SphGravityPlugin);
-    register_sph_partial_erosion(&mut sph);
+    if partial_erosion {
+        register_sph_partial_erosion(&mut sph);
+    }
 
     let mut bcs = BoundaryRegistry::default();
     for side in [
@@ -323,6 +328,35 @@ fn gas_at_rest_stays_at_rest(comm: &CommHandle, driver: Driver) {
             again.abs() <= 1e-12 * g.mass,
             "{label}: refresh added {again:e} kg"
         );
+    }
+}
+
+fn moving_bed_does_no_work_on_gas_at_rest(comm: &CommHandle, driver: Driver) {
+    let label = format!("{driver:?} np={} moving bed", comm.size());
+    let mut parent = build_parent(
+        comm,
+        Case {
+            partial_erosion: false,
+            ..Case::new(driver)
+        },
+    );
+    let mut scratch = PorosityRefreshScratch::default();
+    exchange(&mut parent, driver, &mut scratch);
+    let mut expected = gas(comm, &parent).mass;
+    for k in 1..=5 {
+        with_subapp_resource(&parent, "sph", |atoms: &mut Atom| {
+            for i in 0..atoms.nlocal() as usize {
+                atoms.pos[i][2] += 5.0e-4;
+            }
+        });
+        expected += comm.all_reduce_sum(exchange(&mut parent, driver, &mut scratch));
+        let g = gas(comm, &parent);
+        if comm.is_root() {
+            println!("{label} {k}: p=[{:.3}, {:.3}]", g.p_min, g.p_max);
+        }
+        assert_close(&format!("{label} gas mass"), g.mass, expected, 1e-11);
+        assert_close(&format!("{label} p_min"), g.p_min, P0, 1e-9);
+        assert_close(&format!("{label} p_max"), g.p_max, P0, 1e-9);
     }
 }
 
@@ -597,6 +631,7 @@ fn partial_erosion_is_consistent_in_a_closed_box() {
     let comm = CommHandle::new();
     for driver in [Driver::Transient, Driver::QuasiSteady] {
         gas_at_rest_stays_at_rest(&comm, driver);
+        moving_bed_does_no_work_on_gas_at_rest(&comm, driver);
         mass_balances_through_growth_reset_sort_and_removal(&comm, driver);
     }
     flow_sees_the_eroded_bed(&comm);
