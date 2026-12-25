@@ -41,8 +41,8 @@ pub mod prelude {
     pub use crate::seam::{
         add_standard_coupled_schedule, build_coupled_cfd, cleanup_subapps, coupled_diag,
         coupled_seam_system, export_kinematics, import_forces, prime_sph_and_spec, read_sph_bed,
-        sph_bed_state, sph_fluid_force, CoupledGasProps, CoupledRunResult, CoupledSeamDiag,
-        FluidForces, ParcelSpec, Phase, R_GAS,
+        register_sph_fluid_force, sph_bed_state, sph_fluid_force, CoupledGasProps, CoupledRunResult, CoupledSeamDiag,
+        ParcelSpec, Phase, R_GAS,
     };
     pub use crate::volfrac::{
         accumulate_volfrac_budget_sources, acoustic_period, apply_sph_volfrac_forces_system,

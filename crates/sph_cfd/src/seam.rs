@@ -18,32 +18,30 @@ use sph_core::prelude::*;
 use crate::bed::Parcel;
 use crate::config::GasCfg;
 use crate::drag::macdonald_beta;
+use crate::volfrac::{register_sph_force_column, SphVolFracForceData};
 
 pub const R_GAS: f64 = 287.058;
 
-/// Per-parcel fluid load handed into the SPH sub-App, in `Atom` index order.
-#[derive(Default)]
-pub struct FluidForces {
-    pub f: Vec<Vec3>,
+/// Register the per-parcel fluid force column and the system that applies it.
+pub fn register_sph_fluid_force(sph_app: &mut App) {
+    register_sph_force_column(sph_app);
+    sph_app.add_update_system(sph_fluid_force, ParticleSimScheduleSet::Force);
 }
 
 /// `Force` phase on the SPH sub-App: add the seam's fluid load to each free parcel.
-pub fn sph_fluid_force(
-    mut atoms: ResMut<Atom>,
-    ff: Res<FluidForces>,
-    registry: Res<AtomDataRegistry>,
-) {
+pub fn sph_fluid_force(mut atoms: ResMut<Atom>, registry: Res<AtomDataRegistry>) {
     let sph = registry.expect::<SphAtom>("sph_fluid_force");
+    let fluid = registry
+        .expect::<SphVolFracForceData>("sph_fluid_force: call register_sph_fluid_force first");
     let n = atoms.nlocal() as usize;
     for i in 0..n {
         if sph.is_boundary[i] > 0.5 {
             continue;
         }
-        if let Some(f) = ff.f.get(i) {
-            atoms.force[i][0] += f[0];
-            atoms.force[i][1] += f[1];
-            atoms.force[i][2] += f[2];
-        }
+        let f = fluid.force[i];
+        atoms.force[i][0] += f[0];
+        atoms.force[i][1] += f[1];
+        atoms.force[i][2] += f[2];
     }
 }
 
@@ -80,10 +78,31 @@ pub fn read_sph_bed(app: &App, rho_s: f64) -> (Vec<Parcel>, f64, f64, f64, f64) 
     (parcels, 1.0 - sum_phi / nf, z_top, z_bot, sum_p / nf)
 }
 
+/// Parcel radii and solid volumes in the row order of the latest export.
 #[derive(Default)]
 pub struct ParcelSpec {
+    /// Solid grain material density \[kg/m³\].
+    pub rho_s: f64,
+    /// Volume-equivalent sphere radius per row, zero for frozen parcels \[m\].
     pub radius: Vec<f64>,
+    /// Solid volume per row, zero for frozen parcels \[m³\].
     pub v_solid: Vec<f64>,
+}
+
+impl ParcelSpec {
+    fn refresh(&mut self, sph: &SphAtom, nlocal: usize) {
+        self.radius.clear();
+        self.v_solid.clear();
+        for i in 0..nlocal {
+            let v_solid = if sph.is_boundary[i] > 0.5 {
+                0.0
+            } else {
+                sph.particle_mass[i] / self.rho_s
+            };
+            self.radius.push((3.0 * v_solid / (4.0 * PI)).cbrt());
+            self.v_solid.push(v_solid);
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -236,30 +255,34 @@ pub fn build_coupled_cfd(gas: &GasCfg, mesh_cfg: UniformMeshConfig, props: Coupl
     app
 }
 
+/// Parent export: parcel kinematics, radii and solid volumes in current row order.
 pub fn export_kinematics(world: Multi) {
     let atoms = world.expect_read::<Atom>("sph");
+    let registry = world.expect_read::<AtomDataRegistry>("sph");
+    let sph = registry.expect::<SphAtom>("export_kinematics");
     let n = atoms.nlocal() as usize;
-    let radii = {
-        let spec = world.expect_read::<ParcelSpec>("cfd");
-        spec.radius.clone()
-    };
+    let mut spec = world.expect_write::<ParcelSpec>("cfd");
+    spec.refresh(&sph, n);
     let mut set = world.expect_write::<ParticleSet>("cfd");
     set.particles.clear();
     for i in 0..n {
         set.particles.push(ParticleKinematics {
             center: [atoms.pos[i][0], atoms.pos[i][1], atoms.pos[i][2]],
             velocity: [atoms.vel[i][0], atoms.vel[i][1], atoms.vel[i][2]],
-            radius: radii.get(i).copied().unwrap_or(0.0),
+            radius: spec.radius[i],
         });
     }
 }
 
+/// Parent import: store fluid forces in the atom column that follows row sorts.
 pub fn import_forces(world: Multi) {
-    let f = {
-        let forces = world.expect_read::<InterphaseForces>("cfd");
-        forces.force.clone()
-    };
-    world.expect_write::<FluidForces>("sph").f = f;
+    let forces = world.expect_read::<InterphaseForces>("cfd");
+    let registry = world.expect_read::<AtomDataRegistry>("sph");
+    let mut column = registry
+        .get_mut::<SphVolFracForceData>()
+        .expect("import_forces: call register_sph_fluid_force first");
+    column.force.fill([0.0; 3]);
+    column.force[..forces.force.len()].copy_from_slice(&forces.force);
 }
 
 pub fn add_standard_coupled_schedule(parent: &mut App) {
@@ -269,8 +292,7 @@ pub fn add_standard_coupled_schedule(parent: &mut App) {
     parent.add_update_system(tick_subapp("sph", 1), Phase::TickSph);
 }
 
-/// Prime the SPH sub-App, then store constant per-parcel radii and solid volumes
-/// as `ParcelSpec` on the CFD sub-App.
+/// Prime the SPH sub-App and set the grain density that [`ParcelSpec`] is built from.
 pub fn prime_sph_and_spec(parent: &mut App, settle_steps: usize, rho_s: f64) {
     {
         let cell = parent.get_mut_resource(TypeId::of::<SubApps>()).unwrap();
@@ -280,39 +302,25 @@ pub fn prime_sph_and_spec(parent: &mut App, settle_steps: usize, rho_s: f64) {
             subs.tick("sph");
         }
     }
-    let (radius, v_solid) = {
-        let subs = parent.get_resource_ref::<SubApps>().unwrap();
-        let sph = subs.find("sph").unwrap();
-        let atom_cell = sph.resource_cell(TypeId::of::<Atom>()).unwrap().borrow();
-        let reg_cell = sph
-            .resource_cell(TypeId::of::<AtomDataRegistry>())
-            .unwrap()
-            .borrow();
-        let atoms = atom_cell.downcast_ref::<Atom>().unwrap();
-        let registry = reg_cell.downcast_ref::<AtomDataRegistry>().unwrap();
-        let sph = registry.expect::<SphAtom>("prime_sph_and_spec");
-        let n = atoms.nlocal() as usize;
-        let (mut radius, mut v_solid) = (Vec::with_capacity(n), Vec::with_capacity(n));
-        for i in 0..n {
-            let vs = sph.particle_mass[i] / rho_s;
-            if sph.is_boundary[i] > 0.5 {
-                radius.push(0.0);
-                v_solid.push(0.0);
-            } else {
-                radius.push((3.0 * vs / (4.0 * PI)).cbrt());
-                v_solid.push(vs);
-            }
-        }
-        (radius, v_solid)
-    };
     let subs = parent.get_resource_ref::<SubApps>().unwrap();
+    let sph = subs.find("sph").unwrap();
+    let atom_cell = sph.resource_cell(TypeId::of::<Atom>()).unwrap().borrow();
+    let reg_cell = sph
+        .resource_cell(TypeId::of::<AtomDataRegistry>())
+        .unwrap()
+        .borrow();
+    let atoms = atom_cell.downcast_ref::<Atom>().unwrap();
+    let registry = reg_cell.downcast_ref::<AtomDataRegistry>().unwrap();
     let cfd = subs.find("cfd").unwrap();
     if let Some(cell) = cfd.resource_cell(TypeId::of::<ParcelSpec>()) {
         let mut b = cell.borrow_mut();
-        let s = b.downcast_mut::<ParcelSpec>().unwrap();
-        s.radius = radius;
-        s.v_solid = v_solid;
-    }
+        let spec = b.downcast_mut::<ParcelSpec>().unwrap();
+        spec.rho_s = rho_s;
+        spec.refresh(
+            &registry.expect::<SphAtom>("prime_sph_and_spec"),
+            atoms.nlocal() as usize,
+        );
+    };
 }
 
 pub fn sph_bed_state(parent: &App) -> (f64, f64) {

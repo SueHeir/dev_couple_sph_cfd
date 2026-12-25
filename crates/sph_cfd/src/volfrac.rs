@@ -1767,36 +1767,14 @@ pub fn import_sph_forces(
     }
 }
 
-/// `Force` phase system on `SphNs`: apply imported interphase fluid forces
-/// (`drag + pressure_grad`) to each free SPH particle.
-///
-/// Reads from the migration-safe [`SphVolFracForceData`] column when
-/// registered (so forces follow particles across `comm::exchange` rank
-/// migrations during `sph_substeps > 0`), falling back to
-/// [`SphVolFracForces::atom_indices`] otherwise.
-pub fn apply_sph_volfrac_forces_system(
-    mut atoms: ResMut<Atom>,
-    reg: Res<AtomDataRegistry>,
-    ff: Res<SphVolFracForces>,
-) {
-    let nlocal = atoms.nlocal() as usize;
-    if let Some(col) = reg.get::<SphVolFracForceData>() {
-        let n = nlocal.min(col.force.len());
-        for i in 0..n {
-            atoms.force[i][0] += col.force[i][0];
-            atoms.force[i][1] += col.force[i][1];
-            atoms.force[i][2] += col.force[i][2];
-        }
-        return;
-    }
-    for (&atom_idx, f) in ff.atom_indices.iter().zip(ff.forces.iter()) {
-        if atom_idx >= nlocal {
-            continue;
-        }
-        let tot = f.total();
-        atoms.force[atom_idx][0] += tot[0];
-        atoms.force[atom_idx][1] += tot[1];
-        atoms.force[atom_idx][2] += tot[2];
+/// `Force` phase system on `SphNs`: add the imported fluid forces from the
+/// [`SphVolFracForceData`] column, which follows row sorts and rank migration.
+pub fn apply_sph_volfrac_forces_system(mut atoms: ResMut<Atom>, reg: Res<AtomDataRegistry>) {
+    let col = reg.expect::<SphVolFracForceData>("apply_sph_volfrac_forces_system");
+    for i in 0..atoms.nlocal() as usize {
+        atoms.force[i][0] += col.force[i][0];
+        atoms.force[i][1] += col.force[i][1];
+        atoms.force[i][2] += col.force[i][2];
     }
 }
 
@@ -1810,6 +1788,29 @@ pub fn extract_sph_peri_points(app: &App, rho_s: f64) -> Vec<PeriPoint> {
     let mut pts = Vec::with_capacity(atoms.nlocal() as usize);
     for_each_free_parcel(&atoms, &reg, rho_s, partial_erosion, |_, p| pts.push(p));
     pts
+}
+
+/// Register the [`SphVolFracForceData`] column on an SPH sub-App if it is missing.
+pub(crate) fn register_sph_force_column(sph_app: &mut App) {
+    if sph_app.get_resource_ref::<AtomDataRegistry>().is_some() {
+        let init_n = sph_app
+            .get_resource_ref::<Atom>()
+            .map(|a| a.len())
+            .unwrap_or(0);
+        let has_force_data = sph_app
+            .get_resource_ref::<AtomDataRegistry>()
+            .unwrap()
+            .get::<SphVolFracForceData>()
+            .is_some();
+        if !has_force_data {
+            soil_core::register_atom_data_in_app(
+                sph_app,
+                SphVolFracForceData {
+                    force: vec![[0.0; 3]; init_n],
+                },
+            );
+        }
+    }
 }
 
 /// Wire a parent `grass_multi` [`App`] joining a granular SPH sub-App (`SphNs`)
@@ -1840,25 +1841,7 @@ pub fn couple_sph_cfd_volfrac(
     {
         sph_app.add_resource(SphVolFracForces::default());
     }
-    if sph_app.get_resource_ref::<AtomDataRegistry>().is_some() {
-        let init_n = sph_app
-            .get_resource_ref::<Atom>()
-            .map(|a| a.len())
-            .unwrap_or(0);
-        let has_force_data = sph_app
-            .get_resource_ref::<AtomDataRegistry>()
-            .unwrap()
-            .get::<SphVolFracForceData>()
-            .is_some();
-        if !has_force_data {
-            soil_core::register_atom_data_in_app(
-                &mut sph_app,
-                SphVolFracForceData {
-                    force: vec![[0.0; 3]; init_n],
-                },
-            );
-        }
-    }
+    register_sph_force_column(&mut sph_app);
     sph_app.add_update_system(apply_sph_volfrac_forces_system, ParticleSimScheduleSet::Force);
 
     cfd_app.add_resource(PeriPointSet::default());
