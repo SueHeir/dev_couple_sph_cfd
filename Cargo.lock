@@ -130,7 +130,7 @@ dependencies = [
  "grass_scheduler",
  "peri_cfd",
  "serde",
- "soil_core 0.1.5 (git+https://github.com/SueHeir/soil.git?rev=70cf05fb45d9bcac185baece627e81170ed15e04)",
+ "soil_core",
  "soil_sph_core",
  "sph_cfd",
 ]
@@ -535,11 +535,11 @@ dependencies = [
  "grass_multi",
  "grass_scheduler",
  "serde",
- "soil_core 0.1.5 (git+https://github.com/SueHeir/soil.git?rev=f3809d908ea98fe3439163694150df7ecba78f37)",
+ "soil_core",
  "soil_peri_atom",
  "soil_peri_state",
  "soil_peri_thermal",
- "soil_verlet 0.1.5 (git+https://github.com/SueHeir/soil.git?rev=f3809d908ea98fe3439163694150df7ecba78f37)",
+ "soil_verlet",
  "toml",
 ]
 
@@ -725,21 +725,6 @@ checksum = "3244542535d5de959d90ec55d1b5ff0fd2bb7b1310223907d5f11932847f7b59"
 [[package]]
 name = "soil_core"
 version = "0.1.5"
-source = "git+https://github.com/SueHeir/soil.git?rev=70cf05fb45d9bcac185baece627e81170ed15e04#70cf05fb45d9bcac185baece627e81170ed15e04"
-dependencies = [
- "grass_app",
- "grass_derive",
- "grass_io",
- "grass_mpi",
- "grass_scheduler",
- "rand",
- "serde",
- "toml",
-]
-
-[[package]]
-name = "soil_core"
-version = "0.1.5"
 source = "git+https://github.com/SueHeir/soil.git?rev=f3809d908ea98fe3439163694150df7ecba78f37#f3809d908ea98fe3439163694150df7ecba78f37"
 dependencies = [
  "grass_app",
@@ -750,16 +735,6 @@ dependencies = [
  "rand",
  "serde",
  "toml",
-]
-
-[[package]]
-name = "soil_derive"
-version = "0.1.5"
-source = "git+https://github.com/SueHeir/soil.git?rev=70cf05fb45d9bcac185baece627e81170ed15e04#70cf05fb45d9bcac185baece627e81170ed15e04"
-dependencies = [
- "proc-macro2",
- "quote",
- "syn 2.0.119",
 ]
 
 [[package]]
@@ -780,8 +755,8 @@ dependencies = [
  "grass_app",
  "grass_scheduler",
  "serde",
- "soil_core 0.1.5 (git+https://github.com/SueHeir/soil.git?rev=f3809d908ea98fe3439163694150df7ecba78f37)",
- "soil_derive 0.1.5 (git+https://github.com/SueHeir/soil.git?rev=f3809d908ea98fe3439163694150df7ecba78f37)",
+ "soil_core",
+ "soil_derive",
 ]
 
 [[package]]
@@ -792,7 +767,7 @@ dependencies = [
  "grass_app",
  "grass_scheduler",
  "serde",
- "soil_core 0.1.5 (git+https://github.com/SueHeir/soil.git?rev=f3809d908ea98fe3439163694150df7ecba78f37)",
+ "soil_core",
  "soil_peri_atom",
 ]
 
@@ -804,8 +779,8 @@ dependencies = [
  "grass_app",
  "grass_scheduler",
  "serde",
- "soil_core 0.1.5 (git+https://github.com/SueHeir/soil.git?rev=f3809d908ea98fe3439163694150df7ecba78f37)",
- "soil_derive 0.1.5 (git+https://github.com/SueHeir/soil.git?rev=f3809d908ea98fe3439163694150df7ecba78f37)",
+ "soil_core",
+ "soil_derive",
  "soil_peri_atom",
 ]
 
@@ -817,7 +792,7 @@ dependencies = [
  "grass_app",
  "grass_scheduler",
  "serde",
- "soil_core 0.1.5 (git+https://github.com/SueHeir/soil.git?rev=f3809d908ea98fe3439163694150df7ecba78f37)",
+ "soil_core",
  "soil_peri_atom",
  "soil_peri_bond",
  "soil_peri_state",
@@ -826,79 +801,69 @@ dependencies = [
 [[package]]
 name = "soil_print"
 version = "0.1.5"
-source = "git+https://github.com/SueHeir/soil.git?rev=70cf05fb45d9bcac185baece627e81170ed15e04#70cf05fb45d9bcac185baece627e81170ed15e04"
+source = "git+https://github.com/SueHeir/soil.git?rev=f3809d908ea98fe3439163694150df7ecba78f37#f3809d908ea98fe3439163694150df7ecba78f37"
 dependencies = [
  "bincode",
  "grass_app",
  "grass_scheduler",
  "serde",
  "serde_json",
- "soil_core 0.1.5 (git+https://github.com/SueHeir/soil.git?rev=70cf05fb45d9bcac185baece627e81170ed15e04)",
+ "soil_core",
 ]
 
 [[package]]
 name = "soil_sph_atom"
 version = "0.1.0"
-source = "git+https://github.com/SueHeir/dev_soil_sph.git?branch=main#990b80b9a7a09522cd99f2ccdb44828d4675f283"
+source = "git+https://github.com/SueHeir/dev_soil_sph.git?branch=main#d19d06fb42d08fe62e2375e129daba4678e2cf56"
 dependencies = [
  "grass_app",
  "grass_scheduler",
  "serde",
- "soil_core 0.1.5 (git+https://github.com/SueHeir/soil.git?rev=70cf05fb45d9bcac185baece627e81170ed15e04)",
- "soil_derive 0.1.5 (git+https://github.com/SueHeir/soil.git?rev=70cf05fb45d9bcac185baece627e81170ed15e04)",
+ "soil_core",
+ "soil_derive",
  "soil_sph_constitutive",
 ]
 
 [[package]]
 name = "soil_sph_constitutive"
 version = "0.1.0"
-source = "git+https://github.com/SueHeir/dev_soil_sph.git?branch=main#990b80b9a7a09522cd99f2ccdb44828d4675f283"
+source = "git+https://github.com/SueHeir/dev_soil_sph.git?branch=main#d19d06fb42d08fe62e2375e129daba4678e2cf56"
 
 [[package]]
 name = "soil_sph_core"
 version = "0.1.0"
-source = "git+https://github.com/SueHeir/dev_soil_sph.git?branch=main#990b80b9a7a09522cd99f2ccdb44828d4675f283"
+source = "git+https://github.com/SueHeir/dev_soil_sph.git?branch=main#d19d06fb42d08fe62e2375e129daba4678e2cf56"
 dependencies = [
  "grass_app",
  "grass_derive",
  "grass_scheduler",
- "soil_core 0.1.5 (git+https://github.com/SueHeir/soil.git?rev=70cf05fb45d9bcac185baece627e81170ed15e04)",
- "soil_derive 0.1.5 (git+https://github.com/SueHeir/soil.git?rev=70cf05fb45d9bcac185baece627e81170ed15e04)",
+ "soil_core",
+ "soil_derive",
  "soil_print",
  "soil_sph_atom",
  "soil_sph_constitutive",
  "soil_sph_kernel",
  "soil_sph_physics",
- "soil_verlet 0.1.5 (git+https://github.com/SueHeir/soil.git?rev=70cf05fb45d9bcac185baece627e81170ed15e04)",
+ "soil_verlet",
 ]
 
 [[package]]
 name = "soil_sph_kernel"
 version = "0.1.0"
-source = "git+https://github.com/SueHeir/dev_soil_sph.git?branch=main#990b80b9a7a09522cd99f2ccdb44828d4675f283"
+source = "git+https://github.com/SueHeir/dev_soil_sph.git?branch=main#d19d06fb42d08fe62e2375e129daba4678e2cf56"
 
 [[package]]
 name = "soil_sph_physics"
 version = "0.1.0"
-source = "git+https://github.com/SueHeir/dev_soil_sph.git?branch=main#990b80b9a7a09522cd99f2ccdb44828d4675f283"
+source = "git+https://github.com/SueHeir/dev_soil_sph.git?branch=main#d19d06fb42d08fe62e2375e129daba4678e2cf56"
 dependencies = [
  "grass_app",
  "grass_scheduler",
  "serde",
- "soil_core 0.1.5 (git+https://github.com/SueHeir/soil.git?rev=70cf05fb45d9bcac185baece627e81170ed15e04)",
+ "soil_core",
  "soil_sph_atom",
  "soil_sph_constitutive",
  "soil_sph_kernel",
-]
-
-[[package]]
-name = "soil_verlet"
-version = "0.1.5"
-source = "git+https://github.com/SueHeir/soil.git?rev=70cf05fb45d9bcac185baece627e81170ed15e04#70cf05fb45d9bcac185baece627e81170ed15e04"
-dependencies = [
- "grass_app",
- "grass_scheduler",
- "soil_core 0.1.5 (git+https://github.com/SueHeir/soil.git?rev=70cf05fb45d9bcac185baece627e81170ed15e04)",
 ]
 
 [[package]]
@@ -908,7 +873,7 @@ source = "git+https://github.com/SueHeir/soil.git?rev=f3809d908ea98fe34391636941
 dependencies = [
  "grass_app",
  "grass_scheduler",
- "soil_core 0.1.5 (git+https://github.com/SueHeir/soil.git?rev=f3809d908ea98fe3439163694150df7ecba78f37)",
+ "soil_core",
 ]
 
 [[package]]
@@ -930,7 +895,7 @@ dependencies = [
  "grass_scheduler",
  "peri_cfd",
  "serde",
- "soil_core 0.1.5 (git+https://github.com/SueHeir/soil.git?rev=70cf05fb45d9bcac185baece627e81170ed15e04)",
+ "soil_core",
  "soil_sph_core",
 ]
 
