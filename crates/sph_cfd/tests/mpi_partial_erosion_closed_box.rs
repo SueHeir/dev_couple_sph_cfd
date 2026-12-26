@@ -196,6 +196,7 @@ fn advance_gas(parent: &mut App, driver: Driver) {
             anderson_depth: 0,
             anderson_interval: 10,
             anderson_reg: 1e-10,
+            ..Default::default()
         }),
         max_substeps: 20,
         min_substeps: 8,

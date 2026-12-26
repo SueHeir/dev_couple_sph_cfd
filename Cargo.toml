@@ -80,11 +80,12 @@ path = "examples/bench_psi_fluidized_landing/main.rs"
 
 # ---------------------------------------------------------------------------
 # This repo is a COUPLING: it depends on BOTH partner tiers and joins their
-# sub-Apps through grass_multi. The hard constraint is that every crate must
-# resolve grass/soil/field to ONE shared source, so the SPH sub-App and the CFD
-# sub-App share exactly one `grass_app::App` / `soil_core::Atom` type across the
-# seam. All dependencies resolve from public GitHub URLs with single-source
-# definitions in `[workspace.dependencies]` and are pinned in `Cargo.lock`.
+# sub-Apps through grass_multi. Grass and field must resolve to ONE source, so
+# both sub-Apps share one `grass_app::App`. `soil_core` here must be the revision
+# that dev_soil_sph pins, so that the SPH sub-App and this crate share one
+# `soil_core::Atom`. peri_cfd pins f3809d9 and brings a second copy; none of the
+# peri_cfd code used here reads soil types. All dependencies resolve from public
+# GitHub URLs and are pinned in `Cargo.lock`.
 # ---------------------------------------------------------------------------
 [workspace.dependencies]
 sph_cfd  = { path = "crates/sph_cfd" }
@@ -98,11 +99,10 @@ cfd_solver     = { package = "field_efvm_solver",     git = "https://github.com/
 cfd_state      = { package = "field_efvm_state",      git = "https://github.com/SueHeir/dev_field_efvm.git", branch = "main" }
 cfd_turbulence = { package = "field_efvm_turbulence", git = "https://github.com/SueHeir/dev_field_efvm.git", branch = "main" }
 
-# Shared substrates + framework (single source, matching dev_soil_sph,
-# dev_field_efvm, and dev_couple_peri_cfd).
+# Shared substrates + framework.
 sph_core        = { package = "soil_sph_core", git = "https://github.com/SueHeir/dev_soil_sph.git", branch = "main" }
-soil_core       = { git = "https://github.com/SueHeir/soil.git", rev = "7316cc8bd9f1ad3573a7ac89b972689e46bd0bc0", default-features = false, features = ["precision-double"] }
-field_core      = { git = "https://github.com/SueHeir/field.git", rev = "5c26fda8478ada20ab5886fe33b02f2cd82faca5" }
+soil_core       = { git = "https://github.com/SueHeir/soil.git", rev = "70cf05fb45d9bcac185baece627e81170ed15e04", default-features = false, features = ["precision-double"] }
+field_core      = { git = "https://github.com/SueHeir/field.git", rev = "67b8701707512c13a473ba93da6be22fee02d2bb" }
 grass_app       = { git = "https://github.com/SueHeir/grass.git", rev = "3e00781a357a0793c17dcadc61d418b4c849785e" }
 grass_io        = { git = "https://github.com/SueHeir/grass.git", rev = "3e00781a357a0793c17dcadc61d418b4c849785e" }
 grass_mpi       = { git = "https://github.com/SueHeir/grass.git", rev = "3e00781a357a0793c17dcadc61d418b4c849785e" }
