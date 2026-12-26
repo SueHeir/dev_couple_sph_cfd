@@ -55,24 +55,50 @@ controls.
 - **Absolute `θ_{cr,meas}` vs. single-grain Shields (1936) / Soulsby &
   Whitehouse (1997):**
   - Moon (`D_* = 49.3`): `θ_{cr,meas} = 0.1479` vs. `θ_{cr,SW} = 0.0395` (`3.75×`) — **FAIL**.
-  - Mars (`D_* = 65.1`): `θ_{cr,meas} = 0.1399` vs. `θ_{cr,SW} = 0.0438` (`3.19×`) — **PASS**.
-  - Earth (`D_* = 89.9`): `θ_{cr,meas} = 0.1310` vs. `θ_{cr,SW} = 0.0486` (`2.69×`) — **PASS**.
-- **Overall gate verdict:** **FAIL** (Moon is outside the band; band not relaxed).
+  - Mars (`D_* = 65.1`): `θ_{cr,meas} = 0.1399` vs. `θ_{cr,SW} = 0.0438` (`3.19×`) — **PASS, not reliable**.
+  - Earth (`D_* = 89.9`): `θ_{cr,meas} = 0.1310` vs. `θ_{cr,SW} = 0.0486` (`2.69×`) — **PASS, not reliable**.
+- **Overall gate verdict:** **FAIL** (band not relaxed). **The PASS for Mars and Earth is not reliable:** with a settled bed all three fail, as shown below.
 
-> **The record of 2026-12-07 was out of date.** It gave `θ_{cr,meas} = 0.268–0.278` (`5.51–7.04×`, all three FAIL). The code of 2026-12-08 (`7a7a854`) already gives the present Moon value, and the solver versions used before and after 2026-12-26 give the same thresholds. The cause of the change was not found.
+### The values above come from a bed that is still bouncing
+
+The gate settles the bed for `0.6 ms` without damping. The acoustic period of the
+bed is `0.96 ms`, so the jet starts on a bed that is not at rest. The same case
+with a damped settle first (`1.44 ms` damped, `0.24 ms` free) gives:
+
+| Body | `τ_{b,cr}` [Pa], as shipped | settled | `θ_{cr}`, as shipped | settled | settled `θ_{cr} / θ_{cr,SW}` | settled, band `[0.5, 3.5]` |
+|---|---|---|---|---|---|---|
+| Moon | `1.20` | `2.08` | `0.148` | `0.257` | `6.52` | **FAIL** |
+| Mars | `2.60` | `4.67` | `0.140` | `0.251` | `5.73` | **FAIL** |
+| Earth | `6.42` | `12.05` | `0.131` | `0.246` | `5.05` | **FAIL** |
+
+Settling for `6 ms` damped and `1 ms` free gives the same values to five digits.
+Gravity scaling (`p = 0.9745`), onset bracketing and both negative controls pass
+from the settled bed too. The gate itself and `results.csv` still use the
+undamped settle.
+
+**Why the record of 2026-12-07 differs.** It gave `θ_{cr,meas} = 0.268–0.278`.
+Changes to `dev_soil_sph` later that day moved the result: a new floor treatment
+and damping (`c363edc`), then density diffusion (`c7eb969`, `d74c34c`). They mainly
+change how the bed bounces. The version used for the record (`1c41f68`) reproduces it;
+from a settled bed that version gives `0.299` for the Moon.
 
 ### Offset from the single-grain curve
 
-`θ_{cr,meas}` is `2.7–3.7×` the single-grain value and varies little with `g`.
+The settled `θ_{cr}` of `0.246–0.257` varies little with `g` and is close to the
+**μ(I) Coulomb sheet-yield** estimate for a surface layer of thickness
+`h_s ≈ 1.2 d`:
+
+```text
+  θ_{cr,Coulomb} = μ_s (1 - ε) (h_s / d) ≈ 0.38 × 0.60 × 1.2 ≈ 0.274.
+```
+
 Shields (1936) / Soulsby & Whitehouse (1997) measure **individual exposed
 spheres** rolling out of a surface pocket (`θ_{cr,SW} ≈ 0.04–0.05`). A continuum
-μ(I) bed has no protruding spheres, so a surface layer must yield as a whole,
-which needs more stress. Rolling at `θ_{cr} ≈ 0.045` requires discrete surface
-grains or a sub-grain entrainment closure.
+μ(I) bed has no protruding spheres, so the surface sheet must yield as a whole.
+Rolling at `θ_{cr} ≈ 0.045` requires discrete surface grains or a sub-grain
+entrainment closure.
 
-The Coulomb estimate for a layer of thickness `h_s ≈ 1.2 d`,
-`θ = μ_s (1 - ε) (h_s / d) ≈ 0.274`, matched the 2026-12-07 numbers. The present
-threshold is about half of it, so that estimate does not explain the result.
+The figure shows the values as shipped, not the settled ones.
 
 ![Wall-jet incipient motion vs Shields (1936)](plots/wall_jet_shields.png)
 

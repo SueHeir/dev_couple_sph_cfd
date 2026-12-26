@@ -76,6 +76,8 @@ fine SPH baseline `sp = 3.0 cm` (24,064 particles, 20,800 free).
 
 > **Recorded before the 2026-12-26 move to corrected solver versions.** The runs here have not been repeated. In one short run the move changes crater depth by `+0.3 %` and volume by `-0.2 %` at `0.30 s` (Case B). Details: [`VALIDATION.md`](../VALIDATION.md#addendum-2026-12-26-move-to-the-corrected-solver-versions).
 
+> **Measured gas-force error.** With the shipped 25 steps per exchange, the gas force on the parcels at `0.10 s` of the plume case is off by `25 %`, relative to the force after 8,000 more gas steps on a frozen bed. The net vertical force has the wrong sign: `-31 N` instead of `+126 N`. The crater-depth reading has up to `1.24 cm` round-off scatter in `bench_stubbs_sonic`; it was not measured here. Details: [`VALIDATION.md`](../VALIDATION.md#addendum-2026-12-26-move-to-the-corrected-solver-versions).
+
 | Gate | Observable | Pre-declared pass band | Measured result | Verdict |
 |---|---|---|---|---|
 | **Gate 1** | Direct footpad–SPH contact in $y = 0$ slice | Dry $F_{\text{tot,max}} > mg$ ($130.6\text{ N}$), $F_{y=0,\max} > 0.35\,mg$, local $y=0$ disp $\ge 0.8\text{ cm}$; Plume $F_{y=0,\max} > 0$, disp $\ge 1.5\text{ cm}$ | Dry $F_{\text{tot,max}} = \mathbf{317.6\text{ N}}$, $F_{y=0,\max} = \mathbf{158.8\text{ N}}$, $\Delta r_{y=0,\max} = \mathbf{1.76\text{ cm}}$; Plume $F_{y=0,\max} = \mathbf{93.9\text{ N}}$, $\Delta r_{y=0,\max} = \mathbf{18.39\text{ cm}}$ | **PASS** |

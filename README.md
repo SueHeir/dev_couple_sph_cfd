@@ -125,7 +125,7 @@ MacDonald et al. 1979, Wen & Yu 1966, Gidaspow 1994, Di Felice 1994) and
 - Gate 3: [`examples/bench_vf_ergun_pressure_drop`](examples/bench_vf_ergun_pressure_drop/README.md) (**PASS**, max `0.52 %` error over `Re_p ∈ [1.05, 542]`)
 - Gate 4: [`examples/bench_vf_umf_fluidization`](examples/bench_vf_umf_fluidization/README.md) (**PASS**, `U_mf = 0.2026 m/s`, plus 1080p MP4 [`bed_fluidization.mp4`](examples/bench_vf_umf_fluidization/plots/bed_fluidization.mp4))
 - Gate 5: [`examples/bench_vf_momentum_conservation`](examples/bench_vf_momentum_conservation/README.md) (**PASS**, `4.7e-16 – 6.4e-16`)
-- Gate 6: [`examples/bench_vf_wall_jet_shields`](examples/bench_vf_wall_jet_shields/README.md) (**FAIL (honest)**: the critical Shields number is `2.7–3.7×` the single-grain curve of Soulsby & Whitehouse 1997, outside the `3.5×` band on the Moon and inside it on Mars and Earth; **PASS** on gravity scaling `p = 0.9329`, onset bracketing, and both negative controls).
+- Gate 6: [`examples/bench_vf_wall_jet_shields`](examples/bench_vf_wall_jet_shields/README.md) (**FAIL (honest)**: from a settled bed the critical Shields number is `0.246–0.257`, `5.1–6.5×` the single-grain curve of Soulsby & Whitehouse 1997 and outside the `3.5×` band on all three bodies, because a continuum μ(I) bed yields as a sheet. The gate as shipped starts from a bouncing bed and gives `0.131–0.148`, so its PASS for Mars and Earth is not reliable. **PASS** on gravity scaling, onset bracketing, and both negative controls).
 
 ## License
 

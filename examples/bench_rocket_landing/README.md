@@ -111,6 +111,8 @@ past $t_{\text{td}} = 0.600\text{ s}$]) and **`mini-2`**
 
 > **Recorded before the 2026-12-26 move to corrected solver versions.** The runs here have not been repeated. In one short run the move changes crater depth by less than `0.1 %` and volume by `-1.7 %` at `0.30 s` (Stage A). Details: [`VALIDATION.md`](../VALIDATION.md#addendum-2026-12-26-move-to-the-corrected-solver-versions).
 
+> **Measured gas-force error.** With the shipped 25 steps per exchange, the gas force on the parcels at `0.10 s` of Stage A is off by `39 %`, relative to the force after 8,000 more gas steps on a frozen bed. The net vertical force has the wrong sign: `-270 N` instead of `+58 N`. The crater-depth reading has up to `1.24 cm` round-off scatter in `bench_stubbs_sonic`; it was not measured here. Details: [`VALIDATION.md`](../VALIDATION.md#addendum-2026-12-26-move-to-the-corrected-solver-versions).
+
 | Gate | Observable | Pre-declared pass band | Measured result | Verdict |
 |---|---|---|---|---|
 | **Gate 1** | Global mass/momentum/energy budgets incl. eroded grains & moving-IBM cover/uncover | SPH mass err $\le 10^{-12}$ (all 10 runs), drag-pair sym $\le 10^{-12}$, gas mass/mom/energy closure $\le 10^{-12}$, `n_covered > 0`, `n_fresh > 0` | SPH mass err **`0.000e0`** (all 9 standing runs); drag-pair sym **`9.46e-15`**; gas closure: mass **`3.65e-14`**, momentum **`8.36e-15`**, energy **`2.43e-15`**; **`n_covered = 48`**, **`n_fresh = 32`** (`mini-2`) | **PASS** |
