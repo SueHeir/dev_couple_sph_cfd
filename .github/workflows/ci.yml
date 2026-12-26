@@ -43,6 +43,15 @@ jobs:
           cargo run --example routed_sph_cfd --features mpi-routing
           cargo build --example routed_sph_cfd --features mpi-routing
           timeout 60 mpirun -np 5 target/debug/examples/routed_sph_cfd
+      - name: Packed-bed seam with MPI, shortened
+        run: |
+          set -euo pipefail
+          sed -E 's/^(settle_steps|dyn_steps)( *)=.*/\1 = 20/' \
+            examples/packed_bed_seam/config.toml > "$RUNNER_TEMP/seam.toml"
+          cargo build --example packed_bed_seam --features mpi-routing
+          bin=target/debug/examples/packed_bed_seam
+          timeout 120 "$bin" "$RUNNER_TEMP/seam.toml"
+          timeout 120 mpirun -np 1 "$bin" "$RUNNER_TEMP/seam.toml"
       - name: Closed-box erosion and porosity refresh on 1, 2 and 4 ranks
         run: |
           set -euo pipefail

@@ -430,6 +430,9 @@ fn main() {
 
     println!("# two-way momentum-exchange residual (diagnostic): {worst_mom:.2e}");
     println!("SMOKE COMPLETED: configured cross-substrate run executed; not a physical validation or plume-surface prediction.");
+    drop(sph);
+    #[cfg(feature = "mpi-routing")]
+    grass_mpi::finalize_mpi();
 }
 
 /// One coupled run at superficial `u_super`: build SPH+CFD sub-Apps, settle-prime the
@@ -471,7 +474,6 @@ fn run_coupled(
     }
     let (mean_vz, mean_p) = sph_bed_state(&parent);
     let mom_err = coupled_diag(&parent).mom_err;
-    cleanup_subapps(&mut parent);
     CoupledRunResult {
         mean_vz,
         mean_p,
