@@ -33,9 +33,10 @@
 
 use std::f64::consts::PI;
 
+use cfd_boundary::BoundaryCondition;
 use cfd_eos::{Eos, EosResource};
-use cfd_state::{CfdState, PrimVar};
-use field_core::{FieldRegistry, FvMesh, MeshScheduleSet, StructuredMesh, UniformMesh};
+use cfd_state::{CfdState, ConsVar, PrimVar};
+use field_core::{BoundarySide, FieldRegistry, FvMesh, MeshScheduleSet, StructuredMesh, UniformMesh};
 use grass_app::prelude::*;
 use grass_scheduler::Res;
 
@@ -531,6 +532,87 @@ impl CompressibleNozzleState {
     }
 }
 
+/// Fully developed turbulent round jet of Hussein, Capp & George, *J. Fluid Mech.* **258**,
+/// 31–75 (1994), at a distance from its nozzle, for solvers that cannot let a jet spread.
+///
+/// The half-width is `spread * (distance - origin_diameters * d_nozzle)`, the profile
+/// Gaussian and the static pressure ambient. **All of the thrust is in the mean flow.** In
+/// the measurements the mean flow carries 85 % and turbulence most of the rest, so this
+/// centreline is about 8 % faster than the measured one.
+#[derive(Clone, Copy, Debug)]
+pub struct RoundJet {
+    /// Thrust \[N\].
+    pub thrust_n: f64,
+    /// Nozzle diameter \[m\].
+    pub d_nozzle: f64,
+    /// Distance from the nozzle \[m\].
+    pub distance: f64,
+    /// Half-width per distance from the virtual origin.
+    pub spread: f64,
+    /// Virtual origin downstream of the nozzle, in nozzle diameters.
+    pub origin_diameters: f64,
+}
+
+impl RoundJet {
+    /// Measured by laser-Doppler and flying hot-wire: spread `0.094`, origin at `4 D`.
+    pub fn new(thrust_n: f64, d_nozzle: f64, distance: f64) -> Self {
+        Self { thrust_n, d_nozzle, distance, spread: 0.094, origin_diameters: 4.0 }
+    }
+
+    /// Radius at which the speed is half that of the centreline \[m\].
+    pub fn half_width(&self) -> f64 {
+        self.spread * (self.distance - self.origin_diameters * self.d_nozzle)
+    }
+
+    /// Centreline speed at gas density `rho` \[m/s\].
+    pub fn centre_speed(&self, rho: f64) -> f64 {
+        (self.thrust_n / rho * 2.0 * std::f64::consts::LN_2 / PI).sqrt() / self.half_width()
+    }
+
+    /// Speed at radius `r`, relative to the centreline.
+    pub fn shape(&self, r: f64) -> f64 {
+        (-std::f64::consts::LN_2 * (r / self.half_width()).powi(2)).exp()
+    }
+}
+
+/// Outlet to still air. Gas that leaves sees the back pressure; gas that enters comes
+/// from rest at ambient pressure and temperature.
+///
+/// [`super::BackPressureOutlet`] gives entering gas the interior velocity, so next to a
+/// nozzle it feeds a co-flow that adds momentum to the jet.
+#[derive(Clone, Copy, Debug)]
+pub struct StillAirOutlet {
+    /// Ambient pressure \[Pa\].
+    pub p_amb: f64,
+    /// Ambient temperature \[K\].
+    pub t_amb: f64,
+    /// Specific gas constant [J/(kg·K)].
+    pub r_gas: f64,
+}
+
+impl BoundaryCondition for StillAirOutlet {
+    fn ghost(&self, interior: &ConsVar, side: BoundarySide, eos: &dyn Eos) -> ConsVar {
+        let outflow = match side {
+            BoundarySide::XLo => -interior.rho_u,
+            BoundarySide::XHi => interior.rho_u,
+            BoundarySide::YLo => -interior.rho_v,
+            BoundarySide::YHi => interior.rho_v,
+            BoundarySide::ZLo => -interior.rho_w,
+            BoundarySide::ZHi => interior.rho_w,
+        };
+        if outflow > 0.0 {
+            let outlet = super::BackPressureOutlet { p_out: self.p_amb, r_gas: self.r_gas };
+            return outlet.ghost(interior, side, eos);
+        }
+        let rho = self.p_amb / (self.r_gas * self.t_amb);
+        eos.prim_to_cons(&PrimVar::new(rho, 0.0, 0.0, 0.0, self.p_amb, self.t_amb))
+    }
+
+    fn name(&self) -> &'static str {
+        "StillAirOutlet"
+    }
+}
+
 /// Configuration for [`SonicNozzleBc`].
 #[derive(Clone, Copy, Debug)]
 pub struct SonicNozzleConfig {
@@ -595,12 +677,48 @@ impl SonicNozzleBc {
     /// Build a [`SonicNozzleBc`] for `mesh` with explicit horizontal cell
     /// widths `dx`, `dy` and [`SonicNozzleConfig`].
     pub fn new(mesh: &UniformMesh, dx: f64, dy: f64, cfg: SonicNozzleConfig) -> Self {
+        let r2 = cfg.r_nozzle * cfg.r_nozzle;
+        Self::with_shape(mesh, dx, dy, cfg, |d2| if d2 <= r2 { 1.0 } else { 0.0 })
+    }
+
+    /// The jet `jet` in place of the nozzle, in still air at `p_amb` and stagnation
+    /// temperature `t0`. The profile is cut where it falls below a thousandth.
+    pub fn round_jet(
+        mesh: &UniformMesh,
+        dx: f64,
+        dy: f64,
+        jet: RoundJet,
+        p_amb: f64,
+        t0: f64,
+    ) -> Self {
+        let u = jet.centre_speed(p_amb / (R_GAS * t0));
+        let state = CompressibleNozzleState {
+            u_e: u,
+            thrust_n: jet.thrust_n,
+            choked: false,
+            ..CompressibleNozzleState::from_npr(1.0, jet.d_nozzle, p_amb, t0)
+        };
+        let mut cfg = SonicNozzleConfig::new(state, 0.0);
+        cfg.max_vel_scale = 2.0;
+        Self::with_shape(mesh, dx, dy, cfg, |d2| {
+            let s = jet.shape(d2.sqrt());
+            if s < 1e-3 { 0.0 } else { s }
+        })
+    }
+
+    /// `shape` maps the squared distance from the axis to the speed, relative to `u_e`.
+    fn with_shape(
+        mesh: &UniformMesh,
+        dx: f64,
+        dy: f64,
+        cfg: SonicNozzleConfig,
+        shape: impl Fn(f64) -> f64,
+    ) -> Self {
         let [nx, ny, nz] = mesh.dims();
         let ng = mesh.n_ghost();
         let noz = cfg.state;
         let nsub = cfg.subcell_samples.max(1);
         let sub_w = 1.0 / ((nsub * nsub) as f64);
-        let r2 = cfg.r_nozzle * cfg.r_nozzle;
         let [xc, yc] = cfg.center_xy;
         let max_scale = cfg.max_vel_scale;
 
@@ -617,9 +735,7 @@ impl SonicNozzleBc {
                     let yy = y0 + (sy as f64 + 0.5) * dy / (nsub as f64) - yc;
                     for sx in 0..nsub {
                         let xx = x0 + (sx as f64 + 0.5) * dx / (nsub as f64) - xc;
-                        if xx * xx + yy * yy <= r2 {
-                            f += sub_w;
-                        }
+                        f += sub_w * shape(xx * xx + yy * yy);
                     }
                 }
                 frac[iy * nx + ix] = f;
@@ -873,6 +989,49 @@ mod tests {
         let dx = (2.0 * half_xy) / (nx as f64);
         let dy = (half_xy - y_lo) / (ny as f64);
         (UniformMesh::from_config(&cfg), dx, dy)
+    }
+
+    #[test]
+    fn still_air_enters_from_rest_and_gas_leaves_freely() {
+        let (eos, p, t) = (IdealGas::air(), 101_325.0, 294.0);
+        let air = StillAirOutlet { p_amb: p, t_amb: t, r_gas: R_GAS };
+        let gas = |w: f64| eos.prim_to_cons(&PrimVar::new(p / (R_GAS * t), 3.0, 0.0, w, p, t));
+        let entering = air.ghost(&gas(-20.0), BoundarySide::ZHi, &eos);
+        assert_eq!([entering.rho_u, entering.rho_v, entering.rho_w], [0.0; 3]);
+        let leaving = air.ghost(&gas(20.0), BoundarySide::ZHi, &eos);
+        assert!(leaving.rho_w > 0.0);
+    }
+
+    #[test]
+    fn round_jet_does_not_depend_on_the_grid() {
+        let (p, t) = (101_325.0, 294.0);
+        let d = 4.93e-3;
+        // Hussein et al.: U_0 / U_c = (x / D - 4) / 5.8 with 85 % of the thrust in the mean flow.
+        let jet = RoundJet::new(2.667, d, 55.0 * d);
+        let rho = p / (R_GAS * t);
+        let u0_d = (2.667 / rho * 4.0 / PI).sqrt();
+        let measured = 5.8 * u0_d / (51.0 * d);
+        let mean_share = (measured / jet.centre_speed(rho)).powi(2);
+        assert!((mean_share - 0.85).abs() < 0.01, "mean flow carries {mean_share:.3}");
+        assert!((jet.half_width() - 0.0236).abs() < 1e-4);
+        for n in [24usize, 32, 48] {
+            let mesh = UniformMesh::from_config(&UniformMeshConfig {
+                nx: n,
+                ny: n,
+                nz: 8,
+                ng: 2,
+                bounds_lo: [-0.1, -0.1, 0.0],
+                bounds_hi: [0.1, 0.1, 0.1],
+                ..Default::default()
+            });
+            let dx = 0.2 / n as f64;
+            let bc = SonicNozzleBc::round_jet(&mesh, dx, dx, jet, p, t);
+            assert!((bc.discrete_thrust_n() / 2.667 - 1.0).abs() < 1e-9);
+            // Cells average the profile, which lowers the first cell by at most 3 %.
+            let point = jet.shape(dx / 2f64.sqrt());
+            let ratio = bc.vel_scale(n / 2, n / 2) / point;
+            assert!((ratio - 1.0).abs() < 0.03, "{n} cells: centre speed off by {ratio}");
+        }
     }
 
     #[test]

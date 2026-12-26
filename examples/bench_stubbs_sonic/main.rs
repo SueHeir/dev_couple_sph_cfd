@@ -95,6 +95,13 @@ struct StubbsArgs {
     npr: f64,
     profile_csv: Option<PathBuf>,
     out_json: Option<PathBuf>,
+    /// Erosion pilot of `PILOT.md`: imposed jet, still-air top, established jet at release,
+    /// mean force over each exchange, centre-cylinder depth.
+    pilot: bool,
+    /// Half-width of the imposed jet per distance from its virtual origin.
+    jet_spread: f64,
+    /// Sub-grid Shields erosion of partly eroded parcels, with the continuous drag blend.
+    erosion: bool,
 }
 
 impl Default for StubbsArgs {
@@ -120,12 +127,33 @@ impl Default for StubbsArgs {
             npr: 3.5,
             profile_csv: None,
             out_json: None,
+            pilot: false,
+            jet_spread: 0.094,
+            erosion: false,
         }
     }
 }
 
+impl StubbsArgs {
+    /// Settings of `--pilot`; flags given beside it still win.
+    fn pilot() -> Self {
+        let mut cfg = Self { pilot: true, ..Self::default() };
+        cfg.common.couple_dt = 1.0e-3;
+        cfg.common.cfd_substeps = 150;
+        cfg.common.cfd_init_substeps = 8000;
+        cfg.common.t_end = 0.2;
+        cfg.common.max_secs = 43_200.0;
+        cfg.common.tag = "pilot".to_string();
+        cfg
+    }
+}
+
 fn parse_stubbs_args() -> StubbsArgs {
-    let mut cfg = StubbsArgs::default();
+    let mut cfg = if std::env::args().any(|a| a == "--pilot") {
+        StubbsArgs::pilot()
+    } else {
+        StubbsArgs::default()
+    };
     let defaults = cfg.common.clone();
     cfg.common = parse_args_with(defaults, |flag, args, i| match flag {
         "--mdot-gs" => {
@@ -140,6 +168,16 @@ fn parse_stubbs_args() -> StubbsArgs {
         }
         "--underexpanded-check" => {
             cfg.underexpanded_check = true;
+            true
+        }
+        "--pilot" => true,
+        "--erosion" => {
+            cfg.erosion = true;
+            true
+        }
+        "--jet-spread" => {
+            *i += 1;
+            cfg.jet_spread = args[*i].parse().expect("--jet-spread");
             true
         }
         "--npr" => {
@@ -159,6 +197,8 @@ fn parse_stubbs_args() -> StubbsArgs {
         }
         _ => false,
     });
+    assert!(cfg.pilot || !cfg.erosion, "--erosion needs --pilot");
+    assert!(cfg.pilot || cfg.jet_spread == 0.094, "--jet-spread needs --pilot");
     cfg
 }
 
@@ -523,6 +563,49 @@ fn max_sph_speed_and_nan(parent: &App) -> (f64, usize) {
     (vmax, n_nan)
 }
 
+/// Momentum flux \[N\], half-width \[m\] and centreline speed \[m/s\] of the downward flow
+/// midway between the nozzle and the bed, for a Gaussian of the same moments.
+fn measure_jet(parent: &App, h_jet: f64) -> [f64; 3] {
+    let (mut flux, mut spread, mut rho_flux) = (0.0, 0.0, 0.0);
+    inspect_subapp_resource(parent, "cfd", |mesh: &UniformMesh| {
+        inspect_subapp_resource(parent, "cfd", |reg: &FieldRegistry| {
+            let state = reg.expect::<CfdState>("CfdState");
+            let [nx, ny, nz] = mesh.dims();
+            let ng = mesh.n_ghost();
+            let layer = |z: f64| ((z + H_BED) / (h_jet + H_BED) * nz as f64) as usize;
+            let k = layer(0.5 * h_jet);
+            let area = 4.0 * HALF_XY * HALF_XY / (nx * ny) as f64;
+            for j in 0..ny {
+                for i in 0..nx {
+                    let c = mesh.idx_raw(i + ng, j + ng, k + ng);
+                    let u = &state.u[c];
+                    if u.rho_w >= 0.0 {
+                        continue;
+                    }
+                    let p = mesh.cell_centroid(c);
+                    let f = u.rho_w * u.rho_w / u.rho * area;
+                    flux += f;
+                    spread += f * (p[0] * p[0] + p[1] * p[1]);
+                    rho_flux += f * u.rho;
+                }
+            }
+        });
+    });
+    let two_ln2 = 2.0 * std::f64::consts::LN_2;
+    let half_width = (two_ln2 * spread / flux).sqrt();
+    let speed = (flux * flux / rho_flux * two_ln2 / PI).sqrt() / half_width;
+    [flux, half_width, speed]
+}
+
+/// Net vertical gas force the bed receives at the next import \[N\].
+fn net_vertical_force(parent: &App) -> f64 {
+    let mut fz = 0.0;
+    inspect_subapp_resource(parent, "cfd", |f: &InterphaseForceField| {
+        fz = f.step_forces.iter().map(|p| p.total()[2]).sum();
+    });
+    fz
+}
+
 // ─── Main driver ─────────────────────────────────────────────────────────────
 
 fn main() {
@@ -564,11 +647,31 @@ fn main() {
     bcs.set(BoundarySide::YLo, outlet);
     bcs.set(BoundarySide::YHi, outlet);
     bcs.set(BoundarySide::ZLo, SlipWall);
-    bcs.set(BoundarySide::ZHi, outlet);
+    if cfg.pilot {
+        bcs.set(
+            BoundarySide::ZHi,
+            StillAirOutlet { p_amb: P_AMB, t_amb: T_STAG, r_gas: R_AIR },
+        );
+    } else {
+        bcs.set(BoundarySide::ZHi, outlet);
+    }
 
-    let init_gas = move |_x: Vec3| {
+    // The profile the free jet has at the bed: this inviscid gas cannot widen it on the way.
+    let imposed_jet = cfg.pilot.then(|| RoundJet {
+        spread: cfg.jet_spread,
+        ..RoundJet::new(noz.thrust_n, D_NOZZLE, h_jet)
+    });
+    let init_gas = move |x: Vec3| {
+        // Start with the jet in place down to one half-width above the bed: a jet started
+        // in still air pushes a vortex ring ahead of it, which hits the bed first.
+        let w = match imposed_jet {
+            Some(jet) if x[2] > jet.half_width() => {
+                -jet.centre_speed(rho_amb) * jet.shape(x[0].hypot(x[1]))
+            }
+            _ => 0.0,
+        };
         let eos = IdealGas::air();
-        eos.prim_to_cons(&PrimVar::new(rho_amb, 0.0, 0.0, 0.0, P_AMB, T_STAG))
+        eos.prim_to_cons(&PrimVar::new(rho_amb, 0.0, 0.0, w, P_AMB, T_STAG))
     };
 
     let drag_law = if cfg.common.severed_drag {
@@ -580,7 +683,30 @@ fn main() {
     let nozzle_bc = {
         let m = UniformMesh::from_config(&cfg_mesh);
         let dx = (2.0 * HALF_XY) / (cfg.common.nx as f64);
-        SonicNozzleBc::new(&m, dx, dx, SonicNozzleConfig::new(noz, R_NOZZLE))
+        if let Some(jet) = imposed_jet {
+            println!(
+                "IMPOSED JET thrust={:.3}N half_width={:.2}mm centre={:.2}m/s",
+                jet.thrust_n,
+                jet.half_width() * 1e3,
+                jet.centre_speed(rho_amb)
+            );
+            SonicNozzleBc::round_jet(&m, dx, dx, jet, P_AMB, T_STAG)
+        } else {
+            SonicNozzleBc::new(&m, dx, dx, SonicNozzleConfig::new(noz, R_NOZZLE))
+        }
+    };
+    let shields = SubgridShieldsConfig {
+        enabled: cfg.erosion,
+        grain_diameter: D_GRAIN,
+        grain_density: RHO_S,
+        bulk_density: RHO_B,
+        parcel_spacing: cfg.common.spacing,
+        gas_viscosity: MU_GAS,
+        gravity: [0.0, 0.0, -G_EARTH],
+        static_friction: MU_S,
+        partial_porosity_erosion: true,
+        blend_eroded_drag: true,
+        ..SubgridShieldsConfig::default()
     };
 
     let mut cfd = App::new();
@@ -604,8 +730,14 @@ fn main() {
                 corrupt_eps_power: false,
             },
             drag_law,
-        ))
-        .add_plugins(QuasiSteadyAdvancePlugin::<UniformMesh>::new())
+        ));
+    if cfg.erosion {
+        cfd.add_plugins(SubgridShieldsSinkPlugin::new(shields));
+    }
+    if cfg.pilot {
+        cfd.add_plugins(ExchangeMeanPlugin);
+    }
+    cfd.add_plugins(QuasiSteadyAdvancePlugin::<UniformMesh>::new())
         .add_plugins(SolverPlugin::<UniformMesh>::new(SolverConfig {
             cfl: 0.40,
             fixed_dt: None,
@@ -614,10 +746,14 @@ fn main() {
 
     cfd.add_plugins(SonicNozzlePlugin::new(nozzle_bc));
 
-    let sph = build_stubbs_sph_bed_app(&cfg, h_jet);
+    let mut sph = build_stubbs_sph_bed_app(&cfg, h_jet);
+    if cfg.erosion {
+        register_sph_partial_erosion(&mut sph);
+    }
     let (sph_per_couple, couple_dt) = exchange_steps(cfg.common.couple_dt, cfg.common.dt_sph);
     let mut parent = couple_sph_cfd_volfrac(sph, cfd, RHO_S, pcfg, 0, 0);
-    let crater_cfg = stubbs_crater_config(cfg.common.spacing);
+    let mut crater_cfg = stubbs_crater_config(cfg.common.spacing);
+    crater_cfg.account_partial_erosion = cfg.erosion;
 
     // 1. Hydrostatic bed settling before jet activation using dt-invariant physical
     //    exponential damping sized from the bed's acoustic period T_ac.
@@ -627,6 +763,7 @@ fn main() {
     let z0_bed = measure_initial_bed_top(&parent);
     let m0 = measure_crater(&parent, z0_bed, &crater_cfg);
     let m_init = m0.mass_free_kg;
+    let centre_height_0 = centre_bed_height(&parent, z0_bed, RHO_B, &crater_cfg);
 
     // 2. Pre-deposit initial settled bed porosity and scale U_eps = eps * U_intr
     predeposit_initial_porosity(&parent, RHO_S, pcfg);
@@ -638,7 +775,8 @@ fn main() {
         let mut w = BufWriter::new(File::create(p).expect("create csv"));
         writeln!(
             w,
-            "t_s,depth_m,width_m,volume_m3,mass_free_kg,rel_mass_err,n_eroded,u_max_gas,mach_max_gas,min_p_gas,wall_s"
+            "t_s,depth_m,width_m,volume_m3,mass_free_kg,rel_mass_err,n_eroded,u_max_gas,mach_max_gas,min_p_gas,wall_s{}",
+            if cfg.pilot { ",depth_centre_m,gas_force_z_n" } else { "" }
         )
         .unwrap();
         w
@@ -649,7 +787,7 @@ fn main() {
         mode: PorousFlowAdvanceMode::QuasiSteady,
         preconditioning: LowMachPrecond::None,
         max_substeps: cfg.common.cfd_init_substeps,
-        min_substeps: 24,
+        min_substeps: if cfg.pilot { cfg.common.cfd_init_substeps } else { 24 },
         check_interval: 10,
         consecutive_checks: 2,
         rel_residual_tol: 1e-3,
@@ -660,7 +798,7 @@ fn main() {
     };
     let qs_step_cfg = QuasiSteadyConfig {
         max_substeps: cfg.common.cfd_substeps,
-        min_substeps: 8,
+        min_substeps: if cfg.pilot { cfg.common.cfd_substeps } else { 8 },
         ..qs_init_cfg
     };
 
@@ -678,6 +816,7 @@ fn main() {
     );
 
     let mut porosity_scratch = PorosityRefreshScratch::default();
+    let mut shields_scratch = SubgridShieldsScratch::default();
     let sph_interval = couple_dt;
     allow_unequal_exchange_intervals(
         &mut parent,
@@ -696,6 +835,9 @@ fn main() {
 
         // Export SPH -> CFD
         parent.run();
+        if cfg.erosion {
+            sync_subgrid_shields_progress_to_cfd(&parent);
+        }
 
         // Preserve intrinsic gas state U_intr = U_eps / eps across porosity updates
         if k > 0 {
@@ -707,19 +849,46 @@ fn main() {
         }
 
         // Advance compressible CFD to quasi-steady state for current crater geometry
-        let qcfg = if k == 0 { &qs_init_cfg } else { &qs_step_cfg };
-        let report = {
+        let advance = |parent: &mut App, qcfg: &QuasiSteadyConfig| {
             let cell = parent.get_mut_resource(TypeId::of::<SubApps>()).unwrap();
             let mut gd = cell.borrow_mut();
             let subs = gd.downcast_mut::<SubApps>().unwrap();
             advance_subapp_quasi_steady(subs, "cfd", couple_dt, qcfg)
         };
+        let report = if cfg.pilot && k == 0 {
+            // Establish the jet on the bed at rest, then take the first exchange's mean.
+            let part = cfg.common.cfd_init_substeps.div_ceil(8);
+            let part_cfg = QuasiSteadyConfig { max_substeps: part, min_substeps: part, ..qs_init_cfg };
+            let mut gas_time = 0.0;
+            for _ in 0..8 {
+                gas_time += advance(&mut parent, &part_cfg).pseudo_time_elapsed;
+                take_exchange_mean(&parent);
+                let [flux, half_width, speed] = measure_jet(&parent, h_jet);
+                println!(
+                    "START {:.2} ms: at half height momentum flux={flux:.3}N half_width={:.2}mm centre={speed:.2}m/s; mean force on the bed={:.3}N",
+                    gas_time * 1e3,
+                    half_width * 1e3,
+                    net_vertical_force(&parent)
+                );
+            }
+            advance(&mut parent, &qs_step_cfg)
+        } else {
+            advance(&mut parent, if k == 0 { &qs_init_cfg } else { &qs_step_cfg })
+        };
         if k > 0 {
             clock.record(report.pseudo_time_elapsed, sph_interval);
         }
 
+        if cfg.pilot {
+            take_exchange_mean(&parent);
+        }
+        let gas_force_z = if cfg.pilot { net_vertical_force(&parent) } else { 0.0 };
+
         // Import CFD forces -> SPH
         parent.run();
+        if cfg.erosion {
+            apply_subgrid_shields_step(&mut parent, &shields, couple_dt, &mut shields_scratch);
+        }
 
         let m = measure_crater(&parent, z0_bed, &crater_cfg);
         let rel_mass_err = (m.mass_free_kg - m_init).abs() / m_init.max(1e-30);
@@ -734,8 +903,10 @@ fn main() {
             std::process::exit(2);
         }
 
+        let depth_centre =
+            centre_height_0 - centre_bed_height(&parent, z0_bed, RHO_B, &crater_cfg);
         if let Some(w) = csv_writer.as_mut() {
-            writeln!(
+            write!(
                 w,
                 "{t_sim:.6},{:.6},{:.6},{:.9},{:.8},{:.3e},{},{:.4},{:.4},{:.2},{:.2}",
                 m.depth_m,
@@ -750,6 +921,10 @@ fn main() {
                 wall_s
             )
             .unwrap();
+            if cfg.pilot {
+                write!(w, ",{depth_centre:.6},{gas_force_z:.5}").unwrap();
+            }
+            writeln!(w).unwrap();
             let _ = w.flush();
         }
         if k <= 4 || k % 25 == 0 || k == n_couples {

@@ -103,6 +103,10 @@ Executed in `--release` mode on **`Elizabeths-Mac-Mini`** (`mini-1`) and
 - ![Time-resolved d(t) and V(t) vs Stubbs 2024 (Gate 4)](plots/crater_dt_vt_vs_stubbs.png)
 - ![Height sweep, resolution convergence, and negative control (Gates 5–7)](plots/height_sweep_and_convergence.png)
 
+## Erosion pilot
+
+`--pilot` imposes a jet from published measurements, releases the bed only once that jet is established, and averages the force over 1 ms exchanges. It tests erosion, not the jet, and has not been run beyond smoke tests. Settings, runs and the requirements fixed in advance: [`PILOT.md`](PILOT.md).
+
 ## How to Run
 
 ```bash

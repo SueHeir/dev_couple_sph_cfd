@@ -377,6 +377,35 @@ pub fn measure_initial_bed_top(parent: &App) -> f64 {
     measure_initial_bed_top_in(parent, "sph")
 }
 
+/// Height of intact bed left in the centre cylinder of radius `cfg.r_center`, as solid mass
+/// over the mass per height of a bed of density `rho_bulk` \[m\].
+///
+/// The drop from its first value is the crater depth. All parcels up to half a spacing
+/// above `z0_bed` count, with a one-spacing taper at the edge, so the reading does not hang
+/// on the column a single parcel falls in, as [`CraterMetrics::depth_m`] does.
+pub fn centre_bed_height(parent: &App, z0_bed: f64, rho_bulk: f64, cfg: &CraterConfig) -> f64 {
+    let r_out = cfg.r_center + 0.5 * cfg.spacing;
+    // Area of the disc weighted by the taper.
+    let area = PI * (cfg.r_center.powi(2) + cfg.spacing.powi(2) / 12.0);
+    inspect_sph_with_reg(parent, cfg.subapp_name, |atoms, sph, reg| {
+        let erosion = cfg
+            .account_partial_erosion
+            .then(|| reg.expect::<SphSubgridErosionData>("centre_bed_height"));
+        let mut mass = 0.0;
+        for i in 0..atoms.nlocal() as usize {
+            let p = atoms.pos[i];
+            if sph.is_boundary[i] > 0.5 || p[2] > z0_bed + 0.5 * cfg.spacing {
+                continue;
+            }
+            let r = (p[0] - cfg.x_center).hypot(p[1]);
+            let edge = ((r_out - r) / cfg.spacing).clamp(0.0, 1.0);
+            let intact = erosion.as_ref().map_or(1.0, |e| intact_fraction(e.progress[i]));
+            mass += edge * intact * sph.particle_mass[i];
+        }
+        mass / (rho_bulk * area)
+    })
+}
+
 /// Sub-App-name-parameterized variant of [`measure_initial_bed_top`].
 pub fn measure_initial_bed_top_in(parent: &App, subapp_name: &str) -> f64 {
     let mut zs = Vec::new();

@@ -69,9 +69,12 @@ pub use budget::{
 
 pub mod crater;
 pub use crater::{
-    measure_crater, measure_initial_bed_top, measure_initial_bed_top_in,
+    centre_bed_height, measure_crater, measure_initial_bed_top, measure_initial_bed_top_in,
     measure_initial_bed_top_surface, CraterConfig, CraterMetrics,
 };
+
+pub mod exchange_mean;
+pub use exchange_mean::{take_exchange_mean, ExchangeMean, ExchangeMeanPlugin};
 
 pub mod floor_guard;
 pub use floor_guard::{
@@ -83,7 +86,7 @@ pub mod nozzle;
 pub use nozzle::{
     pipe_jet_nozzle_bc_system, sonic_nozzle_bc_system, CompressibleNozzleState, PipeJetNozzleBc,
     PipeJetNozzleConfig, PipeJetNozzlePlugin, SonicNozzleBc, SonicNozzleConfig, SonicNozzlePlugin,
-    GAMMA_AIR,
+    RoundJet, StillAirOutlet, GAMMA_AIR,
 };
 pub mod setup;
 pub use setup::{
@@ -1681,7 +1684,8 @@ pub fn export_sph_points(
 ///
 /// With [`SubgridShieldsSinkField::release_eroded`], a parcel at `ξ >= 1` is loose grains:
 /// all of its volume feels drag. It displaces no gas, so it gets no `-V ∇p`, whose
-/// reaction reaches the gas only through `ε`.
+/// reaction reaches the gas only through `ε`. With [`SubgridShieldsSinkField::blend_drag`]
+/// the loose share of every parcel feels drag, so nothing jumps at `ξ = 1`.
 pub fn export_parcel_erosion(
     atoms: MultiRes<Atom, SphNs>,
     reg: MultiRes<AtomDataRegistry, SphNs>,
@@ -1702,11 +1706,12 @@ pub fn export_parcel_erosion(
     let laws = &mut *drag;
     #[cfg(feature = "mpi-routing")]
     let laws = &mut drag.laws;
+    let blend = sink.blend_drag;
     laws.volumes = sink.release_eroded.then(|| {
         let mut feels_drag = laws.volumes.take().unwrap_or_default();
         feels_drag.clear();
         feels_drag.extend(volumes.iter().zip(&sink.progress).map(|(&volume, &xi)| {
-            if xi >= 1.0 {
+            if xi >= 1.0 || blend {
                 volume
             } else {
                 volume * intact_fraction(xi)

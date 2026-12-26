@@ -193,6 +193,11 @@ pub struct SubgridShieldsConfig {
     ///
     /// Default: `false` (preserves prior `F_salt + F_detach` behavior).
     pub decouple_pinned_detach_sink: bool,
+    /// With `partial_porosity_erosion`, treat a parcel as `1 - ξ` intact bed and `ξ` loose
+    /// grains. Drag acts on both, `-V ∇p` on the intact share, and `F_salt` fades as
+    /// `1 - ξ` because the loose share takes its momentum through drag. The force is
+    /// continuous at `ξ = 1`. Replaces `decouple_pinned_detach_sink`. Default: `false`.
+    pub blend_eroded_drag: bool,
 }
 
 impl Default for SubgridShieldsConfig {
@@ -223,6 +228,7 @@ impl Default for SubgridShieldsConfig {
             apply_cfd_reaction: true,
             partial_porosity_erosion: false,
             decouple_pinned_detach_sink: false,
+            blend_eroded_drag: false,
         }
     }
 }
@@ -230,7 +236,13 @@ impl Default for SubgridShieldsConfig {
 impl SubgridShieldsConfig {
     /// Whether fully eroded parcels move under granular drag instead of `F_detach`.
     pub fn releases_eroded(&self) -> bool {
-        self.partial_porosity_erosion && self.decouple_pinned_detach_sink
+        self.partial_porosity_erosion
+            && (self.decouple_pinned_detach_sink || self.blend_eroded_drag)
+    }
+
+    /// Whether drag acts on the loose share of every parcel.
+    pub fn blends_drag(&self) -> bool {
+        self.partial_porosity_erosion && self.blend_eroded_drag
     }
 }
 
@@ -294,6 +306,9 @@ pub struct SubgridShieldsSinkField {
     pub parcel_volumes: Option<Vec<f64>>,
     /// Let granular drag act on the whole volume of fully eroded parcels.
     pub release_eroded: bool,
+    /// Let granular drag act on the whole volume of every parcel, see
+    /// [`SubgridShieldsConfig::blend_eroded_drag`].
+    pub blend_drag: bool,
     /// Entrainment force `F_ero` \[N\] from the latest RK stage.
     pub stage_forces: Vec<[f64; 3]>,
     /// Stage-weighted entrainment force `F_ero` \[N\] accumulated across RK stages.
@@ -316,6 +331,7 @@ impl Default for SubgridShieldsSinkField {
             progress: Vec::new(),
             parcel_volumes: None,
             release_eroded: false,
+            blend_drag: false,
             stage_forces: Vec::new(),
             step_forces: Vec::new(),
             last_diag: SubgridShieldsDiagnostics::default(),
@@ -977,7 +993,9 @@ pub fn evaluate_subgrid_shields_erosion(
         let f_mag = if cfg.partial_porosity_erosion {
             let m_dot_ero = m_p * (v_e / cfg.parcel_spacing.max(1e-12));
             let f_salt = m_dot_ero * dv_needed;
-            if cfg.decouple_pinned_detach_sink {
+            if cfg.blend_eroded_drag {
+                (1.0 - xi).max(0.0) * f_salt
+            } else if cfg.decouple_pinned_detach_sink {
                 f_salt
             } else {
                 let ramp = ((xi - 0.85) / 0.15).clamp(0.0, 1.0);
@@ -1149,7 +1167,9 @@ fn compute_parcel_shields_reaction_force(
         );
         let m_dot_ero = m_p * (v_e / cfg.parcel_spacing.max(1e-12));
         let f_salt = m_dot_ero * dv_needed;
-        if cfg.decouple_pinned_detach_sink {
+        if cfg.blend_eroded_drag {
+            (1.0 - xi).max(0.0) * f_salt
+        } else if cfg.decouple_pinned_detach_sink {
             f_salt
         } else {
             let ramp = ((xi - 0.85) / 0.15).clamp(0.0, 1.0);
@@ -2525,6 +2545,7 @@ impl Plugin for SubgridShieldsSinkPlugin {
             include_work: self.include_work,
             point_implicit: self.point_implicit,
             release_eroded: self.config.releases_eroded(),
+            blend_drag: self.config.blends_drag(),
             ..SubgridShieldsSinkField::default()
         });
         #[cfg(feature = "mpi-routing")]
@@ -2723,7 +2744,7 @@ pub fn apply_subgrid_shields_step(
         assert_eq!(
             cfg.releases_eroded(),
             releases,
-            "decouple_pinned_detach_sink and SubgridShieldsSinkField::release_eroded must agree"
+            "SubgridShieldsConfig::releases_eroded and SubgridShieldsSinkField::release_eroded must agree"
         );
     }
 

@@ -54,6 +54,7 @@ struct Case {
     restart: &'static str,
     shields: Option<SubgridShieldsConfig>,
     partial_erosion: bool,
+    mean_force: bool,
 }
 
 impl Case {
@@ -66,6 +67,7 @@ impl Case {
             restart: "",
             shields: None,
             partial_erosion: true,
+            mean_force: false,
         }
     }
 }
@@ -83,6 +85,7 @@ fn build_parent(comm: &CommHandle, case: Case) -> App {
         restart,
         shields,
         partial_erosion,
+        mean_force,
     } = case;
     let [px, py, pz] = decomposition(comm.size());
     let dir = output_dir(comm).to_string_lossy().into_owned();
@@ -158,6 +161,9 @@ fn build_parent(comm: &CommHandle, case: Case) -> App {
         ));
     if let Some(cfg) = shields {
         cfd.add_plugins(SubgridShieldsSinkPlugin::new(cfg));
+    }
+    if mean_force {
+        cfd.add_plugins(ExchangeMeanPlugin);
     }
     if driver == Driver::QuasiSteady {
         cfd.add_plugins(QuasiSteadyAdvancePlugin::<UniformMesh>::new());
@@ -627,6 +633,71 @@ fn fully_eroded_parcels_are_carried_by_drag(comm: &CommHandle) {
     assert_close("impulse given to the parcels", given, lost, 1e-9);
 }
 
+/// Mean acceleration of the top layer at erosion progress `xi` over an exchange of
+/// `steps` gas steps. The impulse must match what the gas lost over all of them.
+fn blended_acceleration(comm: &CommHandle, xi: f64, steps: usize) -> f64 {
+    let cfg = SubgridShieldsConfig {
+        partial_porosity_erosion: true,
+        blend_eroded_drag: true,
+        parcel_spacing: 0.005,
+        ..Default::default()
+    };
+    let mut parent = build_parent(
+        comm,
+        Case {
+            law: GranularDragLaw::DiFelice { diameter: 3.0e-4 },
+            gas_u: 50.0,
+            shields: Some(cfg),
+            mean_force: true,
+            ..Case::new(Driver::Transient)
+        },
+    );
+    allow_unequal_exchange_intervals(&mut parent, "several gas steps, bed at rest");
+    let is_top_layer = |z: f64| z > 0.035;
+    inspect_subapp_resource(&parent, "sph", |atoms: &Atom| {
+        inspect_subapp_resource(&parent, "sph", |reg: &AtomDataRegistry| {
+            let mut col = reg.get_mut::<SphSubgridErosionData>().unwrap();
+            for i in 0..atoms.nlocal() as usize {
+                col.progress[i] = if is_top_layer(atoms.pos[i][2]) { xi } else { 0.0 };
+            }
+        });
+    });
+    parent.run();
+    refresh_porosity_preserve_intrinsic(&parent, PCFG);
+    let start = gas(comm, &parent).momentum_x;
+    tick(&mut parent, "cfd", 3 * steps);
+    let lost = start - gas(comm, &parent).momentum_x;
+    let time = take_exchange_mean(&parent);
+    assert_close("gas time", time, steps as f64 * EXCHANGE_DT, 1e-12);
+    parent.run();
+    apply_subgrid_shields_step(&mut parent, &cfg, time, &mut SubgridShieldsScratch::default());
+    let (mut all, mut top, mut mass) = (0.0, 0.0, 0.0);
+    inspect_subapp_resource(&parent, "sph", |atoms: &Atom| {
+        inspect_subapp_resource(&parent, "sph", |reg: &AtomDataRegistry| {
+            let sph = reg.expect::<SphAtom>("SphAtom");
+            let force = reg.expect::<SphVolFracForceData>("SphVolFracForceData");
+            for i in 0..atoms.nlocal() as usize {
+                all += force.force[i][0];
+                if is_top_layer(atoms.pos[i][2]) {
+                    top += force.force[i][0];
+                    mass += sph.particle_mass[i];
+                }
+            }
+        });
+    });
+    assert_close("impulse of an exchange", comm.all_reduce_sum(all) * time, lost, 1e-9);
+    comm.all_reduce_sum(top) / comm.all_reduce_sum(mass)
+}
+
+fn blended_drag_is_continuous(comm: &CommHandle) {
+    let a = [0.0, 0.5, 0.999, 1.0].map(|xi| blended_acceleration(comm, xi, 5));
+    if comm.is_root() {
+        println!("np={} blended acceleration at xi = 0, 0.5, 0.999, 1: {a:.4?}", comm.size());
+    }
+    assert!(a[0] > a[1] && a[1] > a[2], "force must fall with erosion: {a:?}");
+    assert!((a[3] / a[2] - 1.0).abs() < 0.01, "force jumps at full erosion: {a:?}");
+}
+
 #[test]
 fn partial_erosion_is_consistent_in_a_closed_box() {
     let comm = CommHandle::new();
@@ -639,5 +710,6 @@ fn partial_erosion_is_consistent_in_a_closed_box() {
     restart_keeps_the_eroded_bed(&comm);
     shields_force_acts_on_the_whole_parcel(&comm);
     fully_eroded_parcels_are_carried_by_drag(&comm);
+    blended_drag_is_continuous(&comm);
     comm.finalize();
 }
