@@ -15,6 +15,12 @@ PARTIAL_EROSION_WITHDRAWAL = (
     "the withdrawal entry in examples/VALIDATION.md."
 )
 
+PLUME_WITHDRAWAL = (
+    "The bed was released before the jet had settled, and the gas force on it had "
+    "not converged. Pending a re-run; see the plume withdrawal entry of 2026-12-26 "
+    "in examples/VALIDATION.md, which also lists the faults of each case."
+)
+
 
 def ensure_results(
     csv_path: Path,
@@ -68,10 +74,24 @@ def mark_withdrawn(result: dict, reason: str = PARTIAL_EROSION_WITHDRAWAL) -> di
     return {"status": "withdrawn", "reason": reason, **blank(result)}
 
 
-def stamp_withdrawn(fig, what: str) -> None:
-    """Write a withdrawal notice across the top of a figure."""
+def withdraw_parts(gate: dict, parts: str, reason: str = PLUME_WITHDRAWAL) -> dict:
+    """Return `gate`, a gate that already fails, with its passing `parts` withdrawn."""
+    assert gate["pass"] is False
+    return {**gate, "withdrawn_parts": parts, "withdrawn_reason": reason}
+
+
+def verdict(gate: dict) -> str:
+    """The word to print for `gate`."""
+    if gate.get("status"):
+        return gate["status"].upper()
+    return "PASS" if gate.get("pass") else "FAIL"
+
+
+def stamp_withdrawn(fig, what: str, above: bool = False) -> None:
+    """Write a withdrawal notice across the top of a figure, or `above` it: then save the
+    figure with `bbox_inches="tight"`."""
     fig.text(
-        0.5, 0.995, f"WITHDRAWN pending re-run: {what}",
-        ha="center", va="top", fontsize=9, fontweight="bold", color="white",
+        0.5, 1.01 if above else 0.995, f"WITHDRAWN pending re-run: {what}",
+        ha="center", va="bottom" if above else "top", fontsize=9, fontweight="bold", color="white",
         bbox={"facecolor": "#b00020", "edgecolor": "none", "pad": 3},
     )

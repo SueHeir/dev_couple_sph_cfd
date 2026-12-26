@@ -4,7 +4,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from _common import ensure_results as _ensure_results
+from _common import ensure_results as _ensure_results, stamp_withdrawn
 
 import matplotlib
 matplotlib.use("Agg")
@@ -86,9 +86,10 @@ def main():
     fig.suptitle("Gate 6: Surface-Grain Incipient Motion Under Compressible Wall Jet vs. Shields (1936)", fontweight="bold")
     fig.tight_layout()
     out_png = PLOTS / "wall_jet_shields.png"
-    fig.savefig(out_png)
+    stamp_withdrawn(fig, "every simulated point (see README)", above=True)
+    fig.savefig(out_png, bbox_inches="tight")
     plt.close(fig)
-    print(f"Gate 6 verdict={verdict} -> {out_png}")
+    print(f"Gate 6 verdict={verdict}, onset passes withdrawn (see README) -> {out_png}")
     if verdict != "PASS":
         sys.exit(1)
 

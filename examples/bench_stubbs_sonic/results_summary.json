@@ -50,7 +50,9 @@
       "exp_r2_lin": 0.9947720761935851,
       "exp_p_pow_diag": 2.0592125227486275,
       "exp_passes_gate2": true,
-      "band": "0 < dV/dt(5.2) < dV/dt(7.0) < dV/dt(8.5), linear R^2 >= 0.90, |k - k_exp|/k_exp <= 50% (Stubbs & Mehta Eq. 21 linear fit)"
+      "band": "0 < dV/dt(5.2) < dV/dt(7.0) < dV/dt(8.5), linear R^2 >= 0.90, |k - k_exp|/k_exp <= 50% (Stubbs & Mehta Eq. 21 linear fit)",
+      "withdrawn_parts": "slope at 55 D, R^2 at 70 D, monotonic order at both",
+      "withdrawn_reason": "The bed was released before the jet had settled, and the gas force on it had not converged. Pending a re-run; see the plume withdrawal entry of 2026-12-26 in examples/VALIDATION.md, which also lists the faults of each case."
     },
     "gate3_absolute_dvdt": {
       "pass": false,
@@ -92,7 +94,9 @@
         "b_inv_s": 0.17440787118515716,
         "r2": 0.766783855004889
       },
-      "band": "d rel_RMSE <= 35%, V rel_RMSE <= 50%, log R^2 >= 0.85"
+      "band": "d rel_RMSE <= 35%, V rel_RMSE <= 50%, log R^2 >= 0.85",
+      "withdrawn_parts": "V(t) at 55 D",
+      "withdrawn_reason": "The bed was released before the jet had settled, and the gas force on it had not converged. Pending a re-run; see the plume withdrawal entry of 2026-12-26 in examples/VALIDATION.md, which also lists the faults of each case."
     },
     "gate5_height_sweep": {
       "pass": false,
@@ -120,7 +124,9 @@
       ],
       "mono_depth": false,
       "cv_dvdt_55_70_80": 0.15027649940710358,
-      "band": "monotonic d(h/D) decrease, CV(dV/dt) <= 35% over h/D=55..80"
+      "band": "monotonic d(h/D) decrease, CV(dV/dt) <= 35% over h/D=55..80",
+      "withdrawn_parts": "CV of dV/dt over 55-80 D",
+      "withdrawn_reason": "The bed was released before the jet had settled, and the gas force on it had not converged. Pending a re-run; see the plume withdrawal entry of 2026-12-26 in examples/VALIDATION.md, which also lists the faults of each case."
     },
     "gate6_convergence_and_mass": {
       "pass": false,
@@ -149,7 +155,9 @@
         "conv_cfd_fine": 0.0,
         "ctrl_severed": 0.0
       },
-      "band": "SPH & CFD fine-med <= 25%, max mass_err <= 1e-12"
+      "band": "SPH & CFD fine-med <= 25%, max mass_err <= 1e-12",
+      "withdrawn_parts": "SPH and CFD convergence",
+      "withdrawn_reason": "The bed was released before the jet had settled, and the gas force on it had not converged. Pending a re-run; see the plume withdrawal entry of 2026-12-26 in examples/VALIDATION.md, which also lists the faults of each case."
     },
     "gate7_severed_drag_control": {
       "pass": false,

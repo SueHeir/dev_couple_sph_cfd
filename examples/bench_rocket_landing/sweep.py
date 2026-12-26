@@ -39,7 +39,7 @@ H_BED = 0.50
 
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from _common import load_csv, mark_withdrawn, stamp_withdrawn
+from _common import PLUME_WITHDRAWAL, load_csv, mark_withdrawn, stamp_withdrawn, verdict
 
 
 def load_json(path: Path):
@@ -374,6 +374,10 @@ def evaluate_gates():
             ),
         })
 
+    for name in ("gate2_crater_scaling", "gate3_convergence", "stage_b_twoway_offset"):
+        if name in summary["gates"]:
+            summary["gates"][name] = mark_withdrawn(summary["gates"][name], PLUME_WITHDRAWAL)
+
     # Mission-scale context (never pass/fail)
     summary["context"] = {
         "msl_goulburn_m3": 1.09e-2,
@@ -468,8 +472,8 @@ def plot_stage_a_and_scaling(summary):
 
     fig.suptitle("Stage A: Descending Rocket Plume–Regolith Cratering & Footpad Touchdown", fontsize=13, fontweight="bold")
     fig.tight_layout()
-    stamp_withdrawn(fig, "the Partial Shields curves (see README)")
-    fig.savefig(PLOTS_DIR / "stage_a_crater_and_scaling.png", dpi=160)
+    stamp_withdrawn(fig, "every crater and footpad curve (see README)", above=True)
+    fig.savefig(PLOTS_DIR / "stage_a_crater_and_scaling.png", dpi=160, bbox_inches="tight")
     plt.close(fig)
 
 
@@ -540,7 +544,8 @@ def plot_convergence_and_gates(summary):
 
     fig.suptitle("Resolution Convergence, Conservation, Negative Control & MPI Invariance", fontsize=12.5, fontweight="bold")
     fig.tight_layout()
-    fig.savefig(PLOTS_DIR / "resolution_convergence_and_gates.png", dpi=160)
+    stamp_withdrawn(fig, "Gate 3; Gates 1 and 5 and the control stand", above=True)
+    fig.savefig(PLOTS_DIR / "resolution_convergence_and_gates.png", dpi=160, bbox_inches="tight")
     plt.close(fig)
 
 
@@ -587,7 +592,8 @@ def plot_stage_b(summary):
 
     fig.suptitle("Stage B (Stretch): Two-Way Vehicle Dynamics & Lateral-Offset 3-D Legged Lander", fontsize=12.5, fontweight="bold")
     fig.tight_layout()
-    fig.savefig(PLOTS_DIR / "stage_b_twoway_offset.png", dpi=160)
+    stamp_withdrawn(fig, "every curve (see README)", above=True)
+    fig.savefig(PLOTS_DIR / "stage_b_twoway_offset.png", dpi=160, bbox_inches="tight")
     plt.close(fig)
 
 
@@ -936,13 +942,10 @@ def main():
     all_pass = True
     print("\n=== bench_rocket_landing VALIDATION SUMMARY ===")
     for name, gate in summary["gates"].items():
-        if gate.get("status") == "withdrawn":
-            print(f"  {name:28s}: WITHDRAWN")
-            continue
-        ok = bool(gate.get("pass", False))
-        all_pass = all_pass and ok
-        print(f"  {name:28s}: {'PASS' if ok else 'FAIL'}")
-    print(f"OVERALL: {'PASS' if all_pass else 'FAIL'}")
+        print(f"  {name:28s}: {verdict(gate)}")
+        all_pass = all_pass and verdict(gate) != "FAIL"
+    withdrawn = sum(verdict(g) == "WITHDRAWN" for g in summary["gates"].values())
+    print(f"STANDING GATES: {'PASS' if all_pass else 'FAIL'}, {withdrawn} withdrawn")
     if not all_pass:
         sys.exit(1)
 

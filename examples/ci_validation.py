@@ -70,7 +70,8 @@ DOCUMENTED_EXCLUSIONS: dict[str, str] = {
     ),
     "examples/bench_rocket_landing/sweep.py": (
         "multi-case 3-D supersonic rocket plume-surface & footpad landing "
-        "campaign; too heavy for stock PR CI"
+        "campaign; crater and landing passes withdrawn on 2026-12-26 "
+        "(examples/VALIDATION.md); too heavy for stock PR CI"
     ),
     "examples/bench_stubbs_sonic/sweep.py": (
         "multi-case 3-D compressible sonic-nozzle crater campaign; too heavy "
@@ -78,9 +79,9 @@ DOCUMENTED_EXCLUSIONS: dict[str, str] = {
     ),
     "examples/bench_psi_fluidized_landing/sweep.py": (
         "multi-case 3-D PSI fluidized-regolith landing & bearing campaign "
-        "(Cases A/B/C/D + CFD/SPH ladder + MPI + 1080p MP4) with documented "
-        "honest FAIL on medium-grid CFD staircasing/symmetry ratios in "
-        "examples/VALIDATION.md; too heavy for stock PR CI"
+        "(Cases A/B/C/D + CFD/SPH ladder + MPI + 1080p MP4); plume and "
+        "resolution passes withdrawn on 2026-12-26 "
+        "(examples/VALIDATION.md); too heavy for stock PR CI"
     ),
 }
 

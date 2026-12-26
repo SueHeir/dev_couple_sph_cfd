@@ -15,6 +15,7 @@ from __future__ import annotations
 import csv
 import json
 import math
+import sys
 from pathlib import Path
 
 import matplotlib
@@ -22,6 +23,9 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
 from scipy.optimize import curve_fit
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from _common import stamp_withdrawn, verdict, withdraw_parts
 
 ROOT = Path(__file__).resolve().parent
 DATA_DIR = ROOT / "data"
@@ -319,6 +323,14 @@ def main() -> None:
         "overall_pass": all([g1_pass, g2_pass, g3_pass, g4_pass, g5_pass, g6_pass, g7_pass]),
     }
 
+    for name, parts in {
+        "gate2_mdot_scaling": "slope at 55 D, R^2 at 70 D, monotonic order at both",
+        "gate4_dt_vt_curves": "V(t) at 55 D",
+        "gate5_height_sweep": "CV of dV/dt over 55-80 D",
+        "gate6_convergence_and_mass": "SPH and CFD convergence",
+    }.items():
+        summary["gates"][name] = withdraw_parts(summary["gates"][name], parts)
+
     (ROOT / "results_summary.json").write_text(json.dumps(summary, indent=2) + "\n")
 
     # ── Plot 1: Underexpanded sonic jet centerline Mach profile (Gate 1) ─────
@@ -370,7 +382,8 @@ def main() -> None:
     ax2.grid(True, alpha=0.3)
     ax2.legend(fontsize=7.5)
     fig.tight_layout()
-    fig.savefig(PLOTS_DIR / "mdot_scaling_vs_stubbs.png", dpi=180)
+    stamp_withdrawn(fig, "every simulated point (see README)", above=True)
+    fig.savefig(PLOTS_DIR / "mdot_scaling_vs_stubbs.png", dpi=180, bbox_inches="tight")
     plt.close(fig)
 
     # ── Plot 3: Time-resolved d(t) and V(t) vs Stubbs (2024) (Gate 4) ────────
@@ -400,7 +413,8 @@ def main() -> None:
         ax_v.set_ylabel("Volume $V$ [cm³]")
         ax_v.grid(True, alpha=0.3)
     fig.tight_layout()
-    fig.savefig(PLOTS_DIR / "crater_dt_vt_vs_stubbs.png", dpi=180)
+    stamp_withdrawn(fig, "every simulated curve (see README)", above=True)
+    fig.savefig(PLOTS_DIR / "crater_dt_vt_vs_stubbs.png", dpi=180, bbox_inches="tight")
     plt.close(fig)
 
     # ── Plot 4: Height sweep, resolution convergence, and negative control ───
@@ -446,14 +460,15 @@ def main() -> None:
     ax3.legend(fontsize=8)
 
     fig.tight_layout()
-    fig.savefig(PLOTS_DIR / "height_sweep_and_convergence.png", dpi=180)
+    stamp_withdrawn(fig, "height sweep and convergence (see README)", above=True)
+    fig.savefig(PLOTS_DIR / "height_sweep_and_convergence.png", dpi=180, bbox_inches="tight")
     plt.close(fig)
 
     # Print crisp PASS/FAIL summary
     print("=== bench_stubbs_sonic PASS/FAIL Summary ===")
     for k, v in summary["gates"].items():
-        status = "PASS" if v["pass"] else "FAIL"
-        print(f"  [{status}] {k}")
+        note = f" (withdrawn: {v['withdrawn_parts']})" if "withdrawn_parts" in v else ""
+        print(f"  [{verdict(v)}] {k}{note}")
     print(f"  OVERALL: {'PASS' if summary['overall_pass'] else 'FAIL'}")
 
 

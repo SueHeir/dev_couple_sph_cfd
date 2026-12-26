@@ -1,15 +1,20 @@
 {
   "gates": {
     "gate1_y0_direct_contact": {
+      "status": "withdrawn",
+      "reason": "The bed was released before the jet had settled, and the gas force on it had not converged. Pending a re-run; see the plume withdrawal entry of 2026-12-26 in examples/VALIDATION.md, which also lists the faults of each case.",
       "dry_f_pad_total_max_n": 317.6008,
       "dry_f_pad_y0_max_n": 158.8004,
       "dry_max_disp_y0_cm": 1.763,
       "plume_f_pad_y0_max_n": 93.8764,
       "plume_max_disp_y0_cm": 18.394,
       "lander_weight_n": 130.55,
-      "pass": true
+      "pass": null,
+      "dry_part_ok": true
     },
     "gate2_fluidization_bearing_drop": {
+      "status": "withdrawn",
+      "reason": "The bed was released before the jet had settled, and the gas force on it had not converged. Pending a re-run; see the plume withdrawal entry of 2026-12-26 in examples/VALIDATION.md, which also lists the faults of each case.",
       "sink_dry_max_cm": 1.1318,
       "sink_plume_max_cm": 8.1439,
       "sink_increase_cm": 7.0121,
@@ -27,9 +32,11 @@
         0.0,
         1.0
       ],
-      "pass": true
+      "pass": null
     },
     "gate3_asymmetric_tilt": {
+      "status": "withdrawn",
+      "reason": "The bed was released before the jet had settled, and the gas force on it had not converged. Pending a re-run; see the plume withdrawal entry of 2026-12-26 in examples/VALIDATION.md, which also lists the faults of each case.",
       "diff_sink_sym_cm": 0.0,
       "diff_sink_asym_cm": 8.3711,
       "theta_sym_max_deg": 0.0,
@@ -37,9 +44,11 @@
       "theta_asym_final_deg": -10.9676,
       "theta_tip_deg": 25.55996517182381,
       "tip_margin_asym": 0.5709070835475862,
-      "pass": true
+      "pass": null
     },
     "gate4_conservation_resolution_mpi": {
+      "status": "resolution withdrawn",
+      "reason": "The bed was released before the jet had settled, and the gas force on it had not converged. Pending a re-run; see the plume withdrawal entry of 2026-12-26 in examples/VALIDATION.md, which also lists the faults of each case.",
       "max_sph_mass_err": 0.0,
       "min_rho": 0.00105825,
       "min_p": 409.572,
@@ -71,8 +80,9 @@
         "cfd_rel_diff": 0.025368680853153875,
         "sph_rel_diff": 0.17011606697033618
       },
-      "resolution_pass": true,
-      "pass": true
+      "resolution_pass": null,
+      "pass": null,
+      "standing_parts_ok": true
     }
   },
   "cases": {
@@ -173,5 +183,6 @@
       "rel_mass_err": 0.0
     }
   },
-  "overall_pass": true
+  "standing_parts_ok": true,
+  "overall_pass": null
 }
