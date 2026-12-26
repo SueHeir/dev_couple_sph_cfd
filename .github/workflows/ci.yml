@@ -52,13 +52,15 @@ jobs:
           bin=target/debug/examples/packed_bed_seam
           timeout 120 "$bin" "$RUNNER_TEMP/seam.toml"
           timeout 120 mpirun -np 1 "$bin" "$RUNNER_TEMP/seam.toml"
-      - name: Closed-box erosion and porosity refresh on 1, 2 and 4 ranks
+      - name: Closed-box erosion and immersed bodies on 1, 2 and 4 ranks
         run: |
           set -euo pipefail
-          test_args=(-p sph_cfd --features mpi-routing --test mpi_partial_erosion_closed_box)
-          cargo test "${test_args[@]}" --no-run
-          bin=$(cargo test "${test_args[@]}" --no-run --message-format=json \
-            | jq -r 'select(.target.name? == "mpi_partial_erosion_closed_box") | .executable // empty')
-          for np in 1 2 4; do
-            timeout 300 mpirun -np "$np" "$bin" --nocapture
+          for name in mpi_partial_erosion_closed_box mpi_body_walls; do
+            test_args=(-p sph_cfd --features mpi-routing --test "$name")
+            cargo test "${test_args[@]}" --no-run
+            bin=$(cargo test "${test_args[@]}" --no-run --message-format=json \
+              | jq -r --arg name "$name" 'select(.target.name? == $name) | .executable // empty')
+            for np in 1 2 4; do
+              timeout 300 mpirun -np "$np" "$bin" --nocapture
+            done
           done

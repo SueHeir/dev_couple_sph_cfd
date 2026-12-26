@@ -62,6 +62,8 @@ use grass_scheduler::prelude::*;
 use grass_scheduler::{Res, ResMut};
 use sph_core::prelude::*;
 
+pub mod body_walls;
+pub use body_walls::BodyWallPlugin;
 pub mod budget;
 pub use budget::{
     accumulate_volfrac_budget_sources, BudgetSourceTracker, VolFracBudgetPlugin,
