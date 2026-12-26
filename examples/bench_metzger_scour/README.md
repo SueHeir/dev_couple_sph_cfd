@@ -61,6 +61,8 @@ Executed in `--release` mode on **`Elizabeths-Mac-Mini`** and
 
 > **Gas and bed cover different times.** On the `32×32×36` baseline grid each exchange advances the gas `0.157 ms` of pseudo-time but the bed `5.00 ms`, so parcels receive about `32×` the impulse and drag work the gas loses (`0.21 ms` and `24×` on the driver's default `24×24×28` grid). This is a quasi-steady shortcut, and the gas is not settled when the bed is released: in a short Lunar run, on the default grid, a longer start-up moves crater onset from `0.090` to `0.020 s`. Depths, onset times and rates below carry that lag. Measured intervals are printed as `EXCHANGE` lines. Details: [`VALIDATION.md`](../VALIDATION.md#addendum-2026-12-25-time-covered-per-exchange-in-the-hand-driven-loops).
 
+> **Recorded before the 2026-12-26 move to corrected solver versions.** The runs here have not been repeated. In one short run the move changes crater depth from `0.98` to `1.29 cm` at `0.40 s`, with the volume unchanged at `8.8 cm³` (Lunar, default grid). Details: [`VALIDATION.md`](../VALIDATION.md#addendum-2026-12-26-move-to-the-corrected-solver-versions).
+
 ### Turbulent RANS SST Baseline (`32×32×36`, `sp = 4.0 mm`, `z_dom_hi = 0.35 m`)
 
 | Gate | Observable | Pre-registered pass band | Measured result | Status |

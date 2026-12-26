@@ -74,6 +74,8 @@ fine SPH baseline `sp = 3.0 cm` (24,064 particles, 20,800 free).
 
 > **Gas and bed cover different times.** Each exchange advances the gas `0.125 ms` but the bed `5.10 ms`, so parcels receive about `41×` the impulse and drag work the gas loses. This is a quasi-steady shortcut, and the gas is not settled when the bed is released: on an `18×18×24` grid, `200` steps per exchange give `3.3 cm` instead of `1.2 cm` at `0.05 s`, and `10.5` instead of `6.8 cm` at `0.10 s`. Depths, onset times and rates below carry that lag. Measured intervals are printed as `EXCHANGE` lines. Details: [`VALIDATION.md`](../VALIDATION.md#addendum-2026-12-25-time-covered-per-exchange-in-the-hand-driven-loops).
 
+> **Recorded before the 2026-12-26 move to corrected solver versions.** The runs here have not been repeated. In one short run the move changes crater depth by `+0.3 %` and volume by `-0.2 %` at `0.30 s` (Case B). Details: [`VALIDATION.md`](../VALIDATION.md#addendum-2026-12-26-move-to-the-corrected-solver-versions).
+
 | Gate | Observable | Pre-declared pass band | Measured result | Verdict |
 |---|---|---|---|---|
 | **Gate 1** | Direct footpad–SPH contact in $y = 0$ slice | Dry $F_{\text{tot,max}} > mg$ ($130.6\text{ N}$), $F_{y=0,\max} > 0.35\,mg$, local $y=0$ disp $\ge 0.8\text{ cm}$; Plume $F_{y=0,\max} > 0$, disp $\ge 1.5\text{ cm}$ | Dry $F_{\text{tot,max}} = \mathbf{317.6\text{ N}}$, $F_{y=0,\max} = \mathbf{158.8\text{ N}}$, $\Delta r_{y=0,\max} = \mathbf{1.76\text{ cm}}$; Plume $F_{y=0,\max} = \mathbf{93.9\text{ N}}$, $\Delta r_{y=0,\max} = \mathbf{18.39\text{ cm}}$ | **PASS** |

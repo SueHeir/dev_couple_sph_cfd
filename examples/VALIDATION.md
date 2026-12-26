@@ -1089,3 +1089,48 @@ Effect of giving the gas more steps, with everything else unchanged:
 They are not withdrawn here. **Limits:** one short run per setting, coarse lander grids, no run past touchdown, and the counts with more steps were not themselves shown to be converged.
 
 Other coupled drivers: `bench_vf_umf_fluidization`, `bench_vf_wall_jet_shields` and both budget modes use one gas step per equal SPH step, and the interval check enforces it. `bench_vf_momentum_conservation` and Gate B of `bench_vf_mpi_coupled_drag` move the parcels with the gas step itself. Gate C of `bench_vf_mpi_coupled_drag` already declares its `5.9×` mismatch. The remaining drivers keep the bed fixed or have no gas force.
+
+## Addendum (2026-12-26): move to the corrected solver versions
+
+Versions: `dev_soil_sph 990b80b`, `dev_soil_peri e5019b0`, `dev_field_efvm ddccf51b`, `dev_couple_peri_cfd f0a1c4f`, `field 67b8701`, `soil 70cf05f`. `soil f3809d9` is also in `Cargo.lock`, through the peridynamics tier. "Before" means commit `8e8101d`. All runs below: `x86_64-linux`, release build.
+
+**Short gates.** No verdict changed, and every gated value agrees before and after to the digits shown, apart from round-off in the conservation errors. In the wall-jet gate the surface speeds of the onset checks change in the fifth digit:
+
+| Gate | Before | After | Verdict |
+|---|---|---|---|
+| Volume conservation, largest error | `1.75e-14` | `1.75e-14` | PASS |
+| Still bed, largest pressure error | `2.04e-15` | `2.04e-15` | PASS |
+| Momentum conservation, largest error | `6.12e-16` | `6.39e-16` | PASS |
+| Ergun pressure drop, largest error | `0.516 %` | `0.516 %` | PASS |
+| Fluidization velocity, Gidaspow | `0.2026 m/s` | `0.2026 m/s` | PASS |
+| Coupled drag on 4 ranks, bed lift | `2.947e-3 m` | `2.947e-3 m` | PASS |
+| Wall jet, critical Shields number (Moon, Mars, Earth) | `0.148, 0.140, 0.131` | `0.148, 0.140, 0.131` | FAIL |
+
+The gate tables of 2026-12-07 above give other values for some of these. Those were already out of date before this move; the READMEs of the gates hold the present ones. The largest difference is the wall jet: `0.268–0.278` was recorded.
+
+**One test result moved.** In `mpi_floor_z_guard`, the mean height of the 256 free parcels goes from `13.997` to `14.037 mm`, on 1, 2 and 4 ranks. The test passes. With only the stress-rotation fix undone, all printed digits return to the old values.
+
+**Early craters.** One short run per plume benchmark, before and after, one core each. These are not gate runs:
+
+| Case | Time | Depth before → after [cm] | Volume before → after [cm³] |
+|---|---|---|---|
+| Stubbs, `8.5 g/s`, `55 D` | `0.30 s` | `1.10 → 1.10` | `6.5 → 6.9` |
+| | `0.45 s` | `5.90 → 6.34` | `246.4 → 248.7` |
+| Metzger, Lunar, `sp = 4 mm`, `24×24×28` | `0.20 s` | `0.58 → 0.58` | `4.9 → 4.2` |
+| | `0.40 s` | `0.98 → 1.29` | `8.7 → 8.8` |
+| Rocket Stage A, `24×24×36`, `sp = 3.6 cm` | `0.10 s` | `3.35 → 3.35` | `407 → 407` |
+| | `0.30 s` | `24.02 → 24.01` | `12,911 → 12,693` |
+| PSI plume, `24×24×32`, `sp = 3.0 cm` | `0.10 s` | `5.15 → 5.15` | `1,270 → 1,270` |
+| | `0.30 s` | `21.53 → 21.59` | `12,738 → 12,716` |
+
+Which fix moves them, from runs with one fix undone or only the gas solvers new:
+
+- **Stress rotation (Jaumann sign):** moves all four. It is the whole change in the rocket case.
+- **Granular transport coefficients:** the rest of the change in the PSI case (`0.02 %` of the volume at `0.30 s`, up to `3.5 %` in one earlier row).
+- **Particle pairs and ghosts (`soil`):** no change in Metzger, rocket and PSI. In Stubbs only the volume changes, by at most `0.3 %`. These runs use one rank. On 1, 2 and 4 ranks the coupled-drag gate agrees with the serial run both before and after.
+- **Gas solvers:** no change in rocket and PSI. In Metzger they take more steps: the convergence residual is now scaled by the whole exchange instead of one gas step, which makes the same limit much stricter, so exchanges that stopped after 10 steps now run to the cap of 20 (mean gas time `0.182 → 0.212 ms` per exchange). With only that scaling and the older stopping rule put back, the mean returns to `0.182 ms`; the stopping rule alone changes nothing. A smaller difference remains from `0.105 s` on, before any gas speed differs in the printed digits. In Stubbs the eroded count and gas speed stay equal in every row; only depth, width and volume differ.
+- **Not used by any case here:** erosion totals, wall heat, body forces and heat conduction.
+
+**The depth reading is coarse.** It is the lowest of a few centre columns, so one parcel can move it by more than a parcel spacing. In Stubbs, two runs with equal eroded counts and gas speeds differ by up to `1.2 cm` in depth at the same time (`sp = 0.8 cm`). Depth changes of that size in the table are not evidence of a physical change.
+
+**Limits:** one run per setting, up to `0.45 s`, before touchdown in the landers. The plume gates were not run again and their verdicts are unchanged; their recorded values predate this move.

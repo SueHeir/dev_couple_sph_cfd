@@ -109,6 +109,8 @@ past $t_{\text{td}} = 0.600\text{ s}$]) and **`mini-2`**
 
 > **Gas and bed cover different times.** Each exchange advances the gas `0.126 ms` but the bed `5.10 ms`, so parcels receive about `41×` the impulse and drag work the gas loses. This is a quasi-steady shortcut, and the gas is not settled when the bed is released: on an `18×18×27` grid, settling it first gives `4.4 cm` instead of `0.5 cm` at `0.05 s`, and `10.8` instead of `6.1 cm` at `0.10 s`. Depths, onset times and rates below carry that lag. Measured intervals are printed as `EXCHANGE` lines. Details: [`VALIDATION.md`](../VALIDATION.md#addendum-2026-12-25-time-covered-per-exchange-in-the-hand-driven-loops).
 
+> **Recorded before the 2026-12-26 move to corrected solver versions.** The runs here have not been repeated. In one short run the move changes crater depth by less than `0.1 %` and volume by `-1.7 %` at `0.30 s` (Stage A). Details: [`VALIDATION.md`](../VALIDATION.md#addendum-2026-12-26-move-to-the-corrected-solver-versions).
+
 | Gate | Observable | Pre-declared pass band | Measured result | Verdict |
 |---|---|---|---|---|
 | **Gate 1** | Global mass/momentum/energy budgets incl. eroded grains & moving-IBM cover/uncover | SPH mass err $\le 10^{-12}$ (all 10 runs), drag-pair sym $\le 10^{-12}$, gas mass/mom/energy closure $\le 10^{-12}$, `n_covered > 0`, `n_fresh > 0` | SPH mass err **`0.000e0`** (all 9 standing runs); drag-pair sym **`9.46e-15`**; gas closure: mass **`3.65e-14`**, momentum **`8.36e-15`**, energy **`2.43e-15`**; **`n_covered = 48`**, **`n_fresh = 32`** (`mini-2`) | **PASS** |

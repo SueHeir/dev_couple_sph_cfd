@@ -65,6 +65,8 @@ Executed in `--release` mode on **`Elizabeths-Mac-Mini`** (`mini-1`) and
 
 > **Gas and bed cover different times.** Each exchange advances the gas `0.078 ms` but the bed `4.98 ms`, so parcels receive about `64×` the impulse and drag work the gas loses. This is a quasi-steady shortcut, and the gas is not settled when the bed is released: at `8.5 g/s, 55 D`, a longer start-up moves crater onset from `0.295` to `0.010 s`. The growth of onset time with `h/D` is the slowed flight of the jet. Depths, onset times and rates below carry that lag. Measured intervals are printed as `EXCHANGE` lines. Details: [`VALIDATION.md`](../VALIDATION.md#addendum-2026-12-25-time-covered-per-exchange-in-the-hand-driven-loops).
 
+> **Recorded before the 2026-12-26 move to corrected solver versions.** The runs here have not been repeated. In one short run the move changes crater depth from `5.90` to `6.34 cm` and volume from `246` to `249 cm³` at `0.45 s` (`8.5 g/s`, `55 D`). Details: [`VALIDATION.md`](../VALIDATION.md#addendum-2026-12-26-move-to-the-corrected-solver-versions).
+
 | Gate | Observable | Pre-registered pass band | Measured result | Status |
 |---|---|---|---|---|
 | **Gate 1** | Underexpanded sonic jet Mach disk (`NPR = 15.0`, `D = 4.93 mm`) | `M_max > 1.25`, `|x_M/D_eff - ref|/ref ≤ 25%`, `n_nonphys == 0` | `M_max = 3.323`, `x_M/D_eff = 2.686` vs `2.547` (**`5.45%`** err), `min_p = 19.6 kPa`, `n_nonphys = 0` | **PASS** |
