@@ -74,6 +74,8 @@ fine SPH baseline `sp = 3.0 cm` (24,064 particles, 20,800 free).
 
 > **Gas and bed cover different times.** Each exchange advances the gas `0.125 ms` but the bed `5.10 ms`, so parcels receive about `41×` the impulse and drag work the gas loses. This is a quasi-steady shortcut, and the gas is not settled when the bed is released: on an `18×18×24` grid, `200` steps per exchange give `3.3 cm` instead of `1.2 cm` at `0.05 s`, and `10.5` instead of `6.8 cm` at `0.10 s`. Depths, onset times and rates below carry that lag. Measured intervals are printed as `EXCHANGE` lines. Details: [`VALIDATION.md`](../VALIDATION.md#addendum-2026-12-25-time-covered-per-exchange-in-the-hand-driven-loops).
 
+> **Recorded times are 2 % short.** These runs counted `5.00 ms` per exchange while the bed and footpads advanced `5.10 ms`. The clock is corrected, so a repeat will meet the bed at a slightly different height and its contact forces will differ.
+
 > **Recorded before the 2026-12-26 move to corrected solver versions.** The runs here have not been repeated. In one short run the move changes crater depth by `+0.3 %` and volume by `-0.2 %` at `0.30 s` (Case B). Details: [`VALIDATION.md`](../VALIDATION.md#addendum-2026-12-26-move-to-the-corrected-solver-versions).
 
 > **Measured gas-force error.** With the shipped 25 steps per exchange, the gas force on the parcels at `0.10 s` of the plume case is off by `25 %`, relative to the force after 8,000 more gas steps on a frozen bed. The net vertical force has the wrong sign: `-31 N` instead of `+126 N`. The crater-depth reading has up to `1.24 cm` round-off scatter in `bench_stubbs_sonic`; it was not measured here. Details: [`VALIDATION.md`](../VALIDATION.md#addendum-2026-12-26-move-to-the-corrected-solver-versions).
