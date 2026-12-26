@@ -615,7 +615,7 @@ fn main() {
     cfd.add_plugins(SonicNozzlePlugin::new(nozzle_bc));
 
     let sph = build_stubbs_sph_bed_app(&cfg, h_jet);
-    let sph_per_couple = ((cfg.common.couple_dt / cfg.common.dt_sph).round() as usize).max(1);
+    let (sph_per_couple, couple_dt) = exchange_steps(cfg.common.couple_dt, cfg.common.dt_sph);
     let mut parent = couple_sph_cfd_volfrac(sph, cfd, RHO_S, pcfg, 0, 0);
     let crater_cfg = stubbs_crater_config(cfg.common.spacing);
 
@@ -664,7 +664,7 @@ fn main() {
         ..qs_init_cfg
     };
 
-    let n_couples = (cfg.common.t_end / cfg.common.couple_dt).ceil() as usize;
+    let n_couples = (cfg.common.t_end / couple_dt).ceil() as usize;
     let host = std::env::var("MAC_RUN_HOST")
         .or_else(|_| std::env::var("HOSTNAME"))
         .unwrap_or_else(|_| "unknown".to_string());
@@ -678,7 +678,7 @@ fn main() {
     );
 
     let mut porosity_scratch = PorosityRefreshScratch::default();
-    let sph_interval = sph_per_couple as f64 * cfg.common.dt_sph;
+    let sph_interval = couple_dt;
     allow_unequal_exchange_intervals(
         &mut parent,
         &format!(
@@ -712,7 +712,7 @@ fn main() {
             let cell = parent.get_mut_resource(TypeId::of::<SubApps>()).unwrap();
             let mut gd = cell.borrow_mut();
             let subs = gd.downcast_mut::<SubApps>().unwrap();
-            advance_subapp_quasi_steady(subs, "cfd", cfg.common.couple_dt, qcfg)
+            advance_subapp_quasi_steady(subs, "cfd", couple_dt, qcfg)
         };
         if k > 0 {
             clock.record(report.pseudo_time_elapsed, sph_interval);
@@ -780,7 +780,7 @@ fn main() {
                 subs.tick("sph");
             }
         }
-        t_sim += cfg.common.couple_dt;
+        t_sim += couple_dt;
     }
 
     println!("EXCHANGE mean: {clock}");

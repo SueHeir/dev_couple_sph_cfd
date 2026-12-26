@@ -519,6 +519,14 @@ pub fn build_sph_bed_app(cfg: &SphBedConfig) -> App {
     app
 }
 
+/// SPH steps per exchange and the time they cover \[s\], nearest to `couple_dt`.
+///
+/// Drivers must advance their clock by the returned time, not by `couple_dt`.
+pub fn exchange_steps(couple_dt: f64, dt_sph: f64) -> (usize, f64) {
+    let steps = (couple_dt / dt_sph).round().max(1.0);
+    (steps as usize, steps * dt_sph)
+}
+
 /// Common CLI configuration shared by volume-fraction PSI benchmarks.
 #[derive(Clone, Debug)]
 pub struct RunArgs {

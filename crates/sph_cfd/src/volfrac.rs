@@ -87,8 +87,8 @@ pub use nozzle::{
 };
 pub mod setup;
 pub use setup::{
-    build_sph_bed_app, coupled_mass_inventory, parse_args, parse_args_from, parse_args_with,
-    predeposit_initial_porosity, predeposit_initial_porosity_in,
+    build_sph_bed_app, coupled_mass_inventory, exchange_steps, parse_args, parse_args_from,
+    parse_args_with, predeposit_initial_porosity, predeposit_initial_porosity_in,
     refresh_porosity_preserve_intrinsic, refresh_porosity_preserve_intrinsic_in,
     refresh_porosity_preserve_intrinsic_with_scratch,
     refresh_porosity_preserve_intrinsic_with_scratch_in, CoupledMassInventory,

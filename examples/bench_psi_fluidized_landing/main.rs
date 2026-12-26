@@ -914,8 +914,8 @@ fn run_landing_case(cfg: &FluidizedArgs, case: LandingCase) {
         fs::create_dir_all(vdir).expect("create video dir");
     }
 
-    let sph_per_couple = ((cfg.couple_dt / cfg.dt_sph).round() as usize).max(1);
-    let n_couples = ((cfg.t_end - t_start) / cfg.couple_dt).ceil() as usize;
+    let (sph_per_couple, couple_dt) = exchange_steps(cfg.couple_dt, cfg.dt_sph);
+    let n_couples = ((cfg.t_end - t_start) / couple_dt).ceil() as usize;
     let video_every = (n_couples / 120).max(1);
     let mut frame_idx = 0usize;
     let mut t_sim = t_start;
@@ -927,7 +927,7 @@ fn run_landing_case(cfg: &FluidizedArgs, case: LandingCase) {
             &format!(
                 "{} CFL-limited gas steps per {:.1e} s of SPH; the gas has not settled, so the crater lags",
                 cfg.cfd_substeps,
-                sph_per_couple as f64 * cfg.dt_sph
+                couple_dt
             ),
         );
     }
@@ -996,7 +996,7 @@ fn run_landing_case(cfg: &FluidizedArgs, case: LandingCase) {
             };
             let gas_time = advance_cfd_steps(&mut parent, t_sim, n_cfd);
             if k > 0 {
-                clock.record(gas_time, sph_per_couple as f64 * cfg.dt_sph);
+                clock.record(gas_time, couple_dt);
             }
             parent.run();
         }
@@ -1152,7 +1152,7 @@ fn run_landing_case(cfg: &FluidizedArgs, case: LandingCase) {
         } else {
             last_tel = advance_sph_prescribed_rigid(&mut parent, &mut lander, cfg.dt_sph, sph_per_couple);
         }
-        t_sim += cfg.couple_dt;
+        t_sim += couple_dt;
     }
 
     if plume_enabled {
@@ -1651,5 +1651,43 @@ fn main() {
             );
             std::process::exit(64);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The bed advances whole SPH steps, so the recorded time must too.
+    #[test]
+    fn recorded_time_is_the_time_the_bed_advanced() {
+        let csv = std::env::temp_dir().join("psi_fluidized_landing_clock/clock.csv");
+        let cfg = FluidizedArgs {
+            nx: 8,
+            nz: 12,
+            spacing: 0.133,
+            t_end: 0.02,
+            cfd_substeps: 1,
+            cfd_init_substeps: 1,
+            out_csv: Some(csv.clone()),
+            tag: "clock".into(),
+            ..Default::default()
+        };
+        run_landing_case(&cfg, LandingCase::Dry);
+        let text = fs::read_to_string(&csv).unwrap();
+        let times: Vec<f64> = text
+            .lines()
+            .skip(1)
+            .map(|line| line.split(',').next().unwrap().parse().unwrap())
+            .collect();
+        assert!(times.len() > 2);
+        for t in &times {
+            let steps = (t - times[0]) / cfg.dt_sph;
+            assert!(
+                (steps - steps.round()).abs() < 1e-2,
+                "t = {t} s is {steps} SPH steps after the start"
+            );
+        }
+        assert!(*times.last().unwrap() >= cfg.t_end - 1e-9);
     }
 }

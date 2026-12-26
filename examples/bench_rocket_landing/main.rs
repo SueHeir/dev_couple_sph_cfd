@@ -843,8 +843,8 @@ fn run_landing_simulation(cfg: &RocketArgs, two_way: bool, severed: bool) {
         fs::create_dir_all(vdir).expect("create video dir");
     }
 
-    let sph_per_couple = ((cfg.couple_dt / cfg.dt_sph).round() as usize).max(1);
-    let n_couples = (cfg.t_end / cfg.couple_dt).ceil() as usize;
+    let (sph_per_couple, couple_dt) = exchange_steps(cfg.couple_dt, cfg.dt_sph);
+    let n_couples = (cfg.t_end / couple_dt).ceil() as usize;
     let video_every = (n_couples / 150).max(1);
     let mut frame_idx = 0usize;
 
@@ -864,7 +864,7 @@ fn run_landing_simulation(cfg: &RocketArgs, two_way: bool, severed: bool) {
         &format!(
             "{} CFL-limited gas steps per {:.1e} s of SPH; the gas has not settled, so the crater lags",
             cfg.cfd_substeps,
-            sph_per_couple as f64 * cfg.dt_sph
+            couple_dt
         ),
     );
     let mut clock = ExchangeClock::default();
@@ -918,7 +918,7 @@ fn run_landing_simulation(cfg: &RocketArgs, two_way: bool, severed: bool) {
         };
         let gas_time = advance_cfd_steps(&mut parent, t_sim, n_cfd);
         if k > 0 {
-            clock.record(gas_time, sph_per_couple as f64 * cfg.dt_sph);
+            clock.record(gas_time, couple_dt);
         }
 
         // Import CFD interphase forces -> SPH
@@ -926,7 +926,7 @@ fn run_landing_simulation(cfg: &RocketArgs, two_way: bool, severed: bool) {
 
         // Optional sub-grid grain-scale Shields surface-erosion closure (allocation-free SoA via shields_scratch)
         let shields_diag = if shields_cfg.enabled {
-            apply_subgrid_shields_step(&mut parent, &shields_cfg, cfg.couple_dt, &mut shields_scratch)
+            apply_subgrid_shields_step(&mut parent, &shields_cfg, couple_dt, &mut shields_scratch)
         } else {
             SubgridShieldsDiagnostics::default()
         };
@@ -1049,7 +1049,7 @@ fn run_landing_simulation(cfg: &RocketArgs, two_way: bool, severed: bool) {
                 sph_per_couple,
             );
         }
-        t_sim += cfg.couple_dt;
+        t_sim += couple_dt;
     }
 
     println!("EXCHANGE mean: {clock}");
@@ -1619,5 +1619,43 @@ fn main() {
             eprintln!("Unknown --mode '{other}' (expected stage_a | stage_b | budget | severed | mpi)");
             std::process::exit(64);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The bed advances whole SPH steps, so the recorded time must too.
+    #[test]
+    fn recorded_time_is_the_time_the_bed_advanced() {
+        let csv = std::env::temp_dir().join("rocket_landing_clock/clock.csv");
+        let cfg = RocketArgs {
+            nx: 8,
+            nz: 12,
+            spacing: 0.133,
+            t_end: 0.02,
+            cfd_substeps: 1,
+            cfd_init_substeps: 1,
+            out_csv: Some(csv.clone()),
+            tag: "clock".into(),
+            ..Default::default()
+        };
+        run_landing_simulation(&cfg, false, true);
+        let text = fs::read_to_string(&csv).unwrap();
+        let times: Vec<f64> = text
+            .lines()
+            .skip(1)
+            .map(|line| line.split(',').next().unwrap().parse().unwrap())
+            .collect();
+        assert!(times.len() > 2);
+        for t in &times {
+            let steps = (t - times[0]) / cfg.dt_sph;
+            assert!(
+                (steps - steps.round()).abs() < 1e-2,
+                "t = {t} s is {steps} SPH steps after the start"
+            );
+        }
+        assert!(*times.last().unwrap() >= cfg.t_end - 1e-9);
     }
 }

@@ -69,6 +69,7 @@ path = "examples/bench_metzger_scour/main.rs"
 [[example]]
 name = "bench_rocket_landing"
 path = "examples/bench_rocket_landing/main.rs"
+test = true
 
 [[example]]
 name = "bench_stubbs_sonic"
@@ -77,6 +78,7 @@ path = "examples/bench_stubbs_sonic/main.rs"
 [[example]]
 name = "bench_psi_fluidized_landing"
 path = "examples/bench_psi_fluidized_landing/main.rs"
+test = true
 
 # ---------------------------------------------------------------------------
 # This repo is a COUPLING: it depends on BOTH partner tiers and joins their

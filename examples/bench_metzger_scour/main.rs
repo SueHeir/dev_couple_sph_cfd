@@ -736,7 +736,7 @@ fn main() {
     }
     // cfd_substeps = 0 in parent schedule because we drive CFD via quasi-steady
     // refresh every `couple_dt`, while parent Export/Import/TickSph handles SPH.
-    let sph_per_couple = ((cfg.common.couple_dt / cfg.common.dt_sph).round() as usize).max(1);
+    let (sph_per_couple, couple_dt) = exchange_steps(cfg.common.couple_dt, cfg.common.dt_sph);
     let mut parent = couple_sph_cfd_volfrac(sph, cfd, RHO_S, pcfg, 0, 0);
     let mut shields_scratch = SubgridShieldsScratch::default();
     let mut porosity_scratch = PorosityRefreshScratch::default();
@@ -812,7 +812,7 @@ fn main() {
         ..qs_init_cfg
     };
 
-    let n_couples = (cfg.common.t_end / cfg.common.couple_dt).ceil() as usize;
+    let n_couples = (cfg.common.t_end / couple_dt).ceil() as usize;
     let video_every = (n_couples / 80).max(1);
     let mut frame_idx = 0usize;
 
@@ -831,7 +831,7 @@ fn main() {
         n_couples, sph_per_couple
     );
 
-    let sph_interval = sph_per_couple as f64 * cfg.common.dt_sph;
+    let sph_interval = couple_dt;
     allow_unequal_exchange_intervals(
         &mut parent,
         &format!(
@@ -870,7 +870,7 @@ fn main() {
             let cell = parent.get_mut_resource(TypeId::of::<SubApps>()).unwrap();
             let mut gd = cell.borrow_mut();
             let subs = gd.downcast_mut::<SubApps>().unwrap();
-            advance_subapp_quasi_steady(subs, "cfd", cfg.common.couple_dt, qcfg)
+            advance_subapp_quasi_steady(subs, "cfd", couple_dt, qcfg)
         };
         if k > 0 {
             clock.record(report.pseudo_time_elapsed, sph_interval);
@@ -881,7 +881,7 @@ fn main() {
 
         // Optional sub-grid grain-scale Shields surface-erosion closure
         let shields_diag = if shields_cfg.enabled {
-            apply_subgrid_shields_step(&mut parent, &shields_cfg, cfg.common.couple_dt, &mut shields_scratch)
+            apply_subgrid_shields_step(&mut parent, &shields_cfg, couple_dt, &mut shields_scratch)
         } else {
             SubgridShieldsDiagnostics::default()
         };
@@ -984,7 +984,7 @@ fn main() {
                 subs.tick("sph");
             }
         }
-        t_sim += cfg.common.couple_dt;
+        t_sim += couple_dt;
     }
 
     println!("EXCHANGE mean: {clock}");
