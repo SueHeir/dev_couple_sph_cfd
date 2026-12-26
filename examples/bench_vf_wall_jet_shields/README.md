@@ -41,41 +41,38 @@ controls.
 
 ## Result (recorded honestly — band not relaxed)
 
-- **Host:** `Elizabeths-Mac-Mini` (`aarch64-apple-darwin`), `--release`
+- **Platform:** `x86_64-linux`, `--release`, 2026-12-26
 - **Shields gravity scaling (`Moon / Mars / Earth`):**
-  `τ_{b,cr} = 2.25 / 5.15 / 13.13 Pa`, fitted exponent **`p = 0.9792`** vs.
+  `τ_{b,cr} = 1.20 / 2.60 / 6.42 Pa`, fitted exponent **`p = 0.9329`** vs.
   `1.0000` (`[0.80, 1.20]`) — **PASS**.
 - **Onset bracketing (Earth):** `0.5 × U_cr` → **`0.0 %`** mobilized;
   `1.8 × U_cr` → **`100.0 %`** mobilized — **PASS**.
 - **Negative controls:**
-  - Severed drag (`GranularDragLaw::Zero`): `surf_vx = 8.67e-20 m/s`, **`0.0 %`**
+  - Severed drag (`GranularDragLaw::Zero`): `surf_vx = 1.50e-20 m/s`, **`0.0 %`**
     mobilized — **PASS**.
-  - Low friction (`μ_s = 0.08` vs. `0.38`): `τ_{b,cr}` drops **`69.6 %`**
-    (`13.13 → 3.99 Pa`, `>= 40 %`) — **PASS**.
+  - Low friction (`μ_s = 0.08` vs. `0.38`): `τ_{b,cr}` drops **`56.7 %`**
+    (`6.42 → 2.78 Pa`, `>= 40 %`) — **PASS**.
 - **Absolute `θ_{cr,meas}` vs. single-grain Shields (1936) / Soulsby &
   Whitehouse (1997):**
-  - Moon (`D_* = 49.3`): `θ_{cr,meas} = 0.2779` vs. `θ_{cr,SW} = 0.0395` (`7.04×`) — **FAIL**.
-  - Mars (`D_* = 65.1`): `θ_{cr,meas} = 0.2768` vs. `θ_{cr,SW} = 0.0438` (`6.32×`) — **FAIL**.
-  - Earth (`D_* = 89.9`): `θ_{cr,meas} = 0.2679` vs. `θ_{cr,SW} = 0.0486` (`5.51×`) — **FAIL**.
-- **Overall gate verdict:** **FAIL (honest physics finding; pass band not relaxed)**.
+  - Moon (`D_* = 49.3`): `θ_{cr,meas} = 0.1479` vs. `θ_{cr,SW} = 0.0395` (`3.75×`) — **FAIL**.
+  - Mars (`D_* = 65.1`): `θ_{cr,meas} = 0.1399` vs. `θ_{cr,SW} = 0.0438` (`3.19×`) — **PASS**.
+  - Earth (`D_* = 89.9`): `θ_{cr,meas} = 0.1310` vs. `θ_{cr,SW} = 0.0486` (`2.69×`) — **PASS**.
+- **Overall gate verdict:** **FAIL** (Moon is outside the band; band not relaxed).
 
-### Physical explanation of the `5.5–7.0×` offset
+> **The record of 2026-12-07 was out of date.** It gave `θ_{cr,meas} = 0.268–0.278` (`5.51–7.04×`, all three FAIL). The code of 2026-12-08 (`7a7a854`) already gives the present Moon value, and the solver versions used before and after 2026-12-26 give the same thresholds. The cause of the change was not found.
 
-Across all three gravities, `θ_{cr,meas} ≈ 0.27–0.28` is invariant with `g` and
-agrees closely with the analytical **μ(I) continuum Coulomb sheet-yield**
-threshold for a surface layer of thickness `h_s ≈ d`:
+### Offset from the single-grain curve
 
-```text
-  θ_{cr,Coulomb} = μ_s (1 - ε) (h_s / d) ≈ 0.38 × 0.60 × 1.2 ≈ 0.274.
-```
+`θ_{cr,meas}` is `2.7–3.7×` the single-grain value and varies little with `g`.
+Shields (1936) / Soulsby & Whitehouse (1997) measure **individual exposed
+spheres** rolling out of a surface pocket (`θ_{cr,SW} ≈ 0.04–0.05`). A continuum
+μ(I) bed has no protruding spheres, so a surface layer must yield as a whole,
+which needs more stress. Rolling at `θ_{cr} ≈ 0.045` requires discrete surface
+grains or a sub-grain entrainment closure.
 
-By contrast, Shields (1936) / Soulsby & Whitehouse (1997) measure **individual
-exposed sphere rolling/pivoting** out of a surface pocket (`θ_{cr,SW} ≈ 0.04–0.05`).
-Because a continuum μ(I) SPH bed has no discrete protruding spheres to pivot
-individually, the entire continuum surface sheet must yield simultaneously along
-the Coulomb plane. Capturing single-grain Shields rolling at `θ_{cr} ≈ 0.045`
-requires either discrete DEM surface grains or a sub-grain rolling/entrainment
-closure on top of the continuum bed.
+The Coulomb estimate for a layer of thickness `h_s ≈ 1.2 d`,
+`θ = μ_s (1 - ε) (h_s / d) ≈ 0.274`, matched the 2026-12-07 numbers. The present
+threshold is about half of it, so that estimate does not explain the result.
 
 ![Wall-jet incipient motion vs Shields (1936)](plots/wall_jet_shields.png)
 

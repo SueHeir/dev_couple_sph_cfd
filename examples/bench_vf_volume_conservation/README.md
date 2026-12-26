@@ -26,13 +26,13 @@ Numerical / MPI / discrete-adjoint verification (DIRT standard).
 
 ## Result
 
-- **Host:** `Elizabeths-Mac-Mini` / `Elizabeths-Mac-Mini-2` (`aarch64-apple-darwin`), `--release`
+- **Platform:** `x86_64-linux`, `--release`, 2026-12-26
 - **Moving SPH bed (all 9 cases):** max relative solid-volume error
   `1.06e-15 – 1.75e-14`, `0` clamped cells — **PASS**.
 - **Multi-rank decompositions (all 5 topologies):** global volume error
   `6.12e-15 – 6.24e-15`, max cell-by-cell `|Δφ| = 1.22e-15` — **PASS**.
 - **Adjoint interpolation (`NearestCell` / `Trilinear` / `QuadraticBSpline`):**
-  `6.97e-15` / `9.25e-16` / `2.18e-15` — **PASS**.
+  `8.71e-16` / `4.63e-16` / `2.02e-15` — **PASS**.
 
 ![Volume conservation, MPI invariance, and adjointness](plots/volume_conservation.png)
 

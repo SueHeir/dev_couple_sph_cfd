@@ -20,9 +20,9 @@ Analytical / well-balancing verification + executable negative control.
 
 ## Result
 
-- **Host:** `Elizabeths-Mac-Mini` (`aarch64-apple-darwin`), `--release`
-- **Positive cases (5/5):** `max |Δρ|/ρ_0 <= 5.18e-15`,
-  `max |Δp|/p_0 <= 2.76e-15`, `max |Δu| <= 1.11e-12 m/s` — **PASS**.
+- **Platform:** `x86_64-linux`, `--release`, 2026-12-26
+- **Positive cases (5/5):** `max |Δρ|/ρ_0 <= 5.56e-15`,
+  `max |Δp|/p_0 <= 2.04e-15`, `max |Δu| <= 8.65e-13 m/s` — **PASS**.
 - **Negative controls (2/2):** `|Δp|/p_0 = 80.6%` (1st-order) and `76.6%`
   (MUSCL), `|Δu| = 88.3 / 58.9 m/s` — **PASS**.
 

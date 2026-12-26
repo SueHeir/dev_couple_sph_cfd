@@ -29,9 +29,9 @@ mesh refinement + executable negative control.
 
 ## Result
 
-- **Host:** `Elizabeths-Mac-Mini` (`aarch64-apple-darwin`), `--release`
-- **Ergun Re sweep (8/8 points):** max relative error **`0.518 %`**
-  (`0.0067 % – 0.518 %`) across `Re_p ∈ [1.05, 542]` — **PASS**.
+- **Platform:** `x86_64-linux`, `--release`, 2026-12-26
+- **Ergun Re sweep (8/8 points):** max relative error **`0.516 %`**
+  (`0.0023 % – 0.516 %`) across `Re_p ∈ [1.05, 542]` — **PASS**.
 - **`Gidaspow` vs `Ergun`:** relative difference **`0.000e+00`** — **PASS**.
 - **Mesh refinement (`N_z = 20, 40, 80` at `Re_p = 52.7`):** error drops
   monotonically `16.30 % → 7.68 % → 0.34 %`.

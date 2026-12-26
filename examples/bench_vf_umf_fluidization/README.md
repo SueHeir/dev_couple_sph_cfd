@@ -33,7 +33,7 @@ coupled dynamical fluidization sweep.
 
 ## Result
 
-- **Host:** `Elizabeths-Mac-Mini` (`aarch64-apple-darwin`), `--release`
+- **Platform:** `x86_64-linux`, `--release`, 2026-12-26
 - **Volume-fraction `Gidaspow` `U_mf`:** **`0.2026 m/s`** (`7.44 %` vs. Wen–Yu
   `0.1885 m/s`, `10.62 %` vs. `plume_surface` `0.1831 m/s`) — **PASS**.
 - **Volume-fraction `MacDonald` `U_mf`:** **`0.1739 m/s`** (`7.73 %` vs. Wen–Yu,
@@ -41,10 +41,10 @@ coupled dynamical fluidization sweep.
 - **Negative control (omit `-V_p ∇p`):** **`0.4433 m/s`** (`+135.2 %` vs.
   Wen–Yu) — **PASS**.
 - **Live two-way dynamical sweep (`0.5×, 0.8×, 1.2×, 1.6× U_mf`):**
-  - Below onset (`0.5×`, `0.8×`): `v_z = 1.68e-4 / 1.88e-4 m/s`,
-    `p_c / p_{c,0} = 26.5 % / 14.5 %` (packed) — **PASS**.
-  - Above onset (`1.2×`, `1.6×`): `v_z = 1.20e-2 / 2.78e-2 m/s`,
-    `p_c / p_{c,0} = 0.34 % / 0.53 %` (fluidized, grain-contact pressure
+  - Below onset (`0.5×`, `0.8×`): `v_z = 1.83e-4 / 2.27e-4 m/s`,
+    `p_c / p_{c,0} = 27.9 % / 16.7 %` (packed) — **PASS**.
+  - Above onset (`1.2×`, `1.6×`): `v_z = 1.25e-2 / 2.85e-2 m/s`,
+    `p_c / p_{c,0} = 0.43 % / 0.62 %` (fluidized, grain-contact pressure
     collapsed) — **PASS**.
 
 ![Minimum fluidization velocity and live dynamical sweep](plots/umf_fluidization.png)
