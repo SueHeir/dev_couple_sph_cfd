@@ -63,6 +63,8 @@ underexpanded Mach-disk standoff at `NPR = 15`) + **resolution convergence**
 Executed in `--release` mode on **`Elizabeths-Mac-Mini`** (`mini-1`) and
 **`Elizabeths-Mac-Mini-2`** (`mini-2`, `aarch64-apple-darwin`, 3/3 unit tests passing).
 
+> **WITHDRAWN (2026-12-26), pending a re-run:** every passing part of Gates 2 to 6 that rests on the crater. The values stay as a record and support no verdict. The bed was released before the jet had settled, the gas force on it was off by about `100 %`, and the depth reading scatters by up to `1.24 cm` between runs that differ only in round-off. In this case the jet is also wrong: it does not spread on its way to the bed, and because the nozzle is narrower than one gas cell its speed depends on the gas grid. The recorded FAILs stay. Gate 1 has no bed and stands. Details: [`VALIDATION.md`](../VALIDATION.md#withdrawal-2026-12-26-crater-contact-and-landing-passes).
+
 > **Gas and bed cover different times.** Each exchange advances the gas `0.078 ms` but the bed `4.98 ms`, so parcels receive about `64×` the impulse and drag work the gas loses. This is a quasi-steady shortcut, and the gas is not settled when the bed is released: at `8.5 g/s, 55 D`, a longer start-up moves crater onset from `0.295` to `0.010 s`. The growth of onset time with `h/D` is the slowed flight of the jet. Depths, onset times and rates below carry that lag. Measured intervals are printed as `EXCHANGE` lines. Details: [`VALIDATION.md`](../VALIDATION.md#addendum-2026-12-25-time-covered-per-exchange-in-the-hand-driven-loops).
 
 > **Recorded times are 0.4 % long.** These runs counted `5.00 ms` per exchange while the bed advanced `4.98 ms`. The clock is corrected.
@@ -74,14 +76,14 @@ Executed in `--release` mode on **`Elizabeths-Mac-Mini`** (`mini-1`) and
 | Gate | Observable | Pre-registered pass band | Measured result | Status |
 |---|---|---|---|---|
 | **Gate 1** | Underexpanded sonic jet Mach disk (`NPR = 15.0`, `D = 4.93 mm`) | `M_max > 1.25`, `|x_M/D_eff - ref|/ref ≤ 25%`, `n_nonphys == 0` | `M_max = 3.323`, `x_M/D_eff = 2.686` vs `2.547` (**`5.45%`** err), `min_p = 19.6 kPa`, `n_nonphys = 0` | **PASS** |
-| **Gate 2** | Linear mass-flow scaling `dV/dt = k·ṁ + b` (`5.2 / 7.0 / 8.5 g/s` at `h/D = 55, 70`; Stubbs & Mehta Eq. 21) | `0 < dV/dt(5.2) < dV/dt(7.0) < dV/dt(8.5)`, linear `R² ≥ 0.90`, `|k - k_exp|/k_exp ≤ 50%` (`k_exp = 43.91 cm³/g`; Stubbs exp passes) | Positive & monotonic at both `55D` (`307.7 < 325.9 < 389.9 cm³/s`, `k = 24.4` [`-44.4%`, **PASS**], `R² = 0.874`) & `70D` (`300.6 < 381.6 < 525.1 cm³/s`, `R² = 0.956` [**PASS**], `k = 67.3` [`+53.2%`]) | **FAIL (honest)** |
+| **Gate 2** | Linear mass-flow scaling `dV/dt = k·ṁ + b` (`5.2 / 7.0 / 8.5 g/s` at `h/D = 55, 70`; Stubbs & Mehta Eq. 21) | `0 < dV/dt(5.2) < dV/dt(7.0) < dV/dt(8.5)`, linear `R² ≥ 0.90`, `|k - k_exp|/k_exp ≤ 50%` (`k_exp = 43.91 cm³/g`; Stubbs exp passes) | Positive & monotonic at both `55D` (`307.7 < 325.9 < 389.9 cm³/s`, `k = 24.4` [`-44.4%`, **WITHDRAWN**, was PASS], `R² = 0.874`) & `70D` (`300.6 < 381.6 < 525.1 cm³/s`, `R² = 0.956` [**WITHDRAWN**, was PASS], `k = 67.3` [`+53.2%`]) | **FAIL (honest)** |
 | **Gate 3** | Absolute `dV/dt` vs Stubbs (2024) Fig. 5.17 (`83.1 / 153.3 / 228.5 cm³/s`) | Within `±50%` of Stubbs mean for all three `ṁ` at `55D` & `70D` | `5.2 g/s`: `308 / 301` (`+270% / +262%`); `7.0 g/s`: `326 / 382` (`+113% / +149%`); `8.5 g/s`: `390 / 525` (`+71% / +130%`) | **FAIL (honest)** |
-| **Gate 4** | Time-resolved `d(t)` & `V(t)` (`8.5 g/s`, `55D & 70D`) + log fit | `d` rel RMSE `≤ 35%`, `V` rel RMSE `≤ 50%`, log `R² ≥ 0.85` | `V(t)` rel RMSE **`44.4%`** at `55D` (**PASS** sub-band) and `93.3%` at `70D`; `d(t)` rel RMSE `122% / 275%` (hits `63.3 mm` bed floor); log `R² = 0.78 / 0.77` | **FAIL (honest)** |
-| **Gate 5** | Height sweep `h/D ∈ {25, 40, 55, 70, 80}` (`8.5 g/s`) | Monotonic `d(h/D)` decrease at `t_cmp`, `CV(dV/dt) ≤ 35%` over `55–80D` | **`CV(dV/dt) = 15.0%`** (**PASS** sub-band); early `d(0.30 s)` decreases `63.3 > 50.9 > 10.9 > 0.0 = 0.0 mm`, but all 5 hit `63.3 mm` floor by `t_cmp = 0.88 s` | **FAIL (honest)** |
-| **Gate 6** | SPH (`10/8/6.5 mm`) & CFD (`16/24/32`) convergence (`t = 0.415 s`) & mass | Fine-med `≤ 25%`; `max_mass_err ≤ 1e-12` across all 14 runs | SPH `0.04%`, CFD `0.00%` (floor-saturated at `63.3 mm`); bit-exact `0.000e0` mass on 8/14 runs (incl. `conv_sph_fine`), 1–4 parcel escape (`1.78e-4`–`7.11e-4`) on 6 high-energy runs | **FAIL (honest)** |
+| **Gate 4** | Time-resolved `d(t)` & `V(t)` (`8.5 g/s`, `55D & 70D`) + log fit | `d` rel RMSE `≤ 35%`, `V` rel RMSE `≤ 50%`, log `R² ≥ 0.85` | `V(t)` rel RMSE **`44.4%`** at `55D` (**WITHDRAWN**, was a PASS sub-band) and `93.3%` at `70D`; `d(t)` rel RMSE `122% / 275%` (hits `63.3 mm` bed floor); log `R² = 0.78 / 0.77` | **FAIL (honest)** |
+| **Gate 5** | Height sweep `h/D ∈ {25, 40, 55, 70, 80}` (`8.5 g/s`) | Monotonic `d(h/D)` decrease at `t_cmp`, `CV(dV/dt) ≤ 35%` over `55–80D` | **`CV(dV/dt) = 15.0%`** (**WITHDRAWN**, was a PASS sub-band); early `d(0.30 s)` decreases `63.3 > 50.9 > 10.9 > 0.0 = 0.0 mm`, but all 5 hit `63.3 mm` floor by `t_cmp = 0.88 s` | **FAIL (honest)** |
+| **Gate 6** | SPH (`10/8/6.5 mm`) & CFD (`16/24/32`) convergence (`t = 0.415 s`) & mass | Fine-med `≤ 25%`; `max_mass_err ≤ 1e-12` across all 14 runs | SPH `0.04%`, CFD `0.00%` (**WITHDRAWN**, was inside the band: all runs sit on the floor at `63.3 mm`); bit-exact `0.000e0` mass on 8/14 runs (incl. `conv_sph_fine`), 1–4 parcel escape (`1.78e-4`–`7.11e-4`) on 6 high-energy runs | **FAIL (honest)** |
 | **Gate 7** | Severed-drag negative control (`GranularDragLaw::Zero`, `8.5 g/s, 55D`) | `d_max < 1.0 mm` and `max_eroded == 0` | Final volume drops **283×** (`249.4 → 0.88 cm³`, peak `4.01 cm³`), depth drops **5.8×** (`63.3 → 10.92 mm`), `mass_err = 0.000e0`, but `-V_p ∇p` alone indents `10.92 mm` | **FAIL (honest)** |
 
-- **Overall verdict:** **FAIL (honest physics & domain-depth findings; no pass band relaxed)**.
+- **Overall verdict:** **FAIL (honest physics & domain-depth findings; no pass band relaxed)**. Standing: Gate 1 PASS, Gates 2 to 7 FAIL. Agreement with Stubbs quoted in items 1 and 2 below is withdrawn.
 
 ## Honest Assessment of Weaknesses & Physical Diagnosis
 
@@ -97,6 +99,8 @@ Executed in `--release` mode on **`Elizabeths-Mac-Mini`** (`mini-1`) and
    Bit-exact `0.000e0` mass conservation holds on 8/14 runs (including all 4 convergence runs and `ctrl_severed`), while 6 high-energy `7.0–8.5 g/s` runs lose 1–4 of 5625 parcels (`1.78e-4`–`7.11e-4`) through the top `z` boundary during vigorous ejecta lofting. Deeper beds (`H_bed = 12 cm`), turbulent jet mixing (RANS/LES), and higher-ceiling ejecta capture are tracked as follow-ups.
 
 ## Committed Plots
+
+The three crater figures below the first are **WITHDRAWN** as evidence.
 
 - ![Underexpanded sonic jet Mach disk (Gate 1)](plots/underexpanded_mach_disk.png)
 - ![Erosion rate vs mass flow rate (Gates 2 & 3)](plots/mdot_scaling_vs_stubbs.png)

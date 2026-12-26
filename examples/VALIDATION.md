@@ -24,6 +24,10 @@ isn't reached.
 > every Rust path in the repository fails to compile against today's upstream
 > `soil`/`dev_soil_sph`, so the diagnostics below could not be re-measured for this
 > index — see [Execution status](#execution-status).
+>
+> **Update, 2026-12-26:** the repository builds again and gates were added below. Every
+> pass that rested on a plume crater or landing has since been withdrawn, see the
+> [withdrawal entry of 2026-12-26](#withdrawal-2026-12-26-crater-contact-and-landing-passes).
 
 ## Scope boundary this repository asserts, and which this index does not relax
 
@@ -573,6 +577,8 @@ are recorded in [`VERIFICATION.md`](VERIFICATION.md).
 
 ## Addendum (2026-12-07): First PSI crater validation — [`bench_metzger_scour`](bench_metzger_scour/README.md)
 
+> **WITHDRAWN (2026-12-26), pending a re-run:** Gates 4, 5 and 7 and the passing parts of Gate 2. See the [withdrawal entry of 2026-12-26](#withdrawal-2026-12-26-crater-contact-and-landing-passes).
+
 Reproduces Metzger's subsonic pipe-jet scour holes (`D = 0.95 cm`, `H = 7.62 cm`,
 `30 m/s`, `101.3 kPa`, `250–300 µm` sand) against the 22 committed Zenodo
 `doi:10.5281/zenodo.10611667` reduced-gravity runs (`1.67 / 3.73 / 9.81 / 17.66 m/s²`;
@@ -615,6 +621,8 @@ granular SPH bed (`dev_soil_sph`). Executed in `--release` on
   and side-by-side MP4 [`metzger_scour_comparison.mp4`](bench_metzger_scour/plots/metzger_scour_comparison.mp4).
 
 ### `bench_rocket_landing` — 3-D Rocket Plume–Surface Interaction & Footpad Landing (`examples/bench_rocket_landing/`)
+
+> **WITHDRAWN (2026-12-26), pending a re-run:** Gates 2 and 3 and Stage B, leaving 4 of the 7 PASS. See the [withdrawal entry of 2026-12-26](#withdrawal-2026-12-26-crater-contact-and-landing-passes).
 
 Headline PSI demonstration coupling a descending 3-D generic rocket lander with a
 hot underexpanded supersonic exhaust plume (`cfd_ibm::MovingBodyIbmPlugin` +
@@ -672,6 +680,8 @@ remaining runs after `mac-run` exited 75 with both Mac minis 4/4 occupied).
 
 ## Addendum (2026-12-07): First compressible sonic-jet crater gate — [`bench_stubbs_sonic`](bench_stubbs_sonic/README.md)
 
+> **WITHDRAWN (2026-12-26), pending a re-run:** the passing parts of Gates 2 to 6. Gate 1 stands. See the [withdrawal entry of 2026-12-26](#withdrawal-2026-12-26-crater-contact-and-landing-passes).
+
 Reproduces Stubbs's atmospheric sonic-nozzle cratering experiments (`D = 4.93 mm`,
 choked sonic `M_e = 1.0`, `u_e = 313.8 m/s = const`, `J = ṁ u_e ∝ ṁ`,
 `ṁ = 5.2 / 7.0 / 8.5 g/s`, `h/D = 25–80`, `101.3 kPa`, `600–850 µm` quartz sand,
@@ -722,6 +732,8 @@ in `--release` on **`Elizabeths-Mac-Mini`** & **`Elizabeths-Mac-Mini-2`** (`aarc
 
 ## Addendum (2026-12-07): Turbulent RANS SST & coupling-ablation follow-up — [`bench_metzger_scour`](bench_metzger_scour/README.md)
 
+> **WITHDRAWN (2026-12-26), pending a re-run:** Gate 7, and the match of Lunar and Mars depths with Zenodo. Gate 6 stands. See the [withdrawal entry of 2026-12-26](#withdrawal-2026-12-26-crater-contact-and-landing-passes).
+
 Follow-up enabling viscous + Menter $k$–$\omega$ SST RANS turbulence (`cfd_turbulence`,
 `dev_field_efvm` PR #97) with free-shear `ω_amb = U_e/D = 3158 /s`, bounded
 `ω_min = 0.2 U_e/D` (preventing explicit negative `CD_kw < 0` collapse in
@@ -757,6 +769,8 @@ on **`Elizabeths-Mac-Mini`** / **`Elizabeths-Mac-Mini-2`** (`aarch64-apple-darwi
   gap. All plots, `results_summary.json`, and `metzger_scour_comparison.mp4` regenerated.
 
 ## Addendum (2026-12-08): Sub-grid grain-scale Shields surface-erosion closure (`sph_cfd::volfrac::shields_erosion`)
+
+> **WITHDRAWN (2026-12-26), pending a re-run:** the Gate 7 PASS. Gate 6 and the unit tests stand. See the [withdrawal entry of 2026-12-26](#withdrawal-2026-12-26-crater-contact-and-landing-passes).
 
 Added an application-neutral, continuum-regime SPH sub-grid grain-scale Shields shear-stress
 surface-erosion closure (`crates/sph_cfd/src/volfrac/shields_erosion.rs`, never DEM) bridging
@@ -801,6 +815,8 @@ migration-safe `SphSubgridErosionData` SoA column).
 
 ## Addendum (2026-12-08): `bench_psi_fluidized_landing` — Coupled PSI Fluidized-Regolith Landing & Bearing Capacity
 
+> **WITHDRAWN (2026-12-26), pending a re-run:** Gates 1 and 2 and the SPH resolution PASS. The dry case, Case D, conservation, positivity and ranks stand. See the [withdrawal entry of 2026-12-26](#withdrawal-2026-12-26-crater-contact-and-landing-passes).
+
 Added [`examples/bench_psi_fluidized_landing/`](bench_psi_fluidized_landing/README.md) on top of
 the cleaned `crates/sph_cfd` crate (`sph_cfd::volfrac` + `sph_cfd::lander`), addressing Liz's
 2026-12-08 review ("feet looked disconnected from SPH particles; key goal is PSI leading to
@@ -820,6 +836,8 @@ and `dev_soil_sph/examples/defluidization` to live two-way CFD-plume fluidizatio
 - **Required 1080p H.264 MP4 (< 15 MB):** [`plots/psi_fluidized_landing_1080p.mp4`](bench_psi_fluidized_landing/plots/psi_fluidized_landing_1080p.mp4) (`2.31 MB`, side-by-side Dry vs Live Plume $y = 0$ slice + synchronized telemetry + Case C asymmetric tilt clip).
 
 ## Addendum (2026-12-08): Two-way `PostFlux` RK-stage Shields momentum sink (`SubgridShieldsSinkPlugin`)
+
+> **WITHDRAWN (2026-12-26), pending a re-run:** the Gate 7 PASS. Gate 6 and the unit and MPI tests stand. See the [withdrawal entry of 2026-12-26](#withdrawal-2026-12-26-crater-contact-and-landing-passes).
 
 Wired `apply_cfd_reaction = true` for `sph_cfd::volfrac::shields_erosion` into a reusable
 `MeshScheduleSet::PostFlux` RK-stage momentum + work sink plugin (`SubgridShieldsSinkPlugin`,
@@ -855,6 +873,8 @@ limiting so stiff sinks never reverse wall-jet velocity while recovering exact s
 
 ## Addendum (2026-12-08): `bench_psi_fluidized_landing` — Sub-cell `MovingNozzle` Flux Weighting & Fine SPH `sp = 3.0 cm` Campaign
 
+> **WITHDRAWN (2026-12-26), pending a re-run:** Gates 1 to 3 and the resolution PASSes of Gate 4. The dry case, Case D, gas budget, positivity and ranks stand. See the [withdrawal entry of 2026-12-26](#withdrawal-2026-12-26-crater-contact-and-landing-passes).
+
 Bumped `dev_field_efvm` in `Cargo.lock` (`11fb9ac9 → 0de19d05`) to adopt exact sub-cell
 area-preserving circular nozzle flux weighting in `MovingNozzle` (enabled by default) and
 re-ran the full `examples/bench_psi_fluidized_landing` campaign on Apple Silicon Mac minis
@@ -873,6 +893,8 @@ re-ran the full `examples/bench_psi_fluidized_landing` campaign on Apple Silicon
 - **Updated plots & 1080p H.264 MP4 (< 15 MB):** [`plots/psi_fluidized_landing_1080p.mp4`](bench_psi_fluidized_landing/plots/psi_fluidized_landing_1080p.mp4) (`2.09 MB`), [`four_case_bearing_comparison.png`](bench_psi_fluidized_landing/plots/four_case_bearing_comparison.png), [`case_c_asymmetric_tilt.png`](bench_psi_fluidized_landing/plots/case_c_asymmetric_tilt.png), [`resolution_conservation_mpi.png`](bench_psi_fluidized_landing/plots/resolution_conservation_mpi.png), [`psi_fluidized_keyframes.png`](bench_psi_fluidized_landing/plots/psi_fluidized_keyframes.png).
 
 ## Addendum (2026-12-08): `bench_psi_fluidized_landing` — Reflective `z_low` Floor Guard & Gate 4 **4 / 4 PASS**
+
+> **WITHDRAWN (2026-12-26), pending a re-run:** the 4 / 4 PASS. Gate 4 keeps mass, gas budget, positivity and ranks, and loses its resolution part. See the [withdrawal entry of 2026-12-26](#withdrawal-2026-12-26-crater-contact-and-landing-passes).
 
 Hardened the bottom floor boundary in [`examples/bench_psi_fluidized_landing/main.rs`](bench_psi_fluidized_landing/main.rs) by registering a reflective `z_low` floor guard (`FloorZGuardConfig` / `enforce_floor_z_guard` at `z_min = -H_BED - 1.0 * sp`, restitution `0.5`, scheduled in `ParticleSimScheduleSet::PostInitialIntegration` before `PreExchange`/`pbc`) and re-ran `case_b_sph_coarse` (`sp = 4.5 cm`) and `budget` in `--release` on **`Elizabeths-Mac-Mini-2`** (`aarch64-apple-darwin`, `wall = 568.6 s` / `1.1 s`):
 
@@ -893,6 +915,8 @@ Snapped `H_BED` in [`examples/bench_metzger_scour/main.rs`](bench_metzger_scour/
 - **Committed plot & machine-readable summary:** [`crater_half_window_and_gravity_pope_partial.png`](bench_metzger_scour/plots/crater_half_window_and_gravity_pope_partial.png) and [`results_summary.json`](bench_metzger_scour/results_summary.json).
 
 ## Addendum (2026-12-08): `bench_rocket_landing` — Deep-Bed ($H_{\text{bed}} = 0.50\text{ m}$) Sub-cell `MovingNozzle` & Partial-Parcel Shields Refresh
+
+> **WITHDRAWN (2026-12-26), pending a re-run:** Gate 3 and Stage B. Gates 1, 4 and 5 and the negative control stand. See the [withdrawal entry of 2026-12-26](#withdrawal-2026-12-26-crater-contact-and-landing-passes).
 
 > **WITHDRAWN (2026-12-25), pending a re-run:** the opt-in `stage_a_partial_erosion` PASS. The other gates stand. See the [withdrawal entry](#withdrawal-2026-12-25-partial-porosity-erosion-results).
 
@@ -928,6 +952,8 @@ Follow-up half-window (`32×16×36`, Pope SST + `--subgrid-shields --partial-por
 
 ## Addendum (2026-12-08): `bench_rocket_landing` — Acoustic-Timescale Settling & Crater-Footprint Volume Integration (Gate 2 PASS, 8/8 PASS)
 
+> **WITHDRAWN (2026-12-26), pending a re-run:** Gates 2 and 3, and with them the 8 / 8 PASS. See the [withdrawal entry of 2026-12-26](#withdrawal-2026-12-26-crater-contact-and-landing-passes).
+
 > **WITHDRAWN (2026-12-25), pending a re-run:** the partial-erosion gate counted in 8/8, leaving 7/7 PASS and 1 withdrawn. See the [withdrawal entry](#withdrawal-2026-12-25-partial-porosity-erosion-results).
 
 Resolved the Gate 2 Earth 1-g whole-bed elastic bounce (`p = +0.008` honest FAIL above) on $H_{\text{bed}} = 0.50\text{ m}$ without widening any pass band by pairing `HydrostaticSettleConfig::for_bed` (`1410` damped + `235` undamped verification steps, `vrms = 0.0029 m/s` at 1-g, `0.0008 m/s` at Mars) with optional crater-footprint volume integration (`CraterConfig::r_volume_max = Some(0.45)`, strictly inside the footpad circle and excluding truncated outer-edge columns on `[-0.60, 0.60]^2`; default `None` preserves existing callers). Re-ran `stage_a_earth1g`, `stage_a_sph_coarse`, and `stage_a_sph_fine` (wall-capped at $t = 0.725\text{ s}$, past $t_{\text{td}} = 0.600\text{ s}$) on **`Elizabeths-Mac-Mini`** (`mini-1`, `aarch64-apple-darwin`) and `stage_a_med` on **`Elizabeths-Mac-Mini-2`** (`mini-2`, `aarch64-apple-darwin`); `sph_cfd` unit tests (`64 passed, 0 failed`) verified `r_volume_max` enclosure/clipping.
@@ -937,6 +963,8 @@ Resolved the Gate 2 Earth 1-g whole-bed elastic bounce (`p = +0.008` honest FAIL
 - **Overall verdict:** **8 / 8 PASS** via `examples/bench_rocket_landing/sweep.py --skip-video` (exit `0`, zero relaxed pass bands, bit-exact `0.000e0` SPH mass error across all 10 runs). Updated [`results_summary.json`](bench_rocket_landing/results_summary.json) and static plots.
 
 ## Addendum (2026-12-09): `bench_rocket_landing` — Full Consistent Refresh Under `HydrostaticSettleConfig::for_bed`, `r_volume_max = Some(0.45)` & Fixed `extract_bed_surface` Column Widths
+
+> **WITHDRAWN (2026-12-26), pending a re-run:** Gates 2 and 3 and Stage B, leaving 4 / 4 standing gates PASS and 4 withdrawn. See the [withdrawal entry of 2026-12-26](#withdrawal-2026-12-26-crater-contact-and-landing-passes).
 
 > **WITHDRAWN (2026-12-25), pending a re-run:** the opt-in `stage_a_partial_erosion` PASS, leaving 7/7 PASS and 1 withdrawn. See the [withdrawal entry](#withdrawal-2026-12-25-partial-porosity-erosion-results).
 
@@ -999,7 +1027,7 @@ Follow-up half-window runs in [`examples/bench_metzger_scour/`](bench_metzger_sc
 - **Defect:** the porosity refresh deposited the intact volume `(1 - ξ) V_p` and rescaled the gas to match, but each CFD stage then deposited the full volume `V_p` again. The gas flowed through an un-eroded bed, drag acted on the full volume, and exchanges added gas mass and pressure. In the transient driver, the porosity-rate term also counted the refresh a second time.
 - **Closed box, gas at rest, `ξ = 0.5`, before the fix:** mean pressure rose from `101,325` to `297,289 Pa` and gas mass from `1.280e-4` to `2.750e-4 kg` in 5 transient exchanges. The quasi-steady driver used for Metzger raised pressure by `8 %` at the first exchange. Both now hold pressure to `1e-9` and gas mass to `1e-11` relative on 1, 2 and 4 ranks (`mpi_partial_erosion_closed_box`).
 - **Withdrawn, `bench_metzger_scour`:** the two "Pope SST + partial Shields" rows; all half-window sweeps at `sp = 4.0`, `2.5` and `2.0 mm`, including **Gate 4 PASS (`p = -1.2760`)**, its earlier FAIL values, the Gate 2 `R²` sub-gate passes, the `--shields-rate-scale` and fine-jet runs; the decoupled-sink runs and their conclusion; five plots.
-- **Withdrawn, `bench_rocket_landing`:** the "Partial Erosion (Opt-In)" PASS and its curves in `stage_a_crater_and_scaling.png`. The suite is now 7/7 PASS with 1 withdrawn.
+- **Withdrawn, `bench_rocket_landing`:** the "Partial Erosion (Opt-In)" PASS and its curves in `stage_a_crater_and_scaling.png`. The suite was then 7/7 PASS with 1 withdrawn.
 - **Rocket Gates 1 and 4 now leave the withdrawn run out:** 9 runs instead of 10. Gate 4's minimum temperature becomes `233.8 K`; the earlier `12.10 K` and `10.16 K` came from withdrawn runs. Minimum density and pressure do not change, and no pass band changed.
 - **Not affected:** runs without the flag, including the pre-registered Metzger gate table, the discrete Shields runs and all other rocket gates (short Metzger and rocket runs with the flag off give identical CSVs before and after the fix); severed controls, where the closure is inactive; and the MPI sink tests, which call the closure directly.
 
@@ -1028,7 +1056,7 @@ The Lunar–Earth exponent from these rates moves from `-1.087` to `-1.152`. Tha
 
 - **Defect:** a porosity refresh rescales the gas to the new `ε`. In transient drivers with a moving bed, the next gas step then applied `-p ∂ε/∂t` for the same change. The earlier fix covered only `--partial-porosity-erosion`; now every refresh rebases the rate tracker.
 - **Test:** `mpi_partial_erosion_closed_box`, erosion off, gas at rest at `101,325 Pa`, bed moved by `0.5 mm` per exchange. Before, the first exchange gave `100,166–102,575 Pa`; now pressure holds to `1e-9` relative on 1, 2 and 4 ranks, with both the transient and the quasi-steady driver.
-- **Recorded runs that contain it:** `bench_rocket_landing` Stage A and Stage B, and the plume cases of `bench_psi_fluidized_landing`. **They predate this fix and are not withdrawn**, because the effect is in the last printed digits. The driver resets the gas clock every exchange, so the change is spread over about `4.9 ms` but acts for one gas step of about `5 µs`.
+- **Recorded runs that contain it:** `bench_rocket_landing` Stage A and Stage B, and the plume cases of `bench_psi_fluidized_landing`. **They predate this fix and are not withdrawn for it**, because the effect is in the last printed digits. The driver resets the gas clock every exchange, so the change is spread over about `4.9 ms` but acts for one gas step of about `5 µs`.
 - **Not affected:** `bench_metzger_scour` and `bench_stubbs_sonic` hold the rate at zero (identical CSVs over `0.10 s`, wall time aside), and drivers without a refresh.
 
 Largest difference before against after, `x86_64-linux`, `t = 0–0.30 s` (before touchdown), over 61 rows:
@@ -1086,7 +1114,7 @@ Effect of giving the gas more steps, with everything else unchanged:
 - `bench_rocket_landing` Gate 2, and Gate 3, where a fixed count gives finer grids less gas time.
 - `bench_psi_fluidized_landing` Gates 2 and 3, and its CFD resolution check for the same reason.
 
-They are not withdrawn here. **Limits:** one short run per setting, coarse lander grids, no run past touchdown, and the counts with more steps were not themselves shown to be converged.
+They are now withdrawn, see the [withdrawal entry of 2026-12-26](#withdrawal-2026-12-26-crater-contact-and-landing-passes). **Limits:** one short run per setting, coarse lander grids, no run past touchdown, and the counts with more steps were not themselves shown to be converged.
 
 Other coupled drivers: `bench_vf_umf_fluidization`, `bench_vf_wall_jet_shields` and both budget modes use one gas step per equal SPH step, and the interval check enforces it. `bench_vf_momentum_conservation` and Gate B of `bench_vf_mpi_coupled_drag` move the parcels with the gas step itself. Gate C of `bench_vf_mpi_coupled_drag` already declares its `5.9×` mismatch. The remaining drivers keep the bed fixed or have no gas force.
 
@@ -1150,4 +1178,60 @@ Which fix moves them, from runs with one fix undone or only the gas solvers new:
 
 In Stubbs, rocket and PSI the net vertical force has the wrong sign. The Metzger jet stays unsteady: its residual levels off at `2e-2` to `5e-2`, far above the limit of `1e-5`, so more steps do not make it converge, and its errors include that unsteadiness. One or two bed times per case, default grids.
 
-**Limits:** one run per setting, up to `0.45 s`, before touchdown in the landers. The plume gates were not run again and their verdicts are unchanged; their recorded values predate this move.
+**Limits:** one run per setting, up to `0.45 s`, before touchdown in the landers. The plume gates were not run again, and their recorded values predate this move. Their passes are now withdrawn, see the [withdrawal entry of 2026-12-26](#withdrawal-2026-12-26-crater-contact-and-landing-passes).
+
+## Withdrawal (2026-12-26): crater, contact and landing passes
+
+**Status: WITHDRAWN, pending a re-run.** Every PASS that rests on a crater, or on footpads landing in one, is withdrawn in the four plume benchmarks. **No crater or plume-landing result in this repository now supports a passing verdict.** Recorded FAILs stay as they are. No gate, tolerance, configuration or recorded value changed.
+
+**Reasons for all four:**
+
+- **The bed was released before the jet had settled.** The start-up is shorter than the gas needs to reach a steady force on the bed.
+- **The gas force had not converged.** It was off by `25` to `100 %` against a settled gas on the same bed. In Stubbs, rocket and PSI the net force on the bed had the wrong direction. See the [table above](#addendum-2026-12-26-move-to-the-corrected-solver-versions).
+
+**Reasons for each case.** The numbers without a link come from study runs that are not in this repository:
+
+| Benchmark | Further faults |
+|---|---|
+| `bench_stubbs_sonic` | The jet does not spread on its way to the bed. The nozzle is narrower than one gas cell, so jet speed follows the gas grid. The crater reaches the bed floor within about `0.06 s`. Depth reading scatters by up to `1.24 cm` from round-off |
+| `bench_metzger_scour` | The gas solver does not converge at the shipped preconditioner setting (about `9 %` force error). The open top adds momentum to the jet. Depth depends on the gas grid. Depth reading scatters by up to `0.13 cm` |
+| `bench_rocket_landing` | First-order gas flux: seepage through the bed is about 6 times the drag law, and craters are about a quarter too shallow at `0.20 s`. `4` to `5 %` of the nozzle flow leaks through the curved hull. The depth reading is the lowest of four columns, not the crater centre |
+| `bench_psi_fluidized_landing` | First-order gas flux and hull leak, as for the rocket |
+
+**Gate by gate:**
+
+| Benchmark, gate | What it reads | Now |
+|---|---|---|
+| Stubbs 1 | Free jet, no bed | **PASS** stands |
+| Stubbs 2 | Crater volume rate against mass flow | FAIL; passing slope, fit and order withdrawn |
+| Stubbs 3 | Crater volume rate | FAIL; had no passing part |
+| Stubbs 4 | Crater depth and volume over time | FAIL; passing volume curve withdrawn |
+| Stubbs 5 | Crater depth and volume rate against height | FAIL; passing spread withdrawn |
+| Stubbs 6 | Crater depth on three grids; SPH mass | FAIL on mass; passing convergence withdrawn |
+| Stubbs 7 | Crater without drag | FAIL stays |
+| Metzger 1, 2, 3 | Crater depth, its log fit, volume rate | FAIL; one passing fit constant withdrawn (Gate 2, Pope run) |
+| Metzger 4 | Crater against gravity | FAIL; order and match of Lunar and Mars depths withdrawn |
+| Metzger 5 | Crater depth on three grids | FAIL; passing gas-grid part withdrawn |
+| Metzger 6 | SPH mass | **PASS** stands |
+| Metzger 7 | Crater without drag, but **with** the gas pressure force | PASS **WITHDRAWN** |
+| Rocket 1, 4, 5 | Budgets, positivity, rank agreement | **PASS** stands |
+| Rocket 2 | Crater growth, gravity trend, footpad force | PASS **WITHDRAWN** |
+| Rocket 3 | Crater depth and radius on three grids | PASS **WITHDRAWN** |
+| Rocket negative control | Bed with every gas force switched off | **PASS** stands |
+| Rocket Stage B | Lander settling in the crater | PASS **WITHDRAWN** |
+| Rocket partial erosion | Crater | Withdrawn on 2026-12-25 |
+| PSI 1 | Footpad contact, dry and in the plume case | PASS **WITHDRAWN**; the dry half stands |
+| PSI 2 | Sinkage in the plume case against the dry case | PASS **WITHDRAWN**; Case D uses no plume and its values stand |
+| PSI 3 | Tilt on the crater rim | PASS **WITHDRAWN** |
+| PSI 4 | Budgets, mass, positivity, ranks, and sinkage on three grids | Resolution **WITHDRAWN**; the rest **PASS** |
+
+| Suite | Gates passing before | Standing now | Withdrawn today |
+|---|---|---|---|
+| Stubbs | 1 of 7 | 1 | 0 whole gates, parts of 4 |
+| Metzger, main table | 2 of 7 | 1 | 1 |
+| Rocket | 7, and 1 already withdrawn | 4 | 3 |
+| PSI | 4 of 4 | 0 whole, most of Gate 4 | 3, and the resolution part of Gate 4 |
+
+**What standing mass and positivity gates mean:** they show that the recorded runs lost no mass and stayed physical. A re-run with a settled jet is a different run and must pass them again.
+
+**To restore a verdict:** fix the faults listed for the case, re-run it, regenerate the summaries and plots, and remove the marks. The sweeps blank the withdrawn verdicts, so the old output cannot restore them.

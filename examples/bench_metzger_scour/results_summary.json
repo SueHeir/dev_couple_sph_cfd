@@ -89,7 +89,9 @@
           "r2_vol": 1.0,
           "max_mass_err": 0.0
         }
-      }
+      },
+      "withdrawn_parts": "monotonic order, Lunar and Mars depths",
+      "withdrawn_reason": "The bed was released before the jet had settled, and the gas force on it had not converged. Pending a re-run; see the plume withdrawal entry of 2026-12-26 in examples/VALIDATION.md, which also lists the faults of each case."
     },
     "gate5_resolution_convergence": {
       "pass": false,
@@ -101,7 +103,9 @@
       "d_cfd_coarse_cm": 0.0661,
       "d_cfd_med_cm": 0.0,
       "d_cfd_fine_cm": 0.0,
-      "cfd_fine_med_rel_diff": 0.0
+      "cfd_fine_med_rel_diff": 0.0,
+      "withdrawn_parts": "CFD convergence",
+      "withdrawn_reason": "The bed was released before the jet had settled, and the gas force on it had not converged. Pending a re-run; see the plume withdrawal entry of 2026-12-26 in examples/VALIDATION.md, which also lists the faults of each case."
     },
     "gate6_mass_conservation": {
       "pass": true,
@@ -120,7 +124,9 @@
       }
     },
     "gate7_severed_drag_control": {
-      "pass": true,
+      "status": "withdrawn",
+      "reason": "The bed was released before the jet had settled, and the gas force on it had not converged. Pending a re-run; see the plume withdrawal entry of 2026-12-26 in examples/VALIDATION.md, which also lists the faults of each case.",
+      "pass": null,
       "d_max_m": 0.0,
       "max_eroded": 0
     }
@@ -214,7 +220,7 @@
       "eroded_max": 0,
       "max_rel_mass_err": 0.0,
       "gate6_pass": true,
-      "gate7_pass": true
+      "gate7_pass": null
     }
   },
   "pope_and_partial_erosion_comparison": {
@@ -324,7 +330,7 @@
       "eroded_max": 0,
       "max_rel_mass_err": 0.0,
       "gate6_pass": true,
-      "gate7_pass": true
+      "gate7_pass": null
     }
   },
   "half_window_and_gravity_pope_partial": {

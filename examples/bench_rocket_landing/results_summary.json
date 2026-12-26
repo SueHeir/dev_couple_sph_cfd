@@ -19,6 +19,8 @@
       "pass": true
     },
     "gate2_crater_scaling": {
+      "status": "withdrawn",
+      "reason": "The bed was released before the jet had settled, and the gas force on it had not converged. Pending a re-run; see the plume withdrawal entry of 2026-12-26 in examples/VALIDATION.md, which also lists the faults of each case.",
       "d_at_td_m": 0.371277,
       "r_at_td_m": 0.194231,
       "v_at_td_m3": 0.024640584,
@@ -38,9 +40,11 @@
       "dvdt_earth_m3s": 0.014091788333333334,
       "d_at_td_earth_m": 0.178121,
       "gravity_exponent_p": -1.1061373485944601,
-      "pass": true
+      "pass": null
     },
     "gate3_convergence": {
+      "status": "withdrawn",
+      "reason": "The bed was released before the jet had settled, and the gas force on it had not converged. Pending a re-run; see the plume withdrawal entry of 2026-12-26 in examples/VALIDATION.md, which also lists the faults of each case.",
       "t_cmp_cfd_s": 0.85,
       "t_cmp_sph_s": 0.72,
       "n_eroded_t0_max": 0,
@@ -68,7 +72,7 @@
       "cfd_rel_diff_r": 0.09701625429111316,
       "sph_rel_diff_d": 0.2024987961528951,
       "sph_rel_diff_r": 0.01789395313030226,
-      "pass": true
+      "pass": null
     },
     "gate4_positivity": {
       "n_runs_checked": 9,
@@ -116,6 +120,8 @@
       "pass": true
     },
     "stage_b_twoway_offset": {
+      "status": "withdrawn",
+      "reason": "The bed was released before the jet had settled, and the gas force on it had not converged. Pending a re-run; see the plume withdrawal entry of 2026-12-26 in examples/VALIDATION.md, which also lists the faults of each case.",
       "v_at_td_ms": -0.46667,
       "v_peak_down_ms": -0.46667,
       "v_peak_up_ms": 0.00328,
@@ -126,7 +132,7 @@
       "z_pad_min_m": -0.03919,
       "z_pad_final_m": -0.03919,
       "d_final_m": 0.223249,
-      "pass": true
+      "pass": null
     },
     "partial_erosion_opt_in": {
       "status": "withdrawn",

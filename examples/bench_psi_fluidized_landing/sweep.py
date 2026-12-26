@@ -34,7 +34,7 @@ PLOTS_DIR = ROOT / "plots"
 PLOTS_DIR.mkdir(parents=True, exist_ok=True)
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from _common import load_csv
+from _common import PLUME_WITHDRAWAL, load_csv, mark_withdrawn, stamp_withdrawn, verdict
 
 # Physical constants matching main.rs
 M_LANDER = 35.0
@@ -293,8 +293,28 @@ def evaluate_gates():
     }
     summary["gates"]["gate4_conservation_resolution_mpi"] = g4
 
-    all_pass = all(g.get("pass", False) for g in summary["gates"].values())
-    summary["overall_pass"] = all_pass
+    # Gate 1 needs the plume case; its dry half stands. Gate 4 loses only its resolution part.
+    g1["dry_part_ok"] = bool(
+        ca is not None
+        and cb is not None
+        and g1["dry_f_pad_total_max_n"] > WEIGHT_N
+        and g1["dry_f_pad_y0_max_n"] > 0.35 * WEIGHT_N
+        and g1["dry_max_disp_y0_cm"] >= 0.8
+    )
+    g4["standing_parts_ok"] = bool(
+        max_merr <= 1e-12
+        and min(min_rho_pos, min_p_pos, min_t_pos) > 0.0
+        and bud_ok
+        and mpi_ok
+    )
+    for name, gate in summary["gates"].items():
+        summary["gates"][name] = mark_withdrawn(gate, PLUME_WITHDRAWAL)
+    # `mark_withdrawn` blanks every verdict; these two stand.
+    summary["gates"]["gate4_conservation_resolution_mpi"].update(
+        status="resolution withdrawn", budget_pass=bud_ok, mpi_pass=mpi_ok
+    )
+    summary["standing_parts_ok"] = g1["dry_part_ok"] and g4["standing_parts_ok"]
+    summary["overall_pass"] = None
     return summary
 
 
@@ -389,7 +409,8 @@ def plot_four_case_comparison(summary):
 
     fig.suptitle("PSI Fluidized-Regolith Landing: 4-Case Two-Way Bearing Comparison", fontsize=13, fontweight="bold")
     fig.tight_layout()
-    fig.savefig(PLOTS_DIR / "four_case_bearing_comparison.png", dpi=160)
+    stamp_withdrawn(fig, "Cases B and C (plume); Cases A and D use no plume", above=True)
+    fig.savefig(PLOTS_DIR / "four_case_bearing_comparison.png", dpi=160, bbox_inches="tight")
     plt.close(fig)
 
 
@@ -439,7 +460,8 @@ def plot_case_c_asymmetric(summary):
 
     fig.suptitle("Gate 3: Case C Asymmetric Fluidized-Rim Tilt vs Symmetric Case B", fontsize=12.5, fontweight="bold")
     fig.tight_layout()
-    fig.savefig(PLOTS_DIR / "case_c_asymmetric_tilt.png", dpi=160)
+    stamp_withdrawn(fig, "every curve (see README)", above=True)
+    fig.savefig(PLOTS_DIR / "case_c_asymmetric_tilt.png", dpi=160, bbox_inches="tight")
     plt.close(fig)
 
 
@@ -504,7 +526,8 @@ def plot_resolution_and_gates(summary):
 
     fig.suptitle("Gate 4: Resolution Convergence, Conservation & MPI Invariance", fontsize=12.5, fontweight="bold")
     fig.tight_layout()
-    fig.savefig(PLOTS_DIR / "resolution_conservation_mpi.png", dpi=160)
+    stamp_withdrawn(fig, "Gates 4a and 4b; Gate 4c stands", above=True)
+    fig.savefig(PLOTS_DIR / "resolution_conservation_mpi.png", dpi=160, bbox_inches="tight")
     plt.close(fig)
 
 
@@ -842,9 +865,9 @@ def main():
 
     print("\n=== bench_psi_fluidized_landing Gate Summary ===")
     for k, v in summary["gates"].items():
-        print(f"  {k}: {'PASS' if v.get('pass') else 'FAIL'}")
-    print(f"OVERALL: {'PASS' if summary['overall_pass'] else 'FAIL'}")
-    if not summary["overall_pass"]:
+        print(f"  {k}: {verdict(v)}")
+    print(f"STANDING PARTS: {'PASS' if summary['standing_parts_ok'] else 'FAIL'}")
+    if not summary["standing_parts_ok"]:
         sys.exit(1)
 
 

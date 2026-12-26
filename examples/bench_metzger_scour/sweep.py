@@ -32,7 +32,7 @@ from scipy.optimize import curve_fit
 
 HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
-from _common import mark_withdrawn, stamp_withdrawn
+from _common import PLUME_WITHDRAWAL, mark_withdrawn, stamp_withdrawn, verdict, withdraw_parts
 
 DATA_DIR = HERE / "data" / "zenodo_10611667"
 SUMMARY_JSON = HERE / "data" / "zenodo_summary.json"
@@ -326,6 +326,11 @@ def generate_video(earth_sim, earth_band, video_dir: pathlib.Path, out_mp4: path
     return True
 
 
+def withdrawn_pass(ok):
+    """None for a withdrawn PASS; a FAIL stays."""
+    return None if ok else False
+
+
 def main():
     PLOTS_DIR.mkdir(parents=True, exist_ok=True)
     zsum = json.loads(SUMMARY_JSON.read_text())
@@ -523,6 +528,17 @@ def main():
         },
         "overall_pass": all([g1_pass, g2_pass, g3_pass, g4_pass, g5_pass, g6_pass, g7_pass]),
     }
+    gates = results["gates"]
+    gates["gate4_gravity_scaling"] = withdraw_parts(
+        gates["gate4_gravity_scaling"], "monotonic order, Lunar and Mars depths"
+    )
+    gates["gate5_resolution_convergence"] = withdraw_parts(
+        gates["gate5_resolution_convergence"], "CFD convergence"
+    )
+    # This control removes drag but keeps the pressure force of the unsettled gas.
+    gates["gate7_severed_drag_control"] = mark_withdrawn(
+        gates["gate7_severed_drag_control"], PLUME_WITHDRAWAL
+    )
     (HERE / "results_summary.json").write_text(json.dumps(results, indent=2) + "\n")
 
     # ── Plot 1: 1-g crater depth, width, volume vs Zenodo 10611667 ──
@@ -621,7 +637,8 @@ def main():
 
     fig.suptitle("Reduced- & Hyper-Gravity Sweep: Erosion-Rate Trend vs Zenodo 10611667", fontweight="bold")
     fig.tight_layout()
-    fig.savefig(PLOTS_DIR / "gravity_sweep_scaling.png")
+    stamp_withdrawn(fig, "every simulated point (see README)", above=True)
+    fig.savefig(PLOTS_DIR / "gravity_sweep_scaling.png", bbox_inches="tight")
     plt.close(fig)
 
     # ── Plot 3: SPH & CFD resolution convergence + window friction + mass conservation ──
@@ -663,7 +680,8 @@ def main():
 
     fig.suptitle("Resolution Convergence, Half-Domain Window Bound & Negative Control (1 g)", fontweight="bold")
     fig.tight_layout()
-    fig.savefig(PLOTS_DIR / "resolution_convergence_and_window.png")
+    stamp_withdrawn(fig, "every crater depth (see README)", above=True)
+    fig.savefig(PLOTS_DIR / "resolution_convergence_and_window.png", bbox_inches="tight")
     plt.close(fig)
 
     # ── Optional Plot 4: Sub-grid Shields closure (one-way vs two-way PostFlux RK sink) ──
@@ -733,7 +751,7 @@ def main():
                 "eroded_max": int(np.max(sc2w["eroded"])),
                 "max_rel_mass_err": float(np.max(sc2w["mass_err"])),
                 "gate6_pass": bool(float(np.max(sc2w["mass_err"])) <= 1e-12),
-                "gate7_pass": bool(float(np.max(sc2w["d"])) < 1e-3 and int(np.max(sc2w["eroded"])) == 0),
+                "gate7_pass": withdrawn_pass(float(np.max(sc2w["d"])) < 1e-3 and int(np.max(sc2w["eroded"])) == 0),
             }
         results["subgrid_shields_comparison"] = shields_summary
         (HERE / "results_summary.json").write_text(json.dumps(results, indent=2) + "\n")
@@ -882,7 +900,7 @@ def main():
                 "eroded_max": int(np.max(p_ctrl["eroded"])),
                 "max_rel_mass_err": float(np.max(p_ctrl["mass_err"])),
                 "gate6_pass": bool(float(np.max(p_ctrl["mass_err"])) <= 1e-12),
-                "gate7_pass": bool(float(np.max(p_ctrl["d"])) < 1e-3 and int(np.max(p_ctrl["eroded"])) == 0),
+                "gate7_pass": withdrawn_pass(float(np.max(p_ctrl["d"])) < 1e-3 and int(np.max(p_ctrl["eroded"])) == 0),
             }
         still_valid = ("pope_sst_noshields_sp4mm", "pope_sst_noshields_sp2_5mm", "pope_partial_severed_control")
         pope_summary = {k: v if k in still_valid else mark_withdrawn(v) for k, v in pope_summary.items()}
@@ -1153,7 +1171,7 @@ def main():
                 "eroded_max": int(np.max(hw_ctrl["eroded"])),
                 "max_rel_mass_err": float(np.max(hw_ctrl["mass_err"])),
                 "gate6_pass": bool(float(np.max(hw_ctrl["mass_err"])) <= 1e-12),
-                "gate7_pass": bool(float(np.max(hw_ctrl["d"])) < 1e-3 and int(np.max(hw_ctrl["eroded"])) == 0),
+                "gate7_pass": withdrawn_pass(float(np.max(hw_ctrl["d"])) < 1e-3 and int(np.max(hw_ctrl["eroded"])) == 0),
             }
 
         still_valid = ("earth_1g_full3d_noshields_sp2_5mm_snapped", "ctrl_severed_half_win_pope_partial")
@@ -1667,8 +1685,7 @@ def main():
     # ── Print concise PASS/FAIL report ──
     print("\n=== bench_metzger_scour VALIDATION SUMMARY ===")
     for k, v in results["gates"].items():
-        status = "PASS" if v["pass"] else "FAIL"
-        print(f"  {k:32s}: {status}  {v}")
+        print(f"  {k:32s}: {verdict(v)}  {v}")
     print(f"  half_window_diagnostic          : {results['half_window_diagnostic']}")
     if "subgrid_shields_comparison" in results:
         print("  subgrid_shields_comparison      :")
