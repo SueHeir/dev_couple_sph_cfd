@@ -567,7 +567,7 @@ forcing. Executed in `--release` mode on **`Elizabeths-Mac-Mini`** /
 |---|---|---|---|---|---|
 | Gate 3 | [`bench_vf_ergun_pressure_drop`](bench_vf_ergun_pressure_drop/README.md) | Published correlation + compressible integral + neg. control | Max rel `Δp` err **`0.518 %`** across `Re_p ∈ [1.05, 542]`; `Gidaspow` vs `Ergun` `0.000e+00`; mesh conv `16.30% → 7.68% → 0.34%`; `corrupt_eps_power` neg. control **`122.4 %`** | `Δp` err `≤ 5.0 %`; `Gidaspow` diff `≤ 1e-10`; neg. control `≥ 25 %` | **PASS** |
 | Gate 4 | [`bench_vf_umf_fluidization`](bench_vf_umf_fluidization/README.md) | Empirical correlation (Wen & Yu 1966) + recovered `plume_surface` + neg. control + live 2-way sweep | `Gidaspow` `U_mf = 0.2026 m/s` (`7.44%` vs Wen–Yu, `10.62%` vs `plume_surface`); `MacDonald` `0.1739 m/s` (`7.73%` / `5.00%`); omit-`∇p` neg. control **`+135.2 %`**; live 2-way bed packed at `0.5×, 0.8×` and fluidized at `1.2×, 1.6×` (`p_c/p_{c,0}` collapses to `0.34% / 0.53%`); 1080p MP4 [`bed_fluidization.mp4`](bench_vf_umf_fluidization/plots/bed_fluidization.mp4) | `≤ 20 %` vs Wen–Yu; `≤ 15 %` vs `plume_surface`; neg. control `> 20 %`; packed below / fluidized above | **PASS** |
-| Gate 6 | [`bench_vf_wall_jet_shields`](bench_vf_wall_jet_shields/README.md) | Published threshold curve (Shields 1936; Soulsby & Whitehouse 1997) + gravity scaling + neg. controls | Shields gravity scaling `τ_{b,cr} ∝ g^p`: **`p = 0.9792`** (**PASS**); onset `0%` at `0.5×` / `100%` at `1.8×` (**PASS**); severed drag `0%` (**PASS**); low-friction `μ_s=0.08` drops `τ_{b,cr}` by **`69.6 %`** (**PASS**); absolute `θ_{cr,meas} = 0.268–0.278` vs single-grain `θ_{cr,SW} = 0.0395–0.0486` (`5.51–7.04×`, matches μ(I) continuum Coulomb sheet-yield `μ_s(1-ε) ≈ 0.23–0.28`, **FAIL** on single-grain band — band not relaxed) | `p ∈ [0.80, 1.20]`; `θ_{cr,meas} ∈ [0.5, 3.5] θ_{cr,SW}`; onset `≤ 5% / ≥ 50%`; neg. controls `0%` / `≥ 40%` drop | **FAIL (honest)** |
+| Gate 6 | [`bench_vf_wall_jet_shields`](bench_vf_wall_jet_shields/README.md) | Published threshold curve (Shields 1936; Soulsby & Whitehouse 1997) + gravity scaling + neg. controls | Shields gravity scaling `τ_{b,cr} ∝ g^p`: **`p = 0.9792`** (**WITHDRAWN**, was PASS); onset `0%` at `0.5×` / `100%` at `1.8×` (**WITHDRAWN**, was PASS); severed drag `0%` (**PASS**); low-friction `μ_s=0.08` drops `τ_{b,cr}` by **`69.6 %`** (**WITHDRAWN**, was PASS); absolute `θ_{cr,meas} = 0.268–0.278` vs single-grain `θ_{cr,SW} = 0.0395–0.0486` (`5.51–7.04×`, matches μ(I) continuum Coulomb sheet-yield `μ_s(1-ε) ≈ 0.23–0.28`, **FAIL** on single-grain band — band not relaxed) | `p ∈ [0.80, 1.20]`; `θ_{cr,meas} ∈ [0.5, 3.5] θ_{cr,SW}`; onset `≤ 5% / ≥ 50%`; neg. controls `0%` / `≥ 40%` drop | **FAIL (honest)** |
 
 Numerical verification gates (Gate 1 volume conservation + 4-rank OpenMPI,
 Gate 2 still-bed uniform-gas preservation, Gate 5 two-way momentum conservation)
@@ -1136,7 +1136,7 @@ Versions: `dev_soil_sph d19d06f`, `dev_soil_peri e5019b0`, `dev_field_efvm ddccf
 
 The gate tables of 2026-12-07 above give other values for some of these. Those were already different before this move; the READMEs of the gates hold the present ones.
 
-**Wall jet: the gated values are a start-up artefact.** The gate settles the bed for `0.6 ms` without damping, less than its acoustic period of `0.96 ms`, so the jet starts on a bouncing bed. From a damped, settled bed the critical Shields number is `0.257, 0.251, 0.246` (Moon, Mars, Earth), `5.1–6.5×` the single-grain curve: **all three fail**. The PASS that the gate gives for Mars and Earth is not reliable. The settled values are near the Coulomb sheet-yield estimate of `0.274` and near the `0.268–0.278` recorded on 2026-12-07; `dev_soil_sph` changes later that day altered how the bed bounces. The gate is unchanged. Details: [README](bench_vf_wall_jet_shields/README.md).
+**Wall jet: the gated values are a start-up artefact.** The gate settles the bed for `0.6 ms` without damping, less than its acoustic period of `0.96 ms`, so the jet starts on a bouncing bed. From a damped, settled bed the critical Shields number is `0.257, 0.251, 0.246` (Moon, Mars, Earth), `5.1–6.5×` the single-grain curve: **all three fail**. The PASS that the gate gives for Mars and Earth is not reliable, and is now withdrawn with the other onset passes (see the [withdrawal entry of 2026-12-26](#withdrawal-2026-12-26-crater-contact-and-landing-passes)). The settled values are near the Coulomb sheet-yield estimate of `0.274` and near the `0.268–0.278` recorded on 2026-12-07; `dev_soil_sph` changes later that day altered how the bed bounces. The gate is unchanged. Details: [README](bench_vf_wall_jet_shields/README.md).
 
 **One test result moved.** In `mpi_floor_z_guard`, the mean height of the 256 free parcels goes from `13.997` to `14.037 mm`, on 1, 2 and 4 ranks. The test passes. With only the stress-rotation fix undone, all printed digits return to the old values.
 
@@ -1182,9 +1182,9 @@ In Stubbs, rocket and PSI the net vertical force has the wrong sign. The Metzger
 
 ## Withdrawal (2026-12-26): crater, contact and landing passes
 
-**Status: WITHDRAWN, pending a re-run.** Every PASS that rests on a crater, or on footpads landing in one, is withdrawn in the four plume benchmarks. **No crater or plume-landing result in this repository now supports a passing verdict.** Recorded FAILs stay as they are. No gate, tolerance, configuration or recorded value changed.
+**Status: WITHDRAWN, pending a re-run.** Every PASS that rests on a crater, or on footpads landing in one, is withdrawn in the four plume benchmarks. So is every PASS in the wall-jet benchmark that reads the onset of motion. **No crater or plume-landing result in this repository now supports a passing verdict.** Recorded FAILs stay as they are. No gate, tolerance, configuration or recorded value changed.
 
-**Reasons for all four:**
+**Reasons for all four plume benchmarks:**
 
 - **The bed was released before the jet had settled.** The start-up is shorter than the gas needs to reach a steady force on the bed.
 - **The gas force had not converged.** It was off by `25` to `100 %` against a settled gas on the same bed. In Stubbs, rocket and PSI the net force on the bed had the wrong direction. See the [table above](#addendum-2026-12-26-move-to-the-corrected-solver-versions).
@@ -1193,10 +1193,12 @@ In Stubbs, rocket and PSI the net vertical force has the wrong sign. The Metzger
 
 | Benchmark | Further faults |
 |---|---|
-| `bench_stubbs_sonic` | The jet does not spread on its way to the bed. The nozzle is narrower than one gas cell, so jet speed follows the gas grid. The crater reaches the bed floor within about `0.06 s`. Depth reading scatters by up to `1.24 cm` from round-off |
+| `bench_stubbs_sonic` | The jet does not spread on its way to the bed. The nozzle is narrower than one gas cell, so jet speed follows the gas grid. The crater reaches the bed floor: at `0.41 s` in the recorded `8.5 g/s`, `55 D` run, and within `0.06 s` once the jet is settled first. The driver also takes the nozzle as choked at every flow rate, which makes the thrust 49 % too high at `5.2 g/s` and 17 % at `7.0 g/s`. Depth reading scatters by up to `1.24 cm` from round-off |
 | `bench_metzger_scour` | The gas solver does not converge at the shipped preconditioner setting (about `9 %` force error). The open top adds momentum to the jet. Depth depends on the gas grid. Depth reading scatters by up to `0.13 cm` |
 | `bench_rocket_landing` | First-order gas flux: seepage through the bed is about 6 times the drag law, and craters are about a quarter too shallow at `0.20 s`. `4` to `5 %` of the nozzle flow leaks through the curved hull. The depth reading is the lowest of four columns, not the crater centre |
 | `bench_psi_fluidized_landing` | First-order gas flux and hull leak, as for the rocket |
+
+**Reason for `bench_vf_wall_jet_shields`:** the jet starts on a bed that is still bouncing, which about halves the measured threshold of motion. Its overall verdict was and stays FAIL.
 
 **Gate by gate:**
 
@@ -1224,6 +1226,11 @@ In Stubbs, rocket and PSI the net vertical force has the wrong sign. The Metzger
 | PSI 2 | Sinkage in the plume case against the dry case | PASS **WITHDRAWN**; Case D uses no plume and its values stand |
 | PSI 3 | Tilt on the crater rim | PASS **WITHDRAWN** |
 | PSI 4 | Budgets, mass, positivity, ranks, and sinkage on three grids | Resolution **WITHDRAWN**; the rest **PASS** |
+| Wall jet, gravity scaling | Onset of motion on three bodies | PASS **WITHDRAWN** |
+| Wall jet, onset bracketing | Motion at 0.5 and 1.8 times the onset speed | PASS **WITHDRAWN** |
+| Wall jet, low friction | Drop of the onset stress | PASS **WITHDRAWN** |
+| Wall jet, Shields number | Onset of motion | Moon FAIL stays; Mars and Earth PASS **WITHDRAWN** |
+| Wall jet, no drag | Motion without any drag | **PASS** stands |
 
 | Suite | Gates passing before | Standing now | Withdrawn today |
 |---|---|---|---|
@@ -1231,6 +1238,7 @@ In Stubbs, rocket and PSI the net vertical force has the wrong sign. The Metzger
 | Metzger, main table | 2 of 7 | 1 | 1 |
 | Rocket | 7, and 1 already withdrawn | 4 | 3 |
 | PSI | 4 of 4 | 0 whole, most of Gate 4 | 3, and the resolution part of Gate 4 |
+| Wall jet | 6 of 7 checks, overall FAIL | 1 | 5 |
 
 **What standing mass and positivity gates mean:** they show that the recorded runs lost no mass and stayed physical. A re-run with a settled jet is a different run and must pass them again.
 

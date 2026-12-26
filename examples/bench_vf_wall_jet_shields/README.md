@@ -41,23 +41,25 @@ controls.
 
 ## Result (recorded honestly — band not relaxed)
 
+> **WITHDRAWN (2026-12-26), pending a re-run:** every PASS that reads the onset of motion: gravity scaling, onset bracketing, the low-friction control, and the Shields number for Mars and Earth. The values stay as a record and support no verdict. The gate starts the jet on a bed that is still bouncing, which about halves the measured threshold. The FAIL for the Moon and the overall FAIL stay. The control without drag stands: with no drag nothing moves, whatever the threshold. Details: [`VALIDATION.md`](../VALIDATION.md#withdrawal-2026-12-26-crater-contact-and-landing-passes).
+
 - **Platform:** `x86_64-linux`, `--release`, 2026-12-26
 - **Shields gravity scaling (`Moon / Mars / Earth`):**
   `τ_{b,cr} = 1.20 / 2.60 / 6.42 Pa`, fitted exponent **`p = 0.9329`** vs.
-  `1.0000` (`[0.80, 1.20]`) — **PASS**.
+  `1.0000` (`[0.80, 1.20]`) — **WITHDRAWN** (recorded: PASS).
 - **Onset bracketing (Earth):** `0.5 × U_cr` → **`0.0 %`** mobilized;
-  `1.8 × U_cr` → **`100.0 %`** mobilized — **PASS**.
+  `1.8 × U_cr` → **`100.0 %`** mobilized — **WITHDRAWN** (recorded: PASS).
 - **Negative controls:**
   - Severed drag (`GranularDragLaw::Zero`): `surf_vx = 1.50e-20 m/s`, **`0.0 %`**
     mobilized — **PASS**.
   - Low friction (`μ_s = 0.08` vs. `0.38`): `τ_{b,cr}` drops **`56.7 %`**
-    (`6.42 → 2.78 Pa`, `>= 40 %`) — **PASS**.
+    (`6.42 → 2.78 Pa`, `>= 40 %`) — **WITHDRAWN** (recorded: PASS).
 - **Absolute `θ_{cr,meas}` vs. single-grain Shields (1936) / Soulsby &
   Whitehouse (1997):**
   - Moon (`D_* = 49.3`): `θ_{cr,meas} = 0.1479` vs. `θ_{cr,SW} = 0.0395` (`3.75×`) — **FAIL**.
-  - Mars (`D_* = 65.1`): `θ_{cr,meas} = 0.1399` vs. `θ_{cr,SW} = 0.0438` (`3.19×`) — **PASS, not reliable**.
-  - Earth (`D_* = 89.9`): `θ_{cr,meas} = 0.1310` vs. `θ_{cr,SW} = 0.0486` (`2.69×`) — **PASS, not reliable**.
-- **Overall gate verdict:** **FAIL** (band not relaxed). **The PASS for Mars and Earth is not reliable:** with a settled bed all three fail, as shown below.
+  - Mars (`D_* = 65.1`): `θ_{cr,meas} = 0.1399` vs. `θ_{cr,SW} = 0.0438` (`3.19×`) — **WITHDRAWN** (recorded: PASS).
+  - Earth (`D_* = 89.9`): `θ_{cr,meas} = 0.1310` vs. `θ_{cr,SW} = 0.0486` (`2.69×`) — **WITHDRAWN** (recorded: PASS).
+- **Overall gate verdict:** **FAIL** (band not relaxed). With a settled bed the Shields number fails on all three bodies, as shown below.
 
 ### The values above come from a bed that is still bouncing
 
@@ -72,8 +74,9 @@ with a damped settle first (`1.44 ms` damped, `0.24 ms` free) gives:
 | Earth | `6.42` | `12.05` | `0.131` | `0.246` | `5.05` | **FAIL** |
 
 Settling for `6 ms` damped and `1 ms` free gives the same values to five digits.
-Gravity scaling (`p = 0.9745`), onset bracketing and both negative controls pass
-from the settled bed too. The gate itself and `results.csv` still use the
+Gravity scaling (`p = 0.9745`), onset bracketing and both negative controls were
+inside their bands from the settled bed too. That was a study run, so it restores no
+verdict. The gate itself and `results.csv` still use the
 undamped settle.
 
 **Why the record of 2026-12-07 differs.** It gave `θ_{cr,meas} = 0.268–0.278`.
@@ -98,7 +101,8 @@ spheres** rolling out of a surface pocket (`θ_{cr,SW} ≈ 0.04–0.05`). A cont
 Rolling at `θ_{cr} ≈ 0.045` requires discrete surface grains or a sub-grain
 entrainment closure.
 
-The figure shows the values as shipped, not the settled ones.
+The figure shows the values as shipped, which are **WITHDRAWN**, not the settled ones.
+`results.csv` is the raw output and still says PASS.
 
 ![Wall-jet incipient motion vs Shields (1936)](plots/wall_jet_shields.png)
 
