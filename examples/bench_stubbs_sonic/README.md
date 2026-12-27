@@ -41,7 +41,7 @@ acting on the granular SPH bed.
 |---|---|---|
 | Nozzle inner diameter `D` | `4.93 mm` (`A_e = 1.9089e-5 m²`) | **CITED** (Stubbs 2024 Table 2.4; Stubbs & Mehta 2025) |
 | Mass flow sweep `ṁ` | `5.2, 7.0, 8.5 g/s` (`30, 40, 50 psia`) | **CITED** (Stubbs & Mehta 2025 Sec. IV.A; Stubbs 2024 Ch. 5) |
-| Nozzle exit state `(M_e, T_e, u_e, J)` | Choked sonic `M_e = 1.0`, `T_e = 245.0 K`, `u_e = 313.8 m/s = const`; `J = ṁ u_e = 1.632 / 2.197 / 2.667 N` (`J ∝ ṁ`) | **CITED / DERIVED** (Stubbs 2024 Tables 2.1 & 2.4; Stubbs & Mehta NTRS `20250011216` Sec. IV.A Eq. 21) |
+| Nozzle exit state `(M_e, u_e, J)` | Exit at ambient pressure: `M_e = 0.635 / 0.833 / 0.987`, `u_e = 210 / 268 / 310 m/s`, `J = 1.092 / 1.878 / 2.638 N`. **The recorded runs used** `M_e = 1`, `313.8 m/s`, `1.632 / 2.197 / 2.667 N` | **DERIVED** from `ṁ`, `D` and `T_0`; departs from the source, [see below](#nozzle-exit-state) |
 | Nozzle stand-off sweep `h/D` | `25, 40, 55, 70, 80` (`h = 12.3–39.4 cm`) | **CITED** (Stubbs 2024 Ch. 5) |
 | Ambient pressure / stag. temp | `p_amb = 101.325 kPa`, `T_0 = 294.0 K` (dry air, `γ = 1.4`, `R = 287.058`) | **CITED** (Stubbs 2024 Table 2.4) |
 | Sand grain diameter `d_p` | `725 µm` (midpoint of `600–850 µm` ASTM C 778 quartz sand) | **CITED** (Stubbs 2024 Sec. 2.1.1) |
@@ -49,6 +49,18 @@ acting on the granular SPH bed.
 | μ(I) rheology (`μ_s, μ_2, I_0, c`) | `0.65`, `0.91`, `0.28`, `c = 0` | **ASSUMED** (cohesionless dry quartz sand, matching `bench_metzger_scour`) |
 | SPH bulk modulus `K` | `5.0e4 Pa` (`c_sph ≈ 5.5 m/s`) | **ASSUMED** (weakly compressible SPH) |
 | Baseline discretization | `20 cm × 20 cm` box, `H_bed = 7.2 cm`, CFD `24×24×(24–38)` (`LowMachPrecond::None`), SPH `sp = 8.0 mm` (`5625` free parcels), `dt_sph = 6e-5 s`, `couple_dt = 5 ms` | Numerical baseline |
+
+## Nozzle exit state
+
+The driver takes the exit state that passes the given flow at a stagnation temperature of `294 K`: subsonic at ambient pressure up to `8.63 g/s`, sonic with raised pressure above. **This departs from the source.** Stubbs (2024, Table 2.4) assumes a choked exit at every flow rate, and does not measure it.
+
+- **Why the exit is not choked below `8.63 g/s`:** sonic flow at ambient pressure through this nozzle carries `8.63 g/s`. A choked exit at `5.2 g/s` would need `61 kPa` there, below the surrounding air.
+- **Why the source assumes it:** the supply pressure is high enough. But the nozzle is a tube `356 mm` long, and friction uses up the pressure on the way. The source's own friction calculation gives `101 kPa` at the exit at `8.62 g/s`, so the exit is only just choked at the highest setting.
+- **The measurements agree better:** erosion rate over thrust is `76, 82, 87 cm³/s` per newton at `5.2, 7.0, 8.5 g/s`. Over mass flow it is `16, 22, 27 cm³/g`.
+
+**The recorded runs keep the old state.** Their thrust is `49 %` too high at `5.2 g/s`, `17 %` at `7.0 g/s` and `1 %` at `8.5 g/s`. They have not been repeated, and the present driver cannot reproduce them.
+
+**Gate 2 loses its stated reason, not its band.** Stubbs & Mehta (2025, Eq. 21) expect erosion to be linear in mass flow because the exit speed is constant. Below choking the speed grows with the flow, so thrust grows faster than the flow. The gate still compares with the measured rates, which are close to linear over this range (`R² = 0.995`), so its band stays.
 
 ## Evidence Tier
 
@@ -63,7 +75,7 @@ underexpanded Mach-disk standoff at `NPR = 15`) + **resolution convergence**
 Executed in `--release` mode on **`Elizabeths-Mac-Mini`** (`mini-1`) and
 **`Elizabeths-Mac-Mini-2`** (`mini-2`, `aarch64-apple-darwin`, 3/3 unit tests passing).
 
-> **WITHDRAWN (2026-12-26), pending a re-run:** every passing part of Gates 2 to 6 that rests on the crater. The values stay as a record and support no verdict. The bed was released before the jet had settled, the gas force on it was off by about `100 %`, and the depth reading scatters by up to `1.24 cm` between runs that differ only in round-off. In this case the jet is also wrong: it does not spread on its way to the bed, and because the nozzle is narrower than one gas cell its speed depends on the gas grid. The driver also takes the nozzle as choked at every flow rate, which makes the thrust 49 % too high at `5.2 g/s` and 17 % at `7.0 g/s`. The recorded FAILs stay. Gate 1 has no bed and stands. Details: [`VALIDATION.md`](../VALIDATION.md#withdrawal-2026-12-26-crater-contact-and-landing-passes).
+> **WITHDRAWN (2026-12-26), pending a re-run:** every passing part of Gates 2 to 6 that rests on the crater. The values stay as a record and support no verdict. The bed was released before the jet had settled, the gas force on it was off by about `100 %`, and the depth reading scatters by up to `1.24 cm` between runs that differ only in round-off. In this case the jet is also wrong: it does not spread on its way to the bed, and because the nozzle is narrower than one gas cell its speed depends on the gas grid. The driver also takes the nozzle as choked at every flow rate, which makes the thrust 49 % too high at `5.2 g/s` and 17 % at `7.0 g/s`. In the convergence runs the gas cells do not fit the parcel spacing, so a uniform bed looks patchy to the gas. The recorded FAILs stay. Gate 1 has no bed and stands. Details: [`VALIDATION.md`](../VALIDATION.md#withdrawal-2026-12-26-crater-contact-and-landing-passes).
 
 > **Gas and bed cover different times.** Each exchange advances the gas `0.078 ms` but the bed `4.98 ms`, so parcels receive about `64×` the impulse and drag work the gas loses. This is a quasi-steady shortcut, and the gas is not settled when the bed is released: at `8.5 g/s, 55 D`, a longer start-up moves crater onset from `0.295` to `0.010 s`. The growth of onset time with `h/D` is the slowed flight of the jet. Depths, onset times and rates below carry that lag. Measured intervals are printed as `EXCHANGE` lines. Details: [`VALIDATION.md`](../VALIDATION.md#addendum-2026-12-25-time-covered-per-exchange-in-the-hand-driven-loops).
 
@@ -76,7 +88,7 @@ Executed in `--release` mode on **`Elizabeths-Mac-Mini`** (`mini-1`) and
 | Gate | Observable | Pre-registered pass band | Measured result | Status |
 |---|---|---|---|---|
 | **Gate 1** | Underexpanded sonic jet Mach disk (`NPR = 15.0`, `D = 4.93 mm`) | `M_max > 1.25`, `|x_M/D_eff - ref|/ref ≤ 25%`, `n_nonphys == 0` | `M_max = 3.323`, `x_M/D_eff = 2.686` vs `2.547` (**`5.45%`** err), `min_p = 19.6 kPa`, `n_nonphys = 0` | **PASS** |
-| **Gate 2** | Linear mass-flow scaling `dV/dt = k·ṁ + b` (`5.2 / 7.0 / 8.5 g/s` at `h/D = 55, 70`; Stubbs & Mehta Eq. 21) | `0 < dV/dt(5.2) < dV/dt(7.0) < dV/dt(8.5)`, linear `R² ≥ 0.90`, `|k - k_exp|/k_exp ≤ 50%` (`k_exp = 43.91 cm³/g`; Stubbs exp passes) | Positive & monotonic at both `55D` (`307.7 < 325.9 < 389.9 cm³/s`, `k = 24.4` [`-44.4%`, **WITHDRAWN**, was PASS], `R² = 0.874`) & `70D` (`300.6 < 381.6 < 525.1 cm³/s`, `R² = 0.956` [**WITHDRAWN**, was PASS], `k = 67.3` [`+53.2%`]) | **FAIL (honest)** |
+| **Gate 2** | Linear mass-flow scaling `dV/dt = k·ṁ + b` (`5.2 / 7.0 / 8.5 g/s` at `h/D = 55, 70`; Stubbs & Mehta Eq. 21, [an empirical fit here](#nozzle-exit-state)) | `0 < dV/dt(5.2) < dV/dt(7.0) < dV/dt(8.5)`, linear `R² ≥ 0.90`, `|k - k_exp|/k_exp ≤ 50%` (`k_exp = 43.91 cm³/g`; Stubbs exp passes) | Positive & monotonic at both `55D` (`307.7 < 325.9 < 389.9 cm³/s`, `k = 24.4` [`-44.4%`, **WITHDRAWN**, was PASS], `R² = 0.874`) & `70D` (`300.6 < 381.6 < 525.1 cm³/s`, `R² = 0.956` [**WITHDRAWN**, was PASS], `k = 67.3` [`+53.2%`]) | **FAIL (honest)** |
 | **Gate 3** | Absolute `dV/dt` vs Stubbs (2024) Fig. 5.17 (`83.1 / 153.3 / 228.5 cm³/s`) | Within `±50%` of Stubbs mean for all three `ṁ` at `55D` & `70D` | `5.2 g/s`: `308 / 301` (`+270% / +262%`); `7.0 g/s`: `326 / 382` (`+113% / +149%`); `8.5 g/s`: `390 / 525` (`+71% / +130%`) | **FAIL (honest)** |
 | **Gate 4** | Time-resolved `d(t)` & `V(t)` (`8.5 g/s`, `55D & 70D`) + log fit | `d` rel RMSE `≤ 35%`, `V` rel RMSE `≤ 50%`, log `R² ≥ 0.85` | `V(t)` rel RMSE **`44.4%`** at `55D` (**WITHDRAWN**, was a PASS sub-band) and `93.3%` at `70D`; `d(t)` rel RMSE `122% / 275%` (hits `63.3 mm` bed floor); log `R² = 0.78 / 0.77` | **FAIL (honest)** |
 | **Gate 5** | Height sweep `h/D ∈ {25, 40, 55, 70, 80}` (`8.5 g/s`) | Monotonic `d(h/D)` decrease at `t_cmp`, `CV(dV/dt) ≤ 35%` over `55–80D` | **`CV(dV/dt) = 15.0%`** (**WITHDRAWN**, was a PASS sub-band); early `d(0.30 s)` decreases `63.3 > 50.9 > 10.9 > 0.0 = 0.0 mm`, but all 5 hit `63.3 mm` floor by `t_cmp = 0.88 s` | **FAIL (honest)** |
@@ -88,7 +100,7 @@ Executed in `--release` mode on **`Elizabeths-Mac-Mini`** (`mini-1`) and
 ## Honest Assessment of Weaknesses & Physical Diagnosis
 
 1. **Inviscid Euler jet (`viscous = false`, no turbulence model) over-delivers centerline dynamic pressure over `h/D = 25–80`:**
-   With Stubbs's true choked sonic exit (`M_e = 1.0`, `u_e = 313.8 m/s`, `J = ṁ u_e = 1.632 / 2.197 / 2.667 N`) and exact discrete momentum-flux conservation on `ZHi`, all three mass flow rates (`5.2 / 7.0 / 8.5 g/s`) actively excavate craters (`dV/dt = 308 / 326 / 390 cm³/s` at `55D` and `301 / 382 / 525 cm³/s` at `70D`) and are strictly monotonic with `ṁ`. However, because inviscid Euler lacks turbulent mixing-layer entrainment and jet spreading over `h/D = 25–80`, centerline dynamic pressure at the bed is too high, overpredicting `dV/dt` by `1.7–3.7×` (the same mechanism diagnosed in `bench_metzger_scour`).
+   With the choked sonic exit that the source assumes (`M_e = 1.0`, `u_e = 313.8 m/s`, `J = ṁ u_e = 1.632 / 2.197 / 2.667 N`) and exact discrete momentum-flux conservation on `ZHi`, all three mass flow rates (`5.2 / 7.0 / 8.5 g/s`) actively excavate craters (`dV/dt = 308 / 326 / 390 cm³/s` at `55D` and `301 / 382 / 525 cm³/s` at `70D`) and are strictly monotonic with `ṁ`. However, because inviscid Euler lacks turbulent mixing-layer entrainment and jet spreading over `h/D = 25–80`, centerline dynamic pressure at the bed is too high, overpredicting `dV/dt` by `1.7–3.7×` (the same mechanism diagnosed in `bench_metzger_scour`).
 2. **Bulk shearing excavates rapidly to the `7.2 cm` bed floor (`63.3 mm`):**
    Across all `ṁ` and `h/D = 25–80`, stagnation `-V_p ∇p` plus Di Felice drag excavates a narrow core down to the rigid bed floor (`63.3 mm`), saturating `d(t)` before `t = 0.9 s` and confounding Gate 4 (`d(t)`), Gate 5 (`mono_depth`), and Gate 6 (`t = 0.415 s` convergence). Even so, total crater **volume** `V(t)` at `8.5 g/s, 55D` tracks Stubbs (2024) Fig. 5.13 to **`44.4%` rel RMSE** (inside the `50%` sub-band), `dV/dt` across `55–80D` is nearly height-independent (`CV = 15.0% ≤ 35%`), and linear scaling slopes bracket Stubbs (`-44.4%` at `55D`, `+53.2%` at `70D`; `R² = 0.874 / 0.956`).
 3. **Sub-cell Cartesian nozzle (`D/dx ≈ 0.6`):**

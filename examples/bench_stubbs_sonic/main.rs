@@ -82,6 +82,7 @@ const BULK_MODULUS: f64 = 5.0e4;
 /// Horizontal domain half-width [m] (20 cm × 20 cm box, contains Stubbs craters r ≈ 4–6 cm).
 const HALF_XY: f64 = 0.10;
 /// Initial granular bed depth [m] (7.2 cm; avoids rigid-floor contact for d ≤ 5 cm).
+/// The sandbox of Stubbs (2024, Sec. 2.2) is 584 x 584 x 203 mm.
 const H_BED: f64 = 0.072;
 
 // ─── CLI configuration ───────────────────────────────────────────────────────
@@ -102,6 +103,10 @@ struct StubbsArgs {
     jet_spread: f64,
     /// Sub-grid Shields erosion of partly eroded parcels, with the continuous drag blend.
     erosion: bool,
+    /// Half-width of the box \[m\].
+    half_xy: f64,
+    /// Depth of the bed \[m\].
+    h_bed: f64,
 }
 
 impl Default for StubbsArgs {
@@ -130,6 +135,8 @@ impl Default for StubbsArgs {
             pilot: false,
             jet_spread: 0.094,
             erosion: false,
+            half_xy: HALF_XY,
+            h_bed: H_BED,
         }
     }
 }
@@ -175,6 +182,16 @@ fn parse_stubbs_args() -> StubbsArgs {
             cfg.erosion = true;
             true
         }
+        "--half-xy" => {
+            *i += 1;
+            cfg.half_xy = args[*i].parse().expect("--half-xy");
+            true
+        }
+        "--h-bed" => {
+            *i += 1;
+            cfg.h_bed = args[*i].parse().expect("--h-bed");
+            true
+        }
         "--jet-spread" => {
             *i += 1;
             cfg.jet_spread = args[*i].parse().expect("--jet-spread");
@@ -197,8 +214,15 @@ fn parse_stubbs_args() -> StubbsArgs {
         }
         _ => false,
     });
-    assert!(cfg.pilot || !cfg.erosion, "--erosion needs --pilot");
-    assert!(cfg.pilot || cfg.jet_spread == 0.094, "--jet-spread needs --pilot");
+    let own = StubbsArgs::default();
+    assert!(
+        cfg.pilot
+            || (!cfg.erosion
+                && cfg.jet_spread == own.jet_spread
+                && cfg.half_xy == own.half_xy
+                && cfg.h_bed == own.h_bed),
+        "--erosion, --jet-spread, --half-xy and --h-bed need --pilot"
+    );
     cfg
 }
 
@@ -439,13 +463,13 @@ fn build_stubbs_sph_bed_app(cfg: &StubbsArgs, h_jet: f64) -> App {
         .to_string_lossy()
         .into_owned();
     let sp = cfg.common.spacing;
-    let floor_lo = -H_BED - 2.0 * sp;
+    let floor_lo = -cfg.h_bed - 2.0 * sp;
     // Generous ceiling above nozzle exit so ejected grains never escape the SPH domain.
     let z_dom_hi = h_jet + 0.30;
 
     build_sph_bed_app(&SphBedConfig {
-        domain_min: [-HALF_XY, -HALF_XY, floor_lo],
-        domain_max: [HALF_XY, HALF_XY, z_dom_hi],
+        domain_min: [-cfg.half_xy, -cfg.half_xy, floor_lo],
+        domain_max: [cfg.half_xy, cfg.half_xy, z_dom_hi],
         boundary: ["periodic", "periodic", "fixed"],
         bin_size: 3.5 * sp,
         gravity_z: -G_EARTH,
@@ -463,15 +487,15 @@ fn build_stubbs_sph_bed_app(cfg: &StubbsArgs, h_jet: f64) -> App {
         },
         inserts: vec![
             SphInsertBox {
-                min: [-HALF_XY, -HALF_XY, floor_lo],
-                max: [HALF_XY, HALF_XY, -H_BED],
+                min: [-cfg.half_xy, -cfg.half_xy, floor_lo],
+                max: [cfg.half_xy, cfg.half_xy, -cfg.h_bed],
                 spacing: sp,
                 frozen: true,
                 rest_density: None,
             },
             SphInsertBox {
-                min: [-HALF_XY, -HALF_XY, -H_BED],
-                max: [HALF_XY, HALF_XY, 0.0],
+                min: [-cfg.half_xy, -cfg.half_xy, -cfg.h_bed],
+                max: [cfg.half_xy, cfg.half_xy, 0.0],
                 spacing: sp,
                 frozen: false,
                 rest_density: Some(RHO_B),
@@ -484,11 +508,12 @@ fn build_stubbs_sph_bed_app(cfg: &StubbsArgs, h_jet: f64) -> App {
     })
 }
 
-fn stubbs_crater_config(spacing: f64) -> CraterConfig {
+fn stubbs_crater_config(cfg: &StubbsArgs) -> CraterConfig {
+    let spacing = cfg.common.spacing;
     let col_w = (1.25 * spacing).max(0.008);
     let mut c = CraterConfig::symmetric(
-        HALF_XY,
-        H_BED,
+        cfg.half_xy,
+        cfg.h_bed,
         0.020,
         spacing,
         0.008,
@@ -565,16 +590,17 @@ fn max_sph_speed_and_nan(parent: &App) -> (f64, usize) {
 
 /// Momentum flux \[N\], half-width \[m\] and centreline speed \[m/s\] of the downward flow
 /// midway between the nozzle and the bed, for a Gaussian of the same moments.
-fn measure_jet(parent: &App, h_jet: f64) -> [f64; 3] {
+fn measure_jet(parent: &App, cfg: &StubbsArgs) -> [f64; 3] {
+    let h_jet = cfg.h_over_d * D_NOZZLE;
     let (mut flux, mut spread, mut rho_flux) = (0.0, 0.0, 0.0);
     inspect_subapp_resource(parent, "cfd", |mesh: &UniformMesh| {
         inspect_subapp_resource(parent, "cfd", |reg: &FieldRegistry| {
             let state = reg.expect::<CfdState>("CfdState");
             let [nx, ny, nz] = mesh.dims();
             let ng = mesh.n_ghost();
-            let layer = |z: f64| ((z + H_BED) / (h_jet + H_BED) * nz as f64) as usize;
+            let layer = |z: f64| ((z + cfg.h_bed) / (h_jet + cfg.h_bed) * nz as f64) as usize;
             let k = layer(0.5 * h_jet);
-            let area = 4.0 * HALF_XY * HALF_XY / (nx * ny) as f64;
+            let area = 4.0 * cfg.half_xy * cfg.half_xy / (nx * ny) as f64;
             for j in 0..ny {
                 for i in 0..nx {
                     let c = mesh.idx_raw(i + ng, j + ng, k + ng);
@@ -625,8 +651,8 @@ fn main() {
         ny: cfg.common.nx,
         nz: cfg.common.nz,
         ng: 2,
-        bounds_lo: [-HALF_XY, -HALF_XY, -H_BED],
-        bounds_hi: [HALF_XY, HALF_XY, h_jet],
+        bounds_lo: [-cfg.half_xy, -cfg.half_xy, -cfg.h_bed],
+        bounds_hi: [cfg.half_xy, cfg.half_xy, h_jet],
         ..Default::default()
     };
     let pcfg = PorosityConfig {
@@ -682,7 +708,7 @@ fn main() {
 
     let nozzle_bc = {
         let m = UniformMesh::from_config(&cfg_mesh);
-        let dx = (2.0 * HALF_XY) / (cfg.common.nx as f64);
+        let dx = (2.0 * cfg.half_xy) / (cfg.common.nx as f64);
         if let Some(jet) = imposed_jet {
             println!(
                 "IMPOSED JET thrust={:.3}N half_width={:.2}mm centre={:.2}m/s",
@@ -752,13 +778,13 @@ fn main() {
     }
     let (sph_per_couple, couple_dt) = exchange_steps(cfg.common.couple_dt, cfg.common.dt_sph);
     let mut parent = couple_sph_cfd_volfrac(sph, cfd, RHO_S, pcfg, 0, 0);
-    let mut crater_cfg = stubbs_crater_config(cfg.common.spacing);
+    let mut crater_cfg = stubbs_crater_config(&cfg);
     crater_cfg.account_partial_erosion = cfg.erosion;
 
     // 1. Hydrostatic bed settling before jet activation using dt-invariant physical
     //    exponential damping sized from the bed's acoustic period T_ac.
     let settle_cfg =
-        HydrostaticSettleConfig::for_bed(H_BED, BULK_MODULUS, RHO_B, cfg.common.dt_sph);
+        HydrostaticSettleConfig::for_bed(cfg.h_bed, BULK_MODULUS, RHO_B, cfg.common.dt_sph);
     let settle_stats = settle_sph_bed_hydrostatic_with_config(&mut parent, settle_cfg);
     let z0_bed = measure_initial_bed_top(&parent);
     let m0 = measure_crater(&parent, z0_bed, &crater_cfg);
@@ -766,7 +792,11 @@ fn main() {
     let centre_height_0 = centre_bed_height(&parent, z0_bed, RHO_B, &crater_cfg);
 
     // 2. Pre-deposit initial settled bed porosity and scale U_eps = eps * U_intr
-    predeposit_initial_porosity(&parent, RHO_S, pcfg);
+    let bed = predeposit_initial_porosity(&parent, RHO_S, pcfg);
+    assert!(
+        !cfg.pilot || bed.is_some_and(|b| !b.is_uneven()),
+        "--pilot refuses gas cells that do not fit the parcel spacing"
+    );
 
     let mut csv_writer = cfg.common.out_csv.as_ref().map(|p| {
         if let Some(par) = p.parent() {
@@ -863,7 +893,7 @@ fn main() {
             for _ in 0..8 {
                 gas_time += advance(&mut parent, &part_cfg).pseudo_time_elapsed;
                 take_exchange_mean(&parent);
-                let [flux, half_width, speed] = measure_jet(&parent, h_jet);
+                let [flux, half_width, speed] = measure_jet(&parent, &cfg);
                 println!(
                     "START {:.2} ms: at half height momentum flux={flux:.3}N half_width={:.2}mm centre={speed:.2}m/s; mean force on the bed={:.3}N",
                     gas_time * 1e3,
@@ -988,16 +1018,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn sonic_nozzle_matches_stubbs_table_2_4() {
+    fn nozzle_is_just_choked_at_the_flow_of_stubbs_table_2_4() {
         // Stubbs (2024) Table 2.4: D=4.93 mm, T0=294 K, mdot=8.62 g/s -> M=1, T2=245 K, u2=313.8 m/s
         let noz = CompressibleNozzleState::from_mdot(8.62e-3, D_NOZZLE, P_AMB, T_STAG);
-        assert!(noz.choked);
-        assert!((noz.mach_e - 1.0).abs() < 1e-12, "M_e={}", noz.mach_e);
+        assert!((noz.mach_e - 1.0).abs() < 2e-3, "M_e={}", noz.mach_e);
         assert!((noz.t_e - 245.0).abs() < 1.0, "T_e={}", noz.t_e);
         assert!((noz.u_e - 313.8).abs() < 1.5, "u_e={}", noz.u_e);
-        assert!((noz.thrust_n / noz.u_e - 8.62e-3).abs() / 8.62e-3 < 1e-12);
-        let ideal_mdot = noz.rho_e * noz.u_e * A_NOZZLE;
-        assert!((ideal_mdot - 8.62e-3).abs() / 8.62e-3 < 2e-3);
+        let mdot = noz.rho_e * noz.u_e * A_NOZZLE;
+        assert!((mdot / 8.62e-3 - 1.0).abs() < 1e-12);
     }
 
     #[test]
@@ -1010,20 +1038,16 @@ mod tests {
     }
 
     #[test]
-    fn mdot_sweep_is_choked_sonic_with_linear_thrust() {
-        let s1 = CompressibleNozzleState::from_mdot(5.2e-3, D_NOZZLE, P_AMB, T_STAG);
-        let s2 = CompressibleNozzleState::from_mdot(7.0e-3, D_NOZZLE, P_AMB, T_STAG);
-        let s3 = CompressibleNozzleState::from_mdot(8.5e-3, D_NOZZLE, P_AMB, T_STAG);
-        for s in [s1, s2, s3] {
-            assert!(s.choked);
-            assert!((s.mach_e - 1.0).abs() < 1e-12, "M_e={}", s.mach_e);
-            assert!((s.t_e - 245.0).abs() < 1e-9, "T_e={}", s.t_e);
-            assert!((s.u_e - 313.8).abs() < 0.2, "u_e={}", s.u_e);
-            assert!((s.thrust_n / s.mdot_kg_s - s.u_e).abs() < 1e-9);
+    fn mdot_sweep_is_subsonic_at_ambient_pressure() {
+        let [s1, s2, s3] = [5.2e-3, 7.0e-3, 8.5e-3]
+            .map(|mdot| CompressibleNozzleState::from_mdot(mdot, D_NOZZLE, P_AMB, T_STAG));
+        // Thrust grows faster than the flow, because the exit speed grows too.
+        assert!(s1.u_e < s2.u_e && s2.u_e < s3.u_e);
+        for (s, thrust) in [(s1, 1.092), (s2, 1.878), (s3, 2.638)] {
+            assert!(!s.choked && s.p_e == P_AMB);
+            assert!((s.rho_e * s.u_e * A_NOZZLE / s.mdot_kg_s - 1.0).abs() < 1e-12);
+            assert!((s.thrust_n - thrust).abs() < 1e-3, "J={}", s.thrust_n);
         }
-        // Exact J proportional to mdot (Stubbs & Mehta NTRS 20250011216 Sec. IV.A Eq. 21)
-        assert!((s3.thrust_n / s1.thrust_n - 8.5 / 5.2).abs() < 1e-12);
-        assert!((s2.thrust_n / s1.thrust_n - 7.0 / 5.2).abs() < 1e-12);
 
         // Verify SonicNozzleBc delivers exact discrete thrust on baseline 24x24 mesh
         let cfg_mesh = UniformMeshConfig {

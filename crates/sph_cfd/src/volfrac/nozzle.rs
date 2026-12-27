@@ -429,12 +429,12 @@ pub struct CompressibleNozzleState {
 }
 
 impl CompressibleNozzleState {
-    /// Compute a choked sonic exit state (`M_e = 1.0`) for target mass flow
-    /// `mdot_kg_s` through a constant-area circular nozzle of diameter `d_noz`
-    /// with arbitrary ideal-gas properties `(gamma, r_gas)`.
+    /// Exit state that passes `mdot_kg_s` through a constant-area circular nozzle of
+    /// diameter `d_noz` at stagnation temperature `t0`, with arbitrary ideal-gas
+    /// properties `(gamma, r_gas)`. Always `ρ_e u_e A_e = ṁ`.
     ///
-    /// For `ṁ <= ṁ*(p_amb)`, the exit static pressure equals `p_amb` with
-    /// momentum thrust `J = ṁ u_e`; for `ṁ > ṁ*(p_amb)`, the exit is
+    /// Up to the flow that is sonic at ambient pressure, the exit is subsonic at
+    /// `p_e = p_amb` with thrust `J = ṁ u_e`. Above it, the exit is sonic and
     /// underexpanded (`p_e > p_amb`) with `J = ṁ u_e + (p_e - p_amb) A_e`.
     pub fn from_mdot_gas(
         mdot_kg_s: f64,
@@ -445,21 +445,23 @@ impl CompressibleNozzleState {
         r_gas: f64,
     ) -> Self {
         let area = 0.25 * PI * d_noz * d_noz;
-        let mach_e = 1.0;
-        let factor = 1.0 + 0.5 * (gamma - 1.0) * mach_e * mach_e;
-        let t_e = t0 / factor;
-        let a_e = (gamma * r_gas * t_e).sqrt();
-        let u_e = mach_e * a_e;
-        let rho_sonic_amb = p_amb / (r_gas * t_e);
-        let mdot_ideal_amb = rho_sonic_amb * u_e * area;
-        let (p_e, rho_e, thrust_n) = if mdot_kg_s <= mdot_ideal_amb {
-            (p_amb, rho_sonic_amb, mdot_kg_s * u_e)
+        // At ambient pressure, ρ u = M (1 + k M²)^½ γ p / a_0 with k = (γ - 1) / 2.
+        let k = 0.5 * (gamma - 1.0);
+        let flux = mdot_kg_s / area * (r_gas * t0 / gamma).sqrt() / p_amb;
+        let choked = flux * flux >= 1.0 + k;
+        let mach_e = if choked {
+            1.0
         } else {
-            let p_e = p_amb * (mdot_kg_s / mdot_ideal_amb);
-            let rho_e = p_e / (r_gas * t_e);
-            let thrust_n = mdot_kg_s * u_e + (p_e - p_amb) * area;
-            (p_e, rho_e, thrust_n)
+            // Root of k M⁴ + M² = flux², written so that it stays exact at small flow.
+            let f2 = flux * flux;
+            (2.0 * f2 / (1.0 + (1.0 + 4.0 * k * f2).sqrt())).sqrt()
         };
+        let factor = 1.0 + k * mach_e * mach_e;
+        let t_e = t0 / factor;
+        let u_e = mach_e * (gamma * r_gas * t_e).sqrt();
+        let p_e = if choked { mdot_kg_s * r_gas * t_e / (u_e * area) } else { p_amb };
+        let rho_e = p_e / (r_gas * t_e);
+        let thrust_n = mdot_kg_s * u_e + (p_e - p_amb) * area;
         let p0_e = p_e * factor.powf(gamma / (gamma - 1.0));
         Self {
             mdot_kg_s,
@@ -470,7 +472,7 @@ impl CompressibleNozzleState {
             rho_e,
             p0_e,
             thrust_n,
-            choked: true,
+            choked,
             gamma,
             r_gas,
             p_amb,
@@ -478,7 +480,7 @@ impl CompressibleNozzleState {
         }
     }
 
-    /// Compute a choked sonic exit state for dry air (`γ = 1.4`, `R = R_GAS`).
+    /// [`Self::from_mdot_gas`] for dry air (`γ = 1.4`, `R = R_GAS`).
     pub fn from_mdot(mdot_kg_s: f64, d_noz: f64, p_amb: f64, t0: f64) -> Self {
         Self::from_mdot_gas(mdot_kg_s, d_noz, p_amb, t0, GAMMA_AIR, R_GAS)
     }
@@ -989,6 +991,29 @@ mod tests {
         let dx = (2.0 * half_xy) / (nx as f64);
         let dy = (half_xy - y_lo) / (ny as f64);
         (UniformMesh::from_config(&cfg), dx, dy)
+    }
+
+    #[test]
+    fn nozzle_state_passes_the_given_flow() {
+        let (d, p, t0) = (4.93e-3, 101_325.0, 294.0);
+        let area = 0.25 * PI * d * d;
+        for mdot in [1.0e-6, 1.0e-3, 5.2e-3, 7.0e-3, 8.5e-3, 8.62e-3, 8.64e-3, 12.0e-3] {
+            let s = CompressibleNozzleState::from_mdot(mdot, d, p, t0);
+            let flow = s.rho_e * s.u_e * area;
+            assert!((flow / mdot - 1.0).abs() < 1e-12, "{mdot} kg/s: state carries {flow}");
+            assert!((s.p_e / (s.rho_e * s.r_gas * s.t_e) - 1.0).abs() < 1e-12);
+            let total = s.t_e + 0.5 * s.u_e * s.u_e * (s.gamma - 1.0) / (s.gamma * s.r_gas);
+            assert!((total / t0 - 1.0).abs() < 1e-12);
+            // Sonic at ambient pressure passes 8.63 g/s.
+            assert_eq!(s.choked, mdot > 8.63e-3, "{mdot} kg/s");
+            assert_eq!(s.p_e > p, s.choked);
+        }
+        // Mach number and thrust at the flows of Stubbs (2024).
+        for (mdot, mach, thrust) in [(5.2e-3, 0.635, 1.092), (7.0e-3, 0.833, 1.878), (8.5e-3, 0.987, 2.638)] {
+            let s = CompressibleNozzleState::from_mdot(mdot, d, p, t0);
+            assert!((s.mach_e - mach).abs() < 1e-3, "Mach {}", s.mach_e);
+            assert!((s.thrust_n - thrust).abs() < 1e-3, "thrust {}", s.thrust_n);
+        }
     }
 
     #[test]

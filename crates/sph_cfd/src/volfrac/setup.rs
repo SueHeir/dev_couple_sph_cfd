@@ -22,7 +22,7 @@ use cfd_state::{CfdState, SolidMask};
 use cfd_turbulence::SstState;
 #[cfg(feature = "mpi-routing")]
 use field_core::UniformMeshConfig;
-use field_core::{FieldRegistry, FvMesh, UniformMesh};
+use field_core::{FieldRegistry, FvMesh, StructuredMesh, UniformMesh};
 use grass_app::prelude::*;
 #[cfg(feature = "mpi-routing")]
 use grass_mpi::CommResource;
@@ -230,8 +230,12 @@ fn rescale_state_preserve_intrinsic(
 /// Deposit the initial settled free SPH bed porosity into the `"cfd"` sub-App
 /// and scale conservative CFD state `U_ε = ε U_intr` (and optional `SstState`
 /// `Q_ε = ε Q_intr` when registered).
-pub fn predeposit_initial_porosity(parent: &App, rho_s: f64, pcfg: PorosityConfig) {
-    predeposit_initial_porosity_in(parent, "sph", "cfd", rho_s, pcfg);
+pub fn predeposit_initial_porosity(
+    parent: &App,
+    rho_s: f64,
+    pcfg: PorosityConfig,
+) -> Option<BedPorosity> {
+    predeposit_initial_porosity_in(parent, "sph", "cfd", rho_s, pcfg)
 }
 
 /// Sub-App-name-parameterized variant of [`predeposit_initial_porosity`].
@@ -241,7 +245,7 @@ pub fn predeposit_initial_porosity_in(
     cfd_name: &str,
     rho_s: f64,
     pcfg: PorosityConfig,
-) {
+) -> Option<BedPorosity> {
     let subs = parent
         .get_resource_ref::<SubApps>()
         .expect("parent App missing SubApps resource");
@@ -297,7 +301,80 @@ pub fn predeposit_initial_porosity_in(
         for (q, &eps) in sst.q.iter_mut().zip(por.eps.iter()).take(n) {
             *q = *q * eps;
         }
-    };
+    }
+    let bed = BedPorosity::inside(mesh, &pts, &por.phi);
+    if let Some(bed) = bed {
+        println!("BED POROSITY inside the bed: {bed}");
+        if bed.is_uneven() {
+            println!(
+                "WARNING: the gas cells do not fit the parcel spacing, so a uniform bed looks \
+                 patchy to the gas and the forces on it are wrong"
+            );
+        }
+    }
+    bed
+}
+
+/// Porosity the gas sees inside the bed, before any clamp.
+#[derive(Clone, Copy, Debug)]
+pub struct BedPorosity {
+    pub min: f64,
+    pub mean: f64,
+    pub max: f64,
+}
+
+impl BedPorosity {
+    /// Cells that reach no farther than the outermost parcels, or `None` if there are none.
+    fn inside(mesh: &UniformMesh, points: &[PeriPoint], phi: &[f64]) -> Option<Self> {
+        let (mut lo, mut hi) = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);
+        for p in points {
+            for d in 0..3 {
+                lo[d] = lo[d].min(p.pos[d]);
+                hi[d] = hi[d].max(p.pos[d]);
+            }
+        }
+        let (dims, ng) = (mesh.dims(), mesh.n_ghost());
+        let at = |i: [usize; 3]| mesh.idx_raw(i[0] + ng, i[1] + ng, i[2] + ng);
+        let (mut min, mut max, mut sum, mut n) = (f64::INFINITY, f64::NEG_INFINITY, 0.0, 0.0);
+        for k in 0..dims[2] {
+            for j in 0..dims[1] {
+                for i in 0..dims[0] {
+                    let c = at([i, j, k]);
+                    let x = mesh.cell_centroid(c);
+                    let width = |d: usize| {
+                        let mut next = [i, j, k];
+                        next[d] = if next[d] + 1 < dims[d] { next[d] + 1 } else { next[d] - 1 };
+                        (mesh.cell_centroid(at(next))[d] - x[d]).abs()
+                    };
+                    let inside = (0..3).all(|d| {
+                        dims[d] == 1 || (x[d] - width(d) >= lo[d] && x[d] + width(d) <= hi[d])
+                    });
+                    if inside {
+                        let eps = 1.0 - phi[c];
+                        min = min.min(eps);
+                        max = max.max(eps);
+                        sum += eps;
+                        n += 1.0;
+                    }
+                }
+            }
+        }
+        (n > 0.0).then(|| Self { min, mean: sum / n, max })
+    }
+
+    /// Whether the porosity strays from its mean by more than 0.10.
+    ///
+    /// In the Stubbs case, three grids that stray by 0.06 to 0.09 give the net gas force on
+    /// a bed at rest within 11 % of each other; one that strays by 0.37 gives half of it.
+    pub fn is_uneven(&self) -> bool {
+        self.max - self.mean > 0.10 || self.mean - self.min > 0.10
+    }
+}
+
+impl std::fmt::Display for BedPorosity {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        write!(f, "{:.3} to {:.3}, mean {:.3}", self.min, self.max, self.mean)
+    }
 }
 
 /// Re-deposit `PorosityField` from the CFD sub-App's exported [`PeriPointSet`]
