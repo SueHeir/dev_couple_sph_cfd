@@ -103,6 +103,8 @@ struct StubbsArgs {
     jet_spread: f64,
     /// Sub-grid Shields erosion of partly eroded parcels, with the continuous drag blend.
     erosion: bool,
+    /// Exchange with the wider quadratic kernel instead of the trilinear one.
+    quadratic_kernel: bool,
     /// Half-width of the box \[m\].
     half_xy: f64,
     /// Depth of the bed \[m\].
@@ -135,6 +137,7 @@ impl Default for StubbsArgs {
             pilot: false,
             jet_spread: 0.094,
             erosion: false,
+            quadratic_kernel: false,
             half_xy: HALF_XY,
             h_bed: H_BED,
         }
@@ -182,6 +185,10 @@ fn parse_stubbs_args() -> StubbsArgs {
             cfg.erosion = true;
             true
         }
+        "--quadratic-kernel" => {
+            cfg.quadratic_kernel = true;
+            true
+        }
         "--half-xy" => {
             *i += 1;
             cfg.half_xy = args[*i].parse().expect("--half-xy");
@@ -218,10 +225,11 @@ fn parse_stubbs_args() -> StubbsArgs {
     assert!(
         cfg.pilot
             || (!cfg.erosion
+                && !cfg.quadratic_kernel
                 && cfg.jet_spread == own.jet_spread
                 && cfg.half_xy == own.half_xy
                 && cfg.h_bed == own.h_bed),
-        "--erosion, --jet-spread, --half-xy and --h-bed need --pilot"
+        "--erosion, --quadratic-kernel, --jet-spread, --half-xy and --h-bed need --pilot"
     );
     cfg
 }
@@ -656,7 +664,11 @@ fn main() {
         ..Default::default()
     };
     let pcfg = PorosityConfig {
-        kernel: DepositionKernel::Trilinear,
+        kernel: if cfg.quadratic_kernel {
+            DepositionKernel::QuadraticBSpline
+        } else {
+            DepositionKernel::Trilinear
+        },
         wrap: BoundaryWrap {
             periodic: [false, false, false],
         },
@@ -772,6 +784,15 @@ fn main() {
 
     cfd.add_plugins(SonicNozzlePlugin::new(nozzle_bc));
 
+    if cfg.pilot {
+        for size in [cfg.h_bed, 2.0 * cfg.half_xy] {
+            let layers = size / cfg.common.spacing;
+            assert!(
+                (layers - layers.round()).abs() < 1e-6,
+                "--pilot needs a bed and a box of whole parcels, not {layers:.2}"
+            );
+        }
+    }
     let mut sph = build_stubbs_sph_bed_app(&cfg, h_jet);
     if cfg.erosion {
         register_sph_partial_erosion(&mut sph);
@@ -806,7 +827,7 @@ fn main() {
         writeln!(
             w,
             "t_s,depth_m,width_m,volume_m3,mass_free_kg,rel_mass_err,n_eroded,u_max_gas,mach_max_gas,min_p_gas,wall_s{}",
-            if cfg.pilot { ",depth_centre_m,gas_force_z_n" } else { "" }
+            if cfg.pilot { ",depth_centre_m,gas_force_z_n,bed_speed_max_m_s" } else { "" }
         )
         .unwrap();
         w
@@ -952,7 +973,7 @@ fn main() {
             )
             .unwrap();
             if cfg.pilot {
-                write!(w, ",{depth_centre:.6},{gas_force_z:.5}").unwrap();
+                write!(w, ",{depth_centre:.6},{gas_force_z:.5},{vmax_sph:.3e}").unwrap();
             }
             writeln!(w).unwrap();
             let _ = w.flush();
@@ -1016,6 +1037,28 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn beds_of_the_pilot_hold_every_layer() {
+        for (spacing, half_xy, h_bed, across, deep) in [
+            (0.008, 0.1, 0.072, 25, 9),
+            (0.00625, 0.1, 0.075, 32, 12),
+            (0.008, 0.152, 0.072, 38, 9),
+            (0.008, 0.1, 0.144, 25, 18),
+        ] {
+            let mut cfg = StubbsArgs { half_xy, h_bed, ..StubbsArgs::pilot() };
+            cfg.common.spacing = spacing;
+            let mut app = build_stubbs_sph_bed_app(&cfg, 0.27);
+            app.prepare();
+            let atoms = app.get_resource_ref::<Atom>().unwrap();
+            let reg = app.get_resource_ref::<AtomDataRegistry>().unwrap();
+            let sph = reg.expect::<SphAtom>("SphAtom");
+            let n = atoms.nlocal() as usize;
+            let frozen = (0..n).filter(|&i| sph.is_boundary[i] > 0.5).count();
+            let layer = across * across;
+            assert_eq!((frozen, n - frozen), (2 * layer, deep * layer), "{spacing} m parcels");
+        }
+    }
 
     #[test]
     fn nozzle_is_just_choked_at_the_flow_of_stubbs_table_2_4() {
