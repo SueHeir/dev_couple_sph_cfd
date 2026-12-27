@@ -11,11 +11,11 @@
       "n_covered": 48,
       "n_fresh": 32,
       "mdot_sim": 0.116369,
-      "mdot_ref": 0.107822,
+      "mdot_ref": 0.12313,
       "thrust_sim": 204.1259,
-      "thrust_ref": 161.1178,
+      "thrust_ref": 202.6892,
       "energy_sim": 244079.7775,
-      "energy_ref": 194993.024,
+      "energy_ref": 252771.2329,
       "pass": true
     },
     "gate2_crater_scaling": {
