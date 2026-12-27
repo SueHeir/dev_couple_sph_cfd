@@ -1200,6 +1200,32 @@ In Stubbs, rocket and PSI the net vertical force has the wrong sign. The Metzger
 
 **Reason for `bench_vf_wall_jet_shields`:** the jet starts on a bed that is still bouncing, which about halves the measured threshold of motion. Its overall verdict was and stays FAIL.
 
+**A further fault: gas cells that do not fit the parcel spacing.** The gas sees each parcel through a stencil one cell wide. If the cell width is not close to a simple multiple of the spacing, a uniform bed looks patchy. Measured in the settled bed before the jet starts, where the porosity should be `0.38` (Stubbs) or `0.40` (others) everywhere:
+
+| Recorded runs | Cell / parcel, horizontal | Porosity in the bed | Fits |
+|---|---|---|---|
+| Stubbs, crater runs (`25`, `55`, `80 D` checked) | `1.04` | `0.33` to `0.42` | yes |
+| Stubbs convergence, `10 mm` parcels | `0.83` | `0.27` to `0.43` | **no** |
+| Stubbs convergence, `6.5 mm` parcels | `1.28` | `0.19` to `0.47` | **no** |
+| Stubbs convergence, `16` and `32` cells | `1.56`, `0.78` | `0.26` to `0.47`, `0.01` to `0.47` | **no** |
+| Metzger baseline, `32×32×36`, `4 mm` | `0.78` | **`-0.07` to `0.50`** | **no** |
+| Metzger, `40×40×44`, `4 mm` | `0.62` | **`-0.75` to `0.80`** | **no** |
+| Metzger, `5 mm` parcels | `0.62` | **`-0.72` to `0.80`** | **no** |
+| Metzger, `2.5 mm` parcels | `1.25` | `0.28` to `0.49` | **no** |
+| Metzger, `24×24×28` with `4 mm`; `3.3 mm` parcels | `1.04`; `0.95` | `0.36` to `0.41`; `0.33` to `0.46` | yes |
+| Rocket baseline | `1.39` | `0.19` to `0.53` | **no** |
+| Rocket, `18` cells | `1.85` | `0.34` to `0.40` | yes |
+| Rocket, `30` cells; `4.5` and `3.0 cm` parcels | `1.11`; `1.11`, `1.67` | `0.25` to `0.48` | **no** |
+| PSI baseline | `1.67` | `0.25` to `0.46` | **no** |
+| PSI, `18` cells | `2.22` | `0.35` to `0.42` | yes |
+| PSI, `30` cells; `4.5` and `3.6 cm` parcels | `1.33`; `1.11`, `1.39` | `0.18` to `0.53` | **no** |
+
+- "Fits" means that no cell inside the bed strays from the mean by more than `0.10`. The values are taken before the lower limit of `0.25` that these runs apply. A negative porosity means more solid than the cell can hold.
+- **What it does to the force is known only for Stubbs:** with `6.25 mm` cells and `8 mm` parcels, the net gas force on a bed at rest is about half of what three fitting grids give (`-0.67 N` against `-1.13` to `-1.25 N`). For the other benchmarks it was not measured. Once grains move, the regular pattern breaks up, so the effect on a late crater is not known either.
+- **It adds a reason, not a verdict.** Every crater, contact and landing result of these runs is already FAIL or withdrawn. The standing passes read mass, positivity, ranks and budgets, which hold for any porosity.
+- **Fluidized-bed and drag gates fit:** `bench_vf_ergun_pressure_drop`, `bench_vf_umf_fluidization`, `bench_vf_wall_jet_shields`, `bench_vf_momentum_conservation`, `bench_vf_volume_conservation` and `bench_vf_mpi_coupled_drag` use cells of exactly `0.5`, `1`, `1.5`, `2`, `3` or `4` spacings (the video of the fluidized bed: `2.05` in height). Only `bench_vf_still_bed_uniform_gas` does not, in height (`0.67`). It checks that gas at rest stays at rest, which must hold for any porosity.
+- Each coupled run now prints the porosity it sees and warns if the cells do not fit. A re-run must choose fitting cells.
+
 **Gate by gate:**
 
 | Benchmark, gate | What it reads | Now |
