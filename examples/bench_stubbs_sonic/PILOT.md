@@ -86,7 +86,7 @@ All at `8.5 g/s` and `55 D`.
 | **Total** | | | **about 27** |
 
 - The real sandbox is 584 x 584 x 203 mm (Stubbs 2024, Section 2.2). The box of run 7 is 304 and not 300 mm so that a whole number of 8 mm parcels fits. For the same reason the runs with 6.25 mm parcels use a bed of 75 mm (12 layers) instead of 72 mm. `--pilot` refuses a bed or box that does not hold whole parcels.
-- The core-hours are computed from the smoke-test speeds of each set-up on `elizabeth-hpc`; runs 4, 5, 6, 9 and 10 use the speed of the base grid. With 3 runs at once stage 1 takes about 4 hours and stage 2 about 7. On a busier machine the same set-ups were up to 1.6 times slower.
+- The core-hours are computed from the smoke-test speeds of each set-up on a 32-thread x86_64 Linux machine; runs 4, 5, 6, 9 and 10 use the speed of the base grid. With 3 runs at once stage 1 takes about 4 hours and stage 2 about 7. On a busier machine the same set-ups were up to 1.6 times slower.
 
 ### Two stages
 
