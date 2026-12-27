@@ -18,8 +18,8 @@ All of this needs `--pilot`. Without it the driver works as before, except that 
 | Force on the bed | Last gas step | Mean over the exchange |
 | Depth | Lowest of 4 centre columns | The same, and next to it the solid missing from the centre cylinder |
 | Erosion of single grains | None | None, or `--erosion` |
-| Gas cells that do not fit the parcel spacing | Printed as a warning | Refused |
-| Box and bed | 200 x 200 x 72 mm | The same, or `--half-xy` and `--h-bed` |
+| Gas cells that do not fit the parcel spacing | Printed as a warning | Refused above 0.10 from the mean porosity, notice above 0.05 |
+| Box and bed | 200 x 200 x 72 mm | The same, or `--half-xy` and `--h-bed`, in whole parcels |
 
 - **Why the jet starts in place:** a jet started in still air pushes a vortex ring ahead of it. In the first smoke test the ring reached the bed after about 13 ms, just when the bed was released.
 - **`--erosion`** adds the sub-grid Shields erosion of `bench_metzger_scour`, with the continuous drag blend: the loose share of a parcel feels drag as loose grains, so the force does not jump when a parcel is fully eroded. The blend has no effect without `--erosion`.
@@ -37,21 +37,24 @@ Source: Hussein, Capp & George, *J. Fluid Mech.* **258**, 31–75 (1994), [doi:1
 
 ## Smoke tests
 
-Each set-up below ran its full start-up and at most 5 exchanges. No crater result is quoted.
+Each set-up below ran its full start-up and at most 6 exchanges, with the wall fix of `dev_soil_sph` that the pilot waits for. No crater result is quoted.
 
 | Set-up (run) | Porosity in the bed at rest | Momentum flux | Half-width | Centre speed | Net gas force, last two eighths |
 |---|---|---|---|---|---|
 | Imposed | 0.38 | 2.638 N | 23.6 mm | 41.7 m/s | |
-| Base (1), with the earlier thrust of 2.667 N | 0.33 to 0.42 | 2.662 N | 24.1 mm | 41.1 m/s | -1.13, -1.13 N |
-| Gas cells and parcels refined (2) | 0.30 to 0.42 | 2.634 N | 23.9 mm | 41.2 m/s | -1.16, -1.17 N |
-| Parcels refined (3) | 0.32 to 0.46 | 2.633 N | 24.1 mm | 40.9 m/s | -1.24, -1.25 N |
-| Box of 304 mm (7) | 0.30 to 0.42 | 2.627 N | 24.0 mm | 40.9 m/s | -1.01, -1.03 N |
-| Bed of 144 mm (8) | 0.29 to 0.42 | 2.635 N | 24.1 mm | 40.9 m/s | -1.92, -1.89 N |
+| Base (1) | 0.33 to 0.42 | 2.632 N | 24.1 mm | 40.9 m/s | -1.10, -1.11 N |
+| Gas cells and parcels refined (2) | 0.31 to 0.41 | 2.635 N | 23.9 mm | 41.2 m/s | -1.35, -1.31 N |
+| Parcels refined (3) | 0.31 to 0.46 | 2.632 N | 24.1 mm | 40.9 m/s | -0.87, -0.86 N |
+| Box of 304 mm (7) | 0.30 to 0.42 | 2.627 N | 24.0 mm | 40.9 m/s | -1.01, -1.04 N |
+| Bed of 144 mm (8) | 0.29 to 0.42 | 2.631 N | 24.0 mm | 40.9 m/s | -2.35, -2.31 N |
+| Single-grain erosion (9) | 0.33 to 0.42 | 2.632 N | 24.1 mm | 40.9 m/s | -1.17, -1.19 N |
+| Quadratic kernel, refined (11) | 0.37 to 0.38 | 2.634 N | 23.9 mm | 41.2 m/s | -1.23, -1.19 N |
 
-- **Same bed, three fitting grids:** the net force agrees within 11 %. An independent seepage estimate gives -1.17 N.
-- **The first version of this plan** used 6.25 mm cells with 8 mm parcels. That gave a porosity of 0.01 to 0.47 and only -0.67 N. The driver now refuses it.
-- **All set-ups are steady before release**, within 2 %.
-- **The net force depends on the size of the bed**, because it is the small remainder of the push of the jet and the lift from gas under the bed. It is not used to judge anything beyond requirement 2.
+- **All set-ups are steady before release**, within 4 %.
+- **The beds settle in time.** Without a jet, the base, refined and deep beds move at 0.6 to 0.7 mm/s when they are released and stay below 2 mm/s for 0.15 s. It is the same with the present and the new wall law. No parcel moves faster than 50 mm/s and no crater forms.
+- **The new wall law does ring longer when a bed starts out of balance**, but the damped settling of these beds avoids that.
+- **The net force is a weak measure.** It is the small remainder of the push of the jet and the lift from gas under the bed. On three fitting grids it spreads from -0.86 to -1.31 N, and it depends on the size of the bed. An independent seepage estimate gives -1.17 N. It is used only for requirement 2.
+- **The first version of this plan** used 6.25 mm cells with 8 mm parcels. That gave a porosity of 0.01 to 0.47 and -0.67 N. The driver now refuses it.
 
 ## Runs
 
@@ -59,20 +62,37 @@ All at `8.5 g/s` and `55 D`.
 
 | Run | Flags beside `--pilot` | Bed time | Core-hours |
 |---|---|---|---|
-| 1 Base | `--t-end 0.5` | 0.5 s | 3.3 |
-| 2 Gas cells and parcels refined together | `--nx 32 --nz 43 --spacing 0.00625 --dt-sph 4.5e-5 --cfd-init-substeps 10600 --cfd-substeps 200` | 0.2 s | 4.1 |
-| 3 Parcels refined alone | `--spacing 0.00625 --dt-sph 4.5e-5` | 0.2 s | 2.0 |
-| 4 Narrow jet | `--jet-spread 0.086` | 0.2 s | 1.5 |
-| 5 Wide jet | `--jet-spread 0.102` | 0.2 s | 1.5 |
-| 6 Gas time equal to bed time | `--cfd-substeps 300` | 0.2 s | 2.7 |
-| 7 Wider box, 304 mm | `--half-xy 0.152 --nx 36` | 0.2 s | 3.1 |
-| 8 Deeper bed, 144 mm | `--h-bed 0.144 --nz 39` | 0.2 s | 2.1 |
-| 9 Single-grain erosion | `--erosion` | 0.2 s | 1.7 |
-| 10 Control without drag | `--severed-drag` | 0.2 s | 1.4 |
-| **Total** | | | **about 23** |
+| 1 Base | `--t-end 0.5` | 0.5 s | 2.1 |
+| 2 Gas cells and parcels refined together | `--nx 32 --nz 43 --spacing 0.00625 --dt-sph 4.5e-5 --h-bed 0.075 --cfd-init-substeps 10600 --cfd-substeps 200` | 0.2 s | 3.6 |
+| 3 Parcels refined alone | `--spacing 0.00625 --dt-sph 4.5e-5 --h-bed 0.075` | 0.2 s | 1.6 |
+| 4 Narrow jet | `--jet-spread 0.086` | 0.2 s | 1.0 |
+| 5 Wide jet | `--jet-spread 0.102` | 0.2 s | 1.0 |
+| 6 Gas time equal to bed time | `--cfd-substeps 300` | 0.2 s | 1.7 |
+| 7 Wider box, 304 mm | `--half-xy 0.152 --nx 36 --t-end 0.4` | 0.4 s | 5.3 |
+| 8 Deeper bed, 144 mm | `--h-bed 0.144 --nz 39 --t-end 0.4` | 0.4 s | 2.8 |
+| 9 Single-grain erosion | `--erosion` | 0.2 s | 1.0 |
+| 10 Control without drag | `--severed-drag` | 0.2 s | 1.0 |
+| 11 Wider exchange kernel on the refined grid | as run 2, `--quadratic-kernel` | 0.2 s | 4.7 |
+| **Total** | | | **about 26** |
 
-- The real sandbox is 584 x 584 x 203 mm (Stubbs 2024, Section 2.2). The box of run 7 is 304 and not 300 mm so that a whole number of 8 mm parcels fits.
-- The core-hours are computed from the smoke-test speeds of each set-up on `elizabeth-hpc`; runs 4, 5, 6, 9 and 10 use the speed of the base grid. With 4 runs at once this takes about 7 hours.
+- The real sandbox is 584 x 584 x 203 mm (Stubbs 2024, Section 2.2). The box of run 7 is 304 and not 300 mm so that a whole number of 8 mm parcels fits. For the same reason the runs with 6.25 mm parcels use a bed of 75 mm (12 layers) instead of 72 mm. `--pilot` refuses a bed or box that does not hold whole parcels.
+- The core-hours are computed from the smoke-test speeds of each set-up on `elizabeth-hpc`; runs 4, 5, 6, 9 and 10 use the speed of the base grid. With 3 runs at once this takes about 9 hours. On a busier machine the same set-ups were up to 1.6 times slower.
+- **Start them all** from the root of the repository: `examples/bench_stubbs_sonic/run_pilot.sh`. It builds the driver and runs 3 at a time. A number as argument sets another count. Output goes to `out/pilot/`.
+
+## Before it starts
+
+The pilot waits for the wall fix of `dev_soil_sph`, which lets a granular wall carry its full friction. When it is on `main` there:
+
+1. `cargo update -p soil_sph_core --precise <commit>`. Only the five `soil_sph` entries of `Cargo.lock` may change.
+2. Run the workspace tests and commit the lock.
+3. `examples/bench_stubbs_sonic/run_pilot.sh`
+
+**Tested in advance** against that branch (`55c9d7e`) with a local override:
+
+- The override changed only those five entries. `soil` and `grass` stay as they are.
+- The seven set-ups in the smoke-test table start and settle. Runs 4, 5, 6 and 10 differ from the base run by one flag and were not started again.
+- Clippy, 245 workspace tests and four MPI tests on 1 and 2 ranks pass.
+- The six serial small gates keep their verdicts. Their values move: most in the wall-jet gate, where the critical Shields numbers go from `0.148, 0.140, 0.131` to `0.164, 0.160, 0.166` (Moon, Mars, Earth). Mars would then miss its band too. These onset values are withdrawn already, and the gate stays FAIL. **The small-gate records need an update together with the lock.**
 
 ## What the pilot must show
 
@@ -81,15 +101,17 @@ All at `8.5 g/s` and `55 D`.
 - The run with finer gas cells but unchanged parcels is gone. Its cells did not fit the parcels, see the smoke tests. Requirement 3 rested on it and now compares the refined pair.
 - Requirement 4 was named "gas grid and parcels together" but varied only the parcels. It is now named for that, on the base gas grid.
 - Requirement 8 read the depth at 0.5 s. It now reads it at the end time of the full set.
-- Requirement 9, box and bed size, is new.
+- Requirement 9, box and bed size, is new. After a second review it is read at 0.3 s after onset, where the full set ends, instead of 0.08 s, when the crater is still small.
+- Run 11, with the wider kernel, is new and reported only.
+- **The beds of runs 2, 3 and 8 were built wrongly** in the earlier smoke tests: a rounding error left out one of the two frozen floor layers, and 72 mm does not hold whole layers of 6.25 mm parcels. Both are repaired, and the smoke tests below are new.
 - The onset rule now says what happens if a run reaches it late or never.
 - The jet has 1 % less thrust, from the corrected nozzle state.
 
-No limit was loosened. **Not blind:** earlier study runs with nearly the same jet were already seen. They gave 23 cm³ and 1.40 cm at 0.10 s, and 41 cm³ and 1.89 cm at 0.14 s.
+**One requirement became easier:** requirement 8 keeps its limit but is read earlier, at about 0.37 s instead of 0.5 s. No number in the table was raised. **Not blind:** earlier study runs with nearly the same jet were already seen. They gave 23 cm³ and 1.40 cm at 0.10 s, and 41 cm³ and 1.89 cm at 0.14 s.
 
 **Onset rule.** Onset is when the crater volume first reaches **10 cm³**, by linear interpolation, in the model and in the experiment. All comparisons use the time after onset. The shift is never fitted. In the experiment onset is at 0.105 s, because the valve needs time to open; the model has no valve. 10 cm³ is about 20 parcels of the base run.
 
-- A run that reaches onset too late to read 0.08 s after it is extended until it can.
+- A run that reaches onset too late for its reading is repeated with a later end time.
 - A run without onset by 0.3 s fails every requirement that reads it.
 
 | # | Requirement | Limit |
@@ -102,7 +124,7 @@ No limit was loosened. **Not blind:** earlier study runs with nearly the same je
 | 6 | **Width** (runs 4 and 5 against 1): volume at 0.08 s after onset | 25 % each. This is half the 50 % band of Gates 3 and 4: a larger change means the gates would test our choice of jet width, not erosion |
 | 7 | **Onset rule:** run 1 with onset at 5 and at 20 cm³, volume at 0.08 s after onset | 15 % |
 | 8 | **Floor:** centre depth in run 1 at 0.3 s after onset, where the full set ends | below 4.8 cm, three parcels above the floor |
-| 9 | **Box and bed size** (runs 7 and 8 against 1): centre depth and volume at 0.08 s after onset | 10 % each |
+| 9 | **Box and bed size** (runs 7 and 8 against 1): centre depth and volume at 0.3 s after onset | 10 % each |
 | 10 | **Sound runs:** mass error, positivity | 1e-12, no bad cell, in all runs |
 
 **Decision:**
@@ -116,32 +138,49 @@ No limit was loosened. **Not blind:** earlier study runs with nearly the same je
 
 **Agreement with the experiment is not a requirement.** The pilot reports it but does not use it, so that the set-up is not tuned to the answer. Measured, after onset: 27 cm³ at 0.04 s, 44 cm³ at 0.08 s, and 5.6 mm of further depth in those 0.08 s.
 
-**Runs 9 and 10 are reported only.** Run 9 decides nothing by itself: whether the full set includes single-grain erosion is the owner's choice. Run 10 is expected to fail Gate 7 again, because that control keeps the pressure force.
+**Runs 9, 10 and 11 are reported only.** Run 9 decides nothing by itself: whether the full set includes single-grain erosion is the owner's choice. Run 10 is expected to fail Gate 7 again, because that control keeps the pressure force. Run 11 spreads each parcel over three cells instead of two, which hides the pattern of the parcels but blurs the bed surface. If its volume at 0.08 s after onset differs from run 2 by more than 25 %, the exchange between gas and bed is not resolved, whatever requirement 3 says, and the owner should know that before the full set.
 
-## The full set
+## The full set: a proposal
 
-**Seven runs:** `5.2`, `7.0` and `8.5 g/s` at `55 D` and `70 D`, and the refined partner of `8.5 g/s`, `55 D`. **They are judged up to 0.3 s after onset, not to 1 s.** Later the crater would come close to the sides of the box: in the experiment its radius is about 54 to 68 mm at 0.3 s after onset, and the box ends at 100 mm.
+**Nothing here is agreed. The owner decides before any of it runs.** `sweep.py` still scores the recorded set.
 
-| Box | Core-hours |
+**Seven short runs:** `5.2`, `7.0` and `8.5 g/s` at `55 D` and `70 D`, and the refined partner of `8.5 g/s`, `55 D`. They are judged up to 0.3 s after onset. Later the crater comes close to the sides of a 200 mm box: its radius in the experiment, estimated from volume and depth, is 54 to 84 mm at 0.3 s after onset, and the box ends at 100 mm.
+
+**One long run:** `8.5 g/s`, `55 D`, to 1 s in the 304 mm box, against the original late rate.
+
+| | Core-hours |
 |---|---|
-| 200 mm | about 31 |
-| 304 mm, if requirement 9 asks for it | about 70 |
+| Seven short runs, 200 mm box | about 31 |
+| The same in the 304 mm box, if requirement 9 asks for it | about 70 |
+| One long run | about 13 |
+| **Total** | **about 44, or 83** |
 
-Estimated as above for 0.5 s of bed time per run. The low flow rates may start later and need more. For comparison, the earlier 14 runs to 1 s would take about 95 in the small box and 210 in the larger one.
+Estimated from the slower speeds of the first smoke tests, for 0.5 s of bed time per short run. The low flow rates may start later and need more. The long run needs `--max-secs 86400`.
 
-**What this changes in the gates.** No band changes, but some readings do:
+### Gates
 
-- **Gates 2 and 3** compare erosion rates. The recorded comparison takes the measured rate from 0.6 to 2.0 s. In the shorter window the measured rate must come from the same 0.3 s after onset, where it is higher:
+**The early rates get their own gates.** The recorded Gates 2 and 3 read the measured rate between 0.6 and 2.0 s. The short runs do not reach that window.
+
+| Gate | Reads | Status |
+|---|---|---|
+| **2, 3** | Late rate, 0.6 to 2.0 s, as before | **Stay FAIL and open.** The long run tests one of the six points of Gate 3 and cannot pass either gate |
+| **2e, 3e** "early rate" | Rates over the first 0.3 s after onset, with the bands of Gates 2 and 3 | New. A pass here is **not** a pass of Gate 2 or 3 |
+| 4e | Depth and volume over the same 0.3 s, with the bands of Gate 4 | New. Gate 4 stays FAIL and open |
+| 5 | Five heights | Stays FAIL and open; two heights cannot judge it |
+| 6 | Refined pair, SPH mass | The owner decides whether a pair can replace three grids of each kind |
+| 7 | Control without drag, run 10 of the pilot | As before |
+
+### The window decides the verdict
 
 | Measured rate [cm³/s] | 5.2 g/s | 7.0 g/s | 8.5 g/s |
 |---|---|---|---|
 | `55 D`, first 0.3 s after onset | 108 | 221 | 378 |
 | `55 D`, 0.6 to 2.0 s | 103 | 149 | 232 |
 | `70 D`, first 0.3 s after onset | 65 | 147 | 259 |
+| `70 D`, 0.6 to 2.0 s | 76 | 160 | 237 |
 
-- **Gate 4** compares the curves over the same 0.3 s.
-- **Gate 5** needs five heights and cannot be judged from two. It stays open.
-- **Gate 6** uses the refined pair instead of three grids of each kind.
-- **Gate 7** uses run 10 of the pilot.
-
-`sweep.py` still scores the recorded set. It has to be adapted, and the owner has to agree to these readings, before the full set runs.
+- **At `55 D` the early rate is higher, most of all at `8.5 g/s`.** At `70 D` the two are close, and at the two lower flow rates the late one is higher.
+- **Known before this proposal was written:** study runs with nearly this jet gave **about 450 cm³/s** at `8.5 g/s`, `55 D` (23 cm³ at 0.10 s, 41 cm³ at 0.14 s). That is 19 % above the early rate and would pass a 50 % band. It is 94 % above the late rate and would fail. **So the choice of window can decide the verdict, and it was not made blind.**
+- **Why the early window all the same:** the rate falls as a crater grows. The model's first 0.3 s must be compared with the experiment's first 0.3 s.
+- **What the long run adds:** if 3e passes and the late rate fails, the model has the start right and the later slowing wrong.
+- The measured slope for Gate 2e is 81 cm³/g at `55 D` and 58 at `70 D`, instead of 44 for the late rate.

@@ -1221,10 +1221,26 @@ In Stubbs, rocket and PSI the net vertical force has the wrong sign. The Metzger
 | PSI, `30` cells; `4.5` and `3.6 cm` parcels | `1.33`; `1.11`, `1.39` | `0.18` to `0.53` | **no** |
 
 - "Fits" means that no cell inside the bed strays from the mean by more than `0.10`. The values are taken before the lower limit of `0.25` that these runs apply. A negative porosity means more solid than the cell can hold.
-- **What it does to the force is known only for Stubbs:** with `6.25 mm` cells and `8 mm` parcels, the net gas force on a bed at rest is about half of what three fitting grids give (`-0.67 N` against `-1.13` to `-1.25 N`). For the other benchmarks it was not measured. Once grains move, the regular pattern breaks up, so the effect on a late crater is not known either.
+- **What it does to the force is known only for Stubbs:** with `6.25 mm` cells and `8 mm` parcels, the net gas force on a bed at rest is `-0.67 N`, against `-0.86` to `-1.31 N` on three fitting grids. The net force is a small remainder of larger forces, so it is a weak measure. For the other benchmarks it was not measured. The pattern does not go away in the bed below the crater: after `0.08 s` of a Stubbs test run, that same grid still saw `0.05` to `0.55` there. The sheared layer at the crater surface was not measured.
 - **It adds a reason, not a verdict.** Every crater, contact and landing result of these runs is already FAIL or withdrawn. The standing passes read mass, positivity, ranks and budgets, which hold for any porosity.
 - **Fluidized-bed and drag gates fit:** `bench_vf_ergun_pressure_drop`, `bench_vf_umf_fluidization`, `bench_vf_wall_jet_shields`, `bench_vf_momentum_conservation`, `bench_vf_volume_conservation` and `bench_vf_mpi_coupled_drag` use cells of exactly `0.5`, `1`, `1.5`, `2`, `3` or `4` spacings (the video of the fluidized bed: `2.05` in height). Only `bench_vf_still_bed_uniform_gas` does not, in height (`0.67`). It checks that gas at rest stays at rest, which must hold for any porosity.
-- Each coupled run now prints the porosity it sees and warns if the cells do not fit. A re-run must choose fitting cells.
+- **A fitting ratio is not enough by itself.** At ratios such as `0.5`, `1.25` and `1.5` the error also depends on where the cells sit relative to the parcels. The gates named above fit at their actual positions.
+- Each coupled run now prints the porosity it sees. It gives a notice if a cell strays from the mean by more than `0.05`, and a warning above `0.10`. A re-run must choose fitting cells, best with a cell of one or two spacings and never smaller than the spacing.
+
+**Another fault: a floor layer lost to rounding.** `dev_soil_sph` rounds the number of parcel layers in a box down. For some spacings a floor of exactly two or three layers comes out one layer short, because the division gives `1.9999`. The bed then starts above a gap, drops into it and keeps moving. This was found while preparing the Stubbs pilot.
+
+| Recorded run | Floor layers wanted | Built |
+|---|---|---|
+| Stubbs convergence, `6.5 mm` parcels | 2 | 1 |
+| Metzger, `2.5 mm` parcels | 2 | 1 |
+| Rocket, `3.0 cm` parcels | 3 | 2 |
+| PSI, `4.5 cm` parcels | 2 | 1 |
+
+- The rocket and PSI numbers are confirmed by the parcel count of the driver, the other two follow from the same rounding rule.
+- **The PSI run is the one that lost a parcel "through the 2-layer floor"** (2026-12-08). Its floor had one layer.
+- No verdict changes: every crater result of these runs is already FAIL or withdrawn.
+- `build_sph_bed_app` now allows for the rounding. This repairs the Stubbs, Metzger and fluidized-bed drivers. **The rocket and PSI drivers build their beds without it and still have the fault.** The gates of `bench_vf_umf_fluidization` keep their parcels; the bed in its video gains one layer.
+- Beds whose depth is not a whole number of layers are also built short, for example 13 instead of 13.9 layers in the rocket baseline. That is not changed.
 
 **Gate by gate:**
 
