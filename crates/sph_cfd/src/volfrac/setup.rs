@@ -374,7 +374,7 @@ impl BedPorosity {
                 }
             }
         }
-        (n > 0.0).then(|| Self { min, mean: sum / n, max })
+        (n > 0.0).then_some(Self { min, mean: sum / n, max })
     }
 
     fn strays_by(&self, limit: f64) -> bool {
