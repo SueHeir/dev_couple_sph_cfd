@@ -43,17 +43,27 @@ Each set-up below ran its full start-up and at most 6 exchanges, with the wall f
 |---|---|---|---|---|---|
 | Imposed | 0.38 | 2.638 N | 23.6 mm | 41.7 m/s | |
 | Base (1) | 0.33 to 0.42 | 2.632 N | 24.1 mm | 40.9 m/s | -1.10, -1.11 N |
-| Gas cells and parcels refined (2) | 0.31 to 0.41 | 2.635 N | 23.9 mm | 41.2 m/s | -1.35, -1.31 N |
+| Gas cells and parcels refined (2) | 0.37 to 0.38 | 2.635 N | 23.9 mm | 41.1 m/s | -1.03, -1.00 N |
 | Parcels refined (3) | 0.31 to 0.46 | 2.632 N | 24.1 mm | 40.9 m/s | -0.87, -0.86 N |
 | Box of 304 mm (7) | 0.30 to 0.42 | 2.627 N | 24.0 mm | 40.9 m/s | -1.01, -1.04 N |
 | Bed of 144 mm (8) | 0.29 to 0.42 | 2.631 N | 24.0 mm | 40.9 m/s | -2.35, -2.31 N |
 | Single-grain erosion (9) | 0.33 to 0.42 | 2.632 N | 24.1 mm | 40.9 m/s | -1.17, -1.19 N |
-| Quadratic kernel, refined (11) | 0.37 to 0.38 | 2.634 N | 23.9 mm | 41.2 m/s | -1.23, -1.19 N |
+| Quadratic kernel, refined (11) | 0.37 to 0.38 | 2.635 N | 23.9 mm | 41.1 m/s | -1.10, -1.09 N |
 
 - **All set-ups are steady before release**, within 4 %.
 - **The beds settle in time.** Without a jet, the base, refined and deep beds move at 0.6 to 0.7 mm/s when they are released and stay below 2 mm/s for 0.15 s. It is the same with the present and the new wall law. No parcel moves faster than 50 mm/s and no crater forms.
 - **The new wall law does ring longer when a bed starts out of balance**, but the damped settling of these beds avoids that.
-- **The net force is a weak measure.** It is the small remainder of the push of the jet and the lift from gas under the bed. On three fitting grids it spreads from -0.86 to -1.31 N, and it depends on the size of the bed. An independent seepage estimate gives -1.17 N. It is used only for requirement 2.
+- **The net force is a weak measure.** It is the small remainder of the push of the jet and the lift from gas under the bed. On the fitting grids it spreads from -0.86 to -1.11 N, and it depends on the size of the bed. An independent seepage estimate gives -1.17 N. It is used only for requirement 2.
+- **The refined runs have one gas cell per parcel in height, too.** With 43 layers of cells instead of 55, a cell held 1.29 parcels, and the force jumped from one parcel layer to the next. Downward force within 2 cm of the axis at the end of the start-up, from the surface down [kN/m3]:
+
+| Set-up | Parcel layers 1 to 8 |
+|---|---|
+| Base, `--nz 32` | 2, 33, 19, 10, 6, 5, 3, 1 |
+| Refined, `--nz 43`, dropped | 6, 21, **44, 1, 14**, 9, **3, 7** |
+| Refined, `--nz 55` | 10, 37, 16, 16, 8, 7, 4, 4 |
+| Refined, `--nz 55`, quadratic kernel | 12, 32, 19, 16, 9, 7, 5, 4 |
+
+With 55 layers the force falls steadily below the second layer, as in the base run. The surface layer is pushed less than the second in every set-up; the cause is not known.
 - **The first version of this plan** used 6.25 mm cells with 8 mm parcels. That gave a porosity of 0.01 to 0.47 and -0.67 N. The driver now refuses it.
 
 ## Runs
@@ -63,7 +73,7 @@ All at `8.5 g/s` and `55 D`.
 | Run | Flags beside `--pilot` | Bed time | Core-hours |
 |---|---|---|---|
 | 1 Base | `--t-end 0.5` | 0.5 s | 2.1 |
-| 2 Gas cells and parcels refined together | `--nx 32 --nz 43 --spacing 0.00625 --dt-sph 4.5e-5 --h-bed 0.075 --cfd-init-substeps 10600 --cfd-substeps 200` | 0.2 s | 3.6 |
+| 2 Gas cells and parcels refined together | `--nx 32 --nz 55 --spacing 0.00625 --dt-sph 4.5e-5 --h-bed 0.075 --cfd-init-substeps 10600 --cfd-substeps 200` | 0.2 s | 3.9 |
 | 3 Parcels refined alone | `--spacing 0.00625 --dt-sph 4.5e-5 --h-bed 0.075` | 0.2 s | 1.6 |
 | 4 Narrow jet | `--jet-spread 0.086` | 0.2 s | 1.0 |
 | 5 Wide jet | `--jet-spread 0.102` | 0.2 s | 1.0 |
@@ -72,12 +82,26 @@ All at `8.5 g/s` and `55 D`.
 | 8 Deeper bed, 144 mm | `--h-bed 0.144 --nz 39 --t-end 0.4` | 0.4 s | 2.8 |
 | 9 Single-grain erosion | `--erosion` | 0.2 s | 1.0 |
 | 10 Control without drag | `--severed-drag` | 0.2 s | 1.0 |
-| 11 Wider exchange kernel on the refined grid | as run 2, `--quadratic-kernel` | 0.2 s | 4.7 |
-| **Total** | | | **about 26** |
+| 11 Wider exchange kernel on the refined grid | as run 2, `--quadratic-kernel` | 0.2 s | 5.1 |
+| **Total** | | | **about 27** |
 
 - The real sandbox is 584 x 584 x 203 mm (Stubbs 2024, Section 2.2). The box of run 7 is 304 and not 300 mm so that a whole number of 8 mm parcels fits. For the same reason the runs with 6.25 mm parcels use a bed of 75 mm (12 layers) instead of 72 mm. `--pilot` refuses a bed or box that does not hold whole parcels.
-- The core-hours are computed from the smoke-test speeds of each set-up on `elizabeth-hpc`; runs 4, 5, 6, 9 and 10 use the speed of the base grid. With 3 runs at once this takes about 9 hours. On a busier machine the same set-ups were up to 1.6 times slower.
-- **Start them all** from the root of the repository: `examples/bench_stubbs_sonic/run_pilot.sh`. It builds the driver and runs 3 at a time. A number as argument sets another count. Output goes to `out/pilot/`.
+- The core-hours are computed from the smoke-test speeds of each set-up on `elizabeth-hpc`; runs 4, 5, 6, 9 and 10 use the speed of the base grid. With 3 runs at once stage 1 takes about 4 hours and stage 2 about 7. On a busier machine the same set-ups were up to 1.6 times slower.
+
+### Two stages
+
+Start from the root of the repository:
+
+| Command | What it does | Core-hours |
+|---|---|---|
+| `examples/bench_stubbs_sonic/run_pilot.sh` | Stage 1: runs 1, 2 and 3. Then it prints requirements 1 to 4 and stops | about 8 |
+| `examples/bench_stubbs_sonic/run_pilot.sh stage2` | Stage 2: runs 4 to 11, only once stage 1 is finished | about 19 |
+
+- **Look at stage 1 first.** If requirement 3 or 4 fails, the crater is not resolved and stage 2 is not worth its cost.
+- A number at the end sets how many runs go at once (default 3). Output goes to `out/pilot/`.
+- **It can be interrupted.** Started again, it skips finished runs and repeats the others from the beginning. It refuses to mix runs of different builds.
+- **A run has 12 hours.** One that is cut off is reported as INCOMPLETE and does not count as finished. `MAX_HOURS=20` in front of the command raises the limit.
+- A run that reaches onset too late is repeated with a later end: delete its `.log` in `out/pilot/` and start with, for example, `T_END=0.4`.
 
 ## Before it starts
 
@@ -85,7 +109,7 @@ The pilot waits for the wall fix of `dev_soil_sph`, which lets a granular wall c
 
 1. `cargo update -p soil_sph_core --precise <commit>`. Only the five `soil_sph` entries of `Cargo.lock` may change.
 2. Run the workspace tests and commit the lock.
-3. `examples/bench_stubbs_sonic/run_pilot.sh`
+3. `examples/bench_stubbs_sonic/run_pilot.sh`. It refuses to start while the locked `dev_soil_sph` still has the old wall law: it looks for the function `no_slip_wall_gradient` in the locked source, which only the new law has.
 
 **Tested in advance** against that branch (`55c9d7e`) with a local override:
 
@@ -104,6 +128,8 @@ The pilot waits for the wall fix of `dev_soil_sph`, which lets a granular wall c
 - Requirement 9, box and bed size, is new. After a second review it is read at 0.3 s after onset, where the full set ends, instead of 0.08 s, when the crater is still small.
 - Run 11, with the wider kernel, is new and reported only.
 - **The beds of runs 2, 3 and 8 were built wrongly** in the earlier smoke tests: a rounding error left out one of the two frozen floor layers, and 72 mm does not hold whole layers of 6.25 mm parcels. Both are repaired, and the smoke tests below are new.
+- **Runs 2 and 11 use `--nz 55` instead of `--nz 43`**, after a third review on 2026-12-27 and before any pilot run. The reason is the force jumps between parcel layers shown in the smoke tests. They could shake parcels loose at the surface of the fine run, and requirement 3 would then fail for a numerical reason.
+- The runs are started in two stages, so that stage 2 is spent only if the crater is resolved.
 - The onset rule now says what happens if a run reaches it late or never.
 - The jet has 1 % less thrust, from the corrected nozzle state.
 
@@ -111,6 +137,7 @@ The pilot waits for the wall fix of `dev_soil_sph`, which lets a granular wall c
 
 **Onset rule.** Onset is when the crater volume first reaches **10 cm³**, by linear interpolation, in the model and in the experiment. All comparisons use the time after onset. The shift is never fitted. In the experiment onset is at 0.105 s, because the valve needs time to open; the model has no valve. 10 cm³ is about 20 parcels of the base run.
 
+- Differences between runs are relative to run 1.
 - A run that reaches onset too late for its reading is repeated with a later end time.
 - A run without onset by 0.3 s fails every requirement that reads it.
 
@@ -150,10 +177,10 @@ The pilot waits for the wall fix of `dev_soil_sph`, which lets a granular wall c
 
 | | Core-hours |
 |---|---|
-| Seven short runs, 200 mm box | about 31 |
-| The same in the 304 mm box, if requirement 9 asks for it | about 70 |
+| Seven short runs, 200 mm box | about 32 |
+| The same in the 304 mm box, if requirement 9 asks for it | about 72 |
 | One long run | about 13 |
-| **Total** | **about 44, or 83** |
+| **Total** | **about 45, or 85** |
 
 Estimated from the slower speeds of the first smoke tests, for 0.5 s of bed time per short run. The low flow rates may start later and need more. The long run needs `--max-secs 86400`.
 
