@@ -1109,6 +1109,15 @@ fn build_interior_sph_budget_app(dt: f64, g_acc: f64, spacing: f64) -> App {
     app
 }
 
+/// Mass flow, thrust and energy flow [kg/s, N, W] of a nozzle of exit area `area` through
+/// fixed grid faces, when the body moves at `v_body` [m/s] in the direction of the jet.
+fn nozzle_reference(spec: &NozzleStateSpec, gas: &IdealGas, area: f64, v_body: f64) -> [f64; 3] {
+    let (rho, p, _, v_rel) = spec.evaluate(gas);
+    let v = v_rel + v_body;
+    let energy = p / (gas.gamma - 1.0) + 0.5 * rho * v * v;
+    [rho * v * area, (rho * v * v + p) * area, (energy + p) * v * area]
+}
+
 fn run_budget_gate(cfg: &RocketArgs) {
     let t_wall0 = Instant::now();
     let host = detect_host();
@@ -1295,11 +1304,10 @@ fn run_budget_gate(cfg: &RocketArgs) {
         mach_exit: MACH_EXIT,
     };
     let t_tot = (n_steps as f64) * dt_phys;
-    let mdot_analytic = spec.analytic_mass_flow(&gas, area_noz);
+    let [mdot_analytic, thrust_analytic, energy_analytic] =
+        nozzle_reference(&spec, &gas, area_noz, -vz_budget);
     let mdot_sim = nozzle_mass_in / t_tot;
-    let thrust_analytic = spec.analytic_gross_thrust(&gas, area_noz);
     let thrust_sim = -nozzle_thrust_z / t_tot;
-    let energy_analytic = spec.analytic_energy_flux_rel(&gas, area_noz);
     let energy_sim = nozzle_energy_in / t_tot;
 
     let pass_sph_mass = sph_mass_err <= 1e-12;
@@ -1625,6 +1633,7 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use cfd_riemann::RiemannFlux;
 
     /// The bed advances whole SPH steps, so the recorded time must too.
     #[test]
@@ -1657,5 +1666,27 @@ mod tests {
             );
         }
         assert!(*times.last().unwrap() >= cfg.t_end - 1e-9);
+    }
+
+    /// The budget compares with the flux through fixed faces, so the body speed counts.
+    #[test]
+    fn nozzle_reference_is_the_flux_of_the_exit_state_through_a_fixed_face() {
+        let gas = IdealGas::air();
+        let spec = NozzleStateSpec::TotalConditions {
+            p0: P0_CHAMBER,
+            t0: T0_CHAMBER,
+            mach_exit: MACH_EXIT,
+        };
+        let area = PI * R_NOZZLE * R_NOZZLE;
+        for v_body in [0.0, 180.0] {
+            let down = [0.0, 0.0, -1.0];
+            let exit = spec.world_cons(&gas, &gas, [0.0, 0.0, -v_body], down);
+            let flux = Hllc.flux_normal(&exit, &exit, &gas, down) * area;
+            let want = [flux.rho, -flux.rho_w, flux.rho_e];
+            let got = nozzle_reference(&spec, &gas, area, v_body);
+            for (g, w) in got.iter().zip(want) {
+                assert!((g / w - 1.0).abs() < 1e-12, "{got:?} is not {want:?} at {v_body} m/s");
+            }
+        }
     }
 }
