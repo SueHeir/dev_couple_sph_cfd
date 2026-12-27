@@ -33,7 +33,8 @@ use sph_core::prelude::*;
 use super::{deposit_solid_fraction_mpi, GlobalUniformGrid, MpiCouplingBuffers};
 use super::{
     deposit_solid_fraction, for_each_free_parcel, inspect_subapp_resource, read_subapp_resource,
-    PeriPoint, PeriPointSet, PorosityConfig, PorosityField, PorosityRateTracker, SphPartialErosion,
+    DepositionKernel, PeriPoint, PeriPointSet, PorosityConfig, PorosityField, PorosityRateTracker,
+    SphPartialErosion,
     SphVolFracSpec,
 };
 
@@ -302,13 +303,18 @@ pub fn predeposit_initial_porosity_in(
             *q = *q * eps;
         }
     }
-    let bed = BedPorosity::inside(mesh, &pts, &por.phi);
+    let bed = BedPorosity::inside(mesh, &pts, &por.phi, pcfg.kernel);
     if let Some(bed) = bed {
         println!("BED POROSITY inside the bed: {bed}");
         if bed.is_uneven() {
             println!(
                 "WARNING: the gas cells do not fit the parcel spacing, so a uniform bed looks \
                  patchy to the gas and the forces on it are wrong"
+            );
+        } else if bed.strays_by(0.05) {
+            println!(
+                "NOTICE: the gas sees a uniform bed as slightly patchy; in places this changes \
+                 how easily it flows by up to a factor of three"
             );
         }
     }
@@ -324,8 +330,17 @@ pub struct BedPorosity {
 }
 
 impl BedPorosity {
-    /// Cells that reach no farther than the outermost parcels, or `None` if there are none.
-    fn inside(mesh: &UniformMesh, points: &[PeriPoint], phi: &[f64]) -> Option<Self> {
+    /// Cells whose stencil ends within the outermost parcels, or `None` if there are none.
+    fn inside(
+        mesh: &UniformMesh,
+        points: &[PeriPoint],
+        phi: &[f64],
+        kernel: DepositionKernel,
+    ) -> Option<Self> {
+        let reach = match kernel {
+            DepositionKernel::QuadraticBSpline => 1.5,
+            _ => 1.0,
+        };
         let (mut lo, mut hi) = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);
         for p in points {
             for d in 0..3 {
@@ -344,7 +359,7 @@ impl BedPorosity {
                     let width = |d: usize| {
                         let mut next = [i, j, k];
                         next[d] = if next[d] + 1 < dims[d] { next[d] + 1 } else { next[d] - 1 };
-                        (mesh.cell_centroid(at(next))[d] - x[d]).abs()
+                        reach * (mesh.cell_centroid(at(next))[d] - x[d]).abs()
                     };
                     let inside = (0..3).all(|d| {
                         dims[d] == 1 || (x[d] - width(d) >= lo[d] && x[d] + width(d) <= hi[d])
@@ -362,12 +377,17 @@ impl BedPorosity {
         (n > 0.0).then(|| Self { min, mean: sum / n, max })
     }
 
+    fn strays_by(&self, limit: f64) -> bool {
+        self.max - self.mean > limit || self.mean - self.min > limit
+    }
+
     /// Whether the porosity strays from its mean by more than 0.10.
     ///
-    /// In the Stubbs case, three grids that stray by 0.06 to 0.09 give the net gas force on
-    /// a bed at rest within 11 % of each other; one that strays by 0.37 gives half of it.
+    /// The recorded plume runs that do not fit stray by 0.10 to 0.45 or more, the grids of
+    /// the Stubbs pilot by up to 0.09. At 0.10 gas flows up to about three times too easily
+    /// or too hard in places.
     pub fn is_uneven(&self) -> bool {
-        self.max - self.mean > 0.10 || self.mean - self.min > 0.10
+        self.strays_by(0.10)
     }
 }
 
@@ -524,6 +544,9 @@ pub struct SphBedConfig {
 pub fn build_sph_bed_app(cfg: &SphBedConfig) -> App {
     let mut insert_blocks = String::new();
     for bx in &cfg.inserts {
+        // The lattice rounds the number of layers down. Without this margin a box of
+        // exactly two spacings can come out as one layer.
+        let max = bx.max.map(|x| x + 1e-9 * bx.spacing);
         insert_blocks.push_str(&format!(
             "[[sph.insert]]\nmaterial=\"{mat}\"\n\
              region_min=[{x0},{y0},{z0}]\n\
@@ -533,9 +556,9 @@ pub fn build_sph_bed_app(cfg: &SphBedConfig) -> App {
             x0 = bx.min[0],
             y0 = bx.min[1],
             z0 = bx.min[2],
-            x1 = bx.max[0],
-            y1 = bx.max[1],
-            z1 = bx.max[2],
+            x1 = max[0],
+            y1 = max[1],
+            z1 = max[2],
             sp = bx.spacing,
         ));
         if bx.frozen {
