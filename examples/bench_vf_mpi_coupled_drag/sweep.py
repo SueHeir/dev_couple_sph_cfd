@@ -14,12 +14,13 @@ from __future__ import annotations
 import argparse
 import csv
 import math
-import os
 import platform
-import socket
 import subprocess
 import sys
 from pathlib import Path
+
+sys.path.insert(1, str(Path(__file__).resolve().parents[1]))
+from _common import host_label  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 HERE = Path(__file__).resolve().parent
@@ -136,7 +137,7 @@ def parse_output(text: str, run_label: str) -> dict:
 
 
 def execute_sweep() -> tuple[dict[str, dict], str, str]:
-    host = os.environ.get("MAC_RUN_HOST") or socket.gethostname()
+    host = host_label()
     arch = f"{platform.machine()}-{platform.system().lower()}"
 
     run_cmd(["cargo", "build", "--release", "--example", "bench_vf_mpi_coupled_drag"])

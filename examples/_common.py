@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import csv
+import os
+import platform
 import subprocess
 import sys
 from pathlib import Path
@@ -20,6 +22,20 @@ PLUME_WITHDRAWAL = (
     "not converged. Pending a re-run; see the plume withdrawal entry of 2026-12-26 "
     "in examples/VALIDATION.md, which also lists the faults of each case."
 )
+
+
+def host_label() -> str:
+    """The label a record gives the machine it was made on.
+
+    `MAC_RUN_HOST` if it is set and not empty, else `<os>-<arch>`, for example
+    `linux-x86_64` or `macos-arm64`. The machine's own network name is never
+    read, so it cannot end up in a committed record.
+    """
+    label = os.environ.get("MAC_RUN_HOST", "").strip()
+    if label:
+        return label
+    system = platform.system().lower()
+    return f"{'macos' if system == 'darwin' else system}-{platform.machine()}"
 
 
 def ensure_results(

@@ -816,9 +816,7 @@ fn main() {
     let video_every = (n_couples / 80).max(1);
     let mut frame_idx = 0usize;
 
-    let host = std::env::var("MAC_RUN_HOST")
-        .or_else(|_| std::env::var("HOSTNAME"))
-        .unwrap_or_else(|_| "unknown".to_string());
+    let host = sph_cfd::host::host_label();
     println!(
         "bench_metzger_scour host={} tag={} turb={:?} pope={} ti={:.3} drag={:?} pgrad={} shields={} two_way={} partial_por={} decouple_detach={} rate_scale={:.2} g={:.2} u_jet={:.1} grid={}x{}x{} sp={:.4} h_bed={:.4} half_win={} severed={} n_free={} z0={:.5} settle[damped={} verify={} damp={:.5} vmax={:.4} vrms={:.4} p_mean={:.1}] couples={} sph/couple={}",
         host, cfg.common.tag, cfg.turbulence, cfg.pope_round_jet, cfg.ti, cfg.drag_law, cfg.include_pressure_grad,

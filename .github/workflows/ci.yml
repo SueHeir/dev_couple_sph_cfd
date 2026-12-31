@@ -36,6 +36,8 @@ jobs:
         run: |
           cargo clippy --workspace --all-targets -- -D warnings
           cargo doc --no-deps
+      - name: Host label unit tests
+        run: python3 examples/test_common.py
       - name: Check CI validation manifest
         run: python3 examples/ci_validation.py --list
       - name: Same-binary local and 3+2 MPI example

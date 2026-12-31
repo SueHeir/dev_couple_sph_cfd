@@ -445,9 +445,7 @@ fn run_underexpanded_check(cfg: &StubbsArgs) {
         if let Some(par) = p.parent() {
             let _ = fs::create_dir_all(par);
         }
-        let host = std::env::var("MAC_RUN_HOST")
-            .or_else(|_| std::env::var("HOSTNAME"))
-            .unwrap_or_else(|_| "unknown".to_string());
+        let host = sph_cfd::host::host_label();
         let json = format!(
             "{{\n  \"host\": \"{host}\",\n  \"npr\": {npr:.4},\n  \"d_nozzle_m\": {D_NOZZLE:.6},\n  \"d_eff_m\": {d_eff:.6},\n  \"m_max\": {m_max:.5},\n  \"xm_over_deff\": {xm_over_deff:.5},\n  \"xm_ref_crist_ashkenas\": {xm_ref:.5},\n  \"rel_err\": {rel_err:.5},\n  \"min_p_pa\": {min_p_all:.3},\n  \"min_rho\": {min_rho_all:.6},\n  \"n_nonphys\": {n_nonphys},\n  \"wall_s\": {:.2}\n}}\n",
             t0.elapsed().as_secs_f64()
@@ -854,9 +852,7 @@ fn main() {
     };
 
     let n_couples = (cfg.common.t_end / couple_dt).ceil() as usize;
-    let host = std::env::var("MAC_RUN_HOST")
-        .or_else(|_| std::env::var("HOSTNAME"))
-        .unwrap_or_else(|_| "unknown".to_string());
+    let host = sph_cfd::host::host_label();
     println!(
         "bench_stubbs_sonic host={} tag={} mdot={:.2}g/s h/D={:.1} h={:.3}m M_e={:.3} u_e={:.1}m/s J={:.3}N grid={}x{}x{} sp={:.4}m n_free={} z0={:.5}m settle[damped={} verify={} damp={:.5} vmax={:.4} vrms={:.4} p_mean={:.1}] couples={} sph/couple={}",
         host, cfg.common.tag, cfg.mdot_gs, cfg.h_over_d, h_jet, noz.mach_e, noz.u_e, noz.thrust_n,
