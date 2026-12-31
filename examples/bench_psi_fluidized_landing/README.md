@@ -69,8 +69,8 @@ and 3-level CFD & SPH resolution convergence.
 
 ## Pre-Registered Pass Bands & Results (Never Relaxed)
 
-All runs executed in `--release` mode on Apple Silicon Mac minis (`mini-1` / `Elizabeths-Mac-Mini`
-and `mini-2` / `Elizabeths-Mac-Mini-2`, `aarch64-apple-darwin`) with `dev_field_efvm` at
+All runs executed in `--release` mode on Apple Silicon Mac minis (`macos-arm64-a`
+and `macos-arm64-b`, `aarch64-apple-darwin`) with `dev_field_efvm` at
 `0de19d05` (sub-cell area-preserving circular nozzle flux weighting in `MovingNozzle`) and
 fine SPH baseline `sp = 3.0 cm` (24,064 particles, 20,800 free).
 
@@ -116,7 +116,7 @@ The plume curves in these figures, in the keyframes and in the video are **WITHD
    scheduled in `PostInitialIntegration` before `PreExchange`/`pbc`) prevents energetic particles in
    deep coarse-SPH craters ($d = 35.78\text{ cm}$ on the $40\text{ cm}$ bed) from tunneling past the
    2-layer frozen floor through `z_low` while remaining a strict zero-diff no-op whenever free
-   particles stay above the floor. Re-running `case_b_sph_coarse` on `Elizabeths-Mac-Mini-2`
+   particles stay above the floor. Re-running `case_b_sph_coarse` on `macos-arm64-b`
    (`aarch64-apple-darwin`) reduced SPH mass error from `1.849e-4` to bit-exact **`0.000e0`** across
    all 8 runs + `budget` (`sink_max = 15.97 cm`, monotonic `[15.97, 9.81, 8.14] cm`), upgrading
    Gate 4 to PASS at the time (its resolution part is now withdrawn).

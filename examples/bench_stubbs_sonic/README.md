@@ -72,8 +72,8 @@ underexpanded Mach-disk standoff at `NPR = 15`) + **resolution convergence**
 
 ## Pre-Registered Pass Bands & Results (Never Relaxed)
 
-Executed in `--release` mode on **`Elizabeths-Mac-Mini`** (`mini-1`) and
-**`Elizabeths-Mac-Mini-2`** (`mini-2`, `aarch64-apple-darwin`, 3/3 unit tests passing).
+Executed in `--release` mode on **`macos-arm64-a`** and
+**`macos-arm64-b`** (`aarch64-apple-darwin`, 3/3 unit tests passing).
 
 > **WITHDRAWN (2026-12-26), pending a re-run:** every passing part of Gates 2 to 6 that rests on the crater. The values stay as a record and support no verdict. The bed was released before the jet had settled, the gas force on it was off by about `100 %`, and the depth reading scatters by up to `1.24 cm` between runs that differ only in round-off. In this case the jet is also wrong: it does not spread on its way to the bed, and because the nozzle is narrower than one gas cell its speed depends on the gas grid. The driver also takes the nozzle as choked at every flow rate, which makes the thrust 49 % too high at `5.2 g/s` and 17 % at `7.0 g/s`. In the convergence runs the gas cells do not fit the parcel spacing, so a uniform bed looks patchy to the gas. The recorded FAILs stay. Gate 1 has no bed and stands. Details: [`VALIDATION.md`](../VALIDATION.md#withdrawal-2026-12-26-crater-contact-and-landing-passes).
 

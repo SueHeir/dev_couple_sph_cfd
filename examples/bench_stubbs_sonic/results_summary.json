@@ -2,7 +2,7 @@
   "gates": {
     "gate1_underexpanded_mach_disk": {
       "pass": true,
-      "host": "Elizabeths-Mac-Mini-2",
+      "host": "macos-arm64-b",
       "npr": 15.0,
       "d_nozzle_m": 0.00493,
       "d_eff_m": 0.004818,
