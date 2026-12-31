@@ -138,7 +138,7 @@ past $t_{\text{td}} = 0.600\text{ s}$]) and **`macos-arm64-b`**
 
 ### Mission-Scale Context (Context Only — Never Pass/Fail)
 
-From the coordinator's verified PSI literature brief (`psi_crater_benchmarks_brief_2026-12-07.md`):
+From a verified PSI literature brief of 2026-12-07:
 - **MSL sky-crane craters** (Vizcaino & Mehta 2015, NTRS 20150002954): Goulburn $1.09\times 10^{-2}\text{ m}^3$, Burnside $5.38\times 10^{-2}\text{ m}^3$.
 - **InSight** (NTRS 20190030385): mean crater $\sim 0.53\text{ m}$ diameter, $\sim 0.18\text{ m}$ deep.
 - **MSL / M2020 erosion-onset altitudes** (Rabinovitch et al., JSR): $\sim 70\text{ m}$ and $\sim 64\text{ m}$.

@@ -31,8 +31,7 @@ Stubbs (Aug. 2024)** and cross-checked against the NASA NTRS report of **Stubbs
      PDF p. 171, embedded `1928×1473` PNGs).
 
 2. **D. C. Stubbs and M. Mehta**, *"A Data-Derived Scaling Approach for
-   Plume-Surface Interaction Crater Formation,"* NASA NTRS `20250011216` (2025),
-   local archive `nas_pdfs/ntrs_20250011216.pdf` and `nas_txt/ntrs_20250011216.txt`.
+   Plume-Surface Interaction Crater Formation,"* NASA NTRS `20250011216` (2025).
    - Sec. IV.A & Fig. 7 (PDF p. 10): explicitly maps the three atmospheric
      operating conditions of Stubbs (2024) to `ṁ = 5.2, 7.0, 8.5 g/s` with the
      `4.93 mm` sonic nozzle on `600–850 µm` sand at `101 kPa`, and fits

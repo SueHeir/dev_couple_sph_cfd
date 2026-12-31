@@ -16,7 +16,7 @@ for l in open('$out/build.json'):
     except: continue
     if m.get('reason')=='compiler-artifact' and m.get('target',{}).get('name')=='$t' and m.get('executable'): print(m['executable'])
 " | tail -1)
-  echo "$t bin=$bin" >> "$out/env.txt"
+  echo "$t bin=${bin##*/}" >> "$out/env.txt"
   for np in 1 2 4 8; do
     timeout 900 mpirun --oversubscribe -np $np "$bin" --nocapture > "$out/${t}_np${np}.log" 2>&1
     rc=$?; echo "$t np=$np rc=$rc" | tee -a "$out/rc.txt"
