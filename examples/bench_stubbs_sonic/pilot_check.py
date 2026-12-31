@@ -8,6 +8,7 @@ import sys
 from pathlib import Path
 
 ONSET_CM3 = 10.0
+LATEST_ONSET_S = 0.3
 NUMBER = r"(-?[\d.]+(?:e-?\d+)?)"
 
 
@@ -37,6 +38,9 @@ def main() -> int:
     names = ["01_base", "02_refined", "03_parcels"]
     logs = {n: (out / f"{n}.log").read_text() for n in names}
     jets = {n: start_up(logs[n]) for n in names}
+    for n in names:
+        if len(jets[n]) != 8:
+            sys.exit(f"{n}: {len(jets[n])} readable START lines instead of 8")
     ok = True
 
     def check(number: int, what: str, value: float | None, limit: float) -> None:
@@ -66,6 +70,12 @@ def main() -> int:
         depth = [float(r["depth_centre_m"]) * 1e3 for r in rows]
         start = onset(t, volume)
         print(f"     {n}: onset", "not reached" if start is None else f"at {start:.4f} s")
+        late = start is not None and start > LATEST_ONSET_S
+        if late or (start is None and t[-1] >= LATEST_ONSET_S):
+            print(f"       no onset by {LATEST_ONSET_S} s: fails every requirement that reads it")
+            start = None
+        elif start is None:
+            print(f"       ended at {t[-1]:.3f} s, before {LATEST_ONSET_S} s: repeat it with a later end time")
         for later in (0.04, 0.08):
             when = None if start is None else start + later
             readings[n, later] = [None if when is None else at(t, y, when) for y in (depth, volume)]
