@@ -18,7 +18,7 @@ Analytical conservation law + executable negative control.
 
 ## Result
 
-- **Host:** `Elizabeths-Mac-Mini` (`aarch64-apple-darwin`), `--release`
+- **Host:** `macos-arm64-a` (`aarch64-apple-darwin`), `--release`
 - **All 5 positive cases:** `4.70e-16 – 6.39e-16` (machine epsilon!) — **PASS**.
 - **Negative control (omit `-V_p ∇p`):** `1.854e-3` (`>= 1e-3`, 12+ orders of
   magnitude above positive cases) — **PASS**.

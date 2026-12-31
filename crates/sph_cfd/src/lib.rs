@@ -8,6 +8,7 @@
 pub mod bed;
 pub mod config;
 pub mod drag;
+pub mod host;
 pub mod lander;
 pub mod reference;
 #[cfg(feature = "mpi-routing")]

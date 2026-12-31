@@ -25,8 +25,8 @@ The script builds both tests (`--release --features mpi-routing`), runs each und
 
 | File | Content |
 |---|---|
-| `results/x86_summary.txt` | every `MPI_SHIELDS_*` line, `elizabeth-hpc`, `x86_64-linux`, rustc 1.96.1, OpenMPI 5.0.10 |
-| `results/mac_summary.txt` | the same lines, `Elizabeths-Mac-Mini` (mac-run host `mini-1`), `aarch64-apple-darwin`, rustc 1.100.1, OpenMPI 5.0.11 |
+| `results/x86_summary.txt` | every `MPI_SHIELDS_*` line, `linux-x86_64`, `x86_64-linux`, rustc 1.96.1, OpenMPI 5.0.10 |
+| `results/mac_summary.txt` | the same lines, `macos-arm64-a`, `aarch64-apple-darwin`, rustc 1.100.1, OpenMPI 5.0.11 |
 | `results/*_env.txt` | host, toolchain, and the exit code of each of the 8 runs |
 
 `cmp results/x86_summary.txt results/mac_summary.txt` reports no difference. The two

@@ -54,7 +54,7 @@
       "min_p": 409.572,
       "min_t": 236.81,
       "budget": {
-        "host": "Elizabeths-Mac-Mini-2",
+        "host": "macos-arm64-b",
         "sph_mass_err": 0.0,
         "drag_sym_err": 2.978477e-15,
         "gas_mass_closure": 1.039706e-13,

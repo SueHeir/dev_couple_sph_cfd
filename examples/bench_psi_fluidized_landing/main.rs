@@ -425,19 +425,6 @@ fn psi_crater_config(spacing: f64, x_center: f64) -> CraterConfig {
     c
 }
 
-fn detect_host() -> String {
-    std::env::var("MAC_RUN_HOST")
-        .or_else(|_| std::env::var("HOSTNAME"))
-        .ok()
-        .filter(|s| !s.trim().is_empty())
-        .or_else(|| {
-            fs::read_to_string("/etc/hostname")
-                .ok()
-                .map(|s| s.trim().to_string())
-        })
-        .unwrap_or_else(|| "unknown".to_string())
-}
-
 // ─── CFD Health & Frame Exporter (Strict y = 0 Slice, Zero Off-Plane Projection) ─
 
 struct CfdHealth {
@@ -752,7 +739,7 @@ enum LandingCase {
 
 fn run_landing_case(cfg: &FluidizedArgs, case: LandingCase) {
     let t_wall0 = Instant::now();
-    let host = detect_host();
+    let host = sph_cfd::host::host_label();
     let plume_enabled = matches!(case, LandingCase::Plume | LandingCase::Asym);
     let do_divert = case == LandingCase::Asym;
     let prefluidized = case == LandingCase::PreFluid;
@@ -1219,7 +1206,7 @@ fn build_interior_sph_budget_app(dt: f64, g_acc: f64, spacing: f64) -> App {
 
 fn run_budget_gate(cfg: &FluidizedArgs) {
     let t_wall0 = Instant::now();
-    let host = detect_host();
+    let host = sph_cfd::host::host_label();
 
     let cfg_mesh = UniformMeshConfig {
         nx: 16,
@@ -1606,7 +1593,7 @@ fn run_mpi_gate(cfg: &FluidizedArgs) {
     };
 
     if rank == 0 {
-        let host = detect_host();
+        let host = sph_cfd::host::host_label();
         println!(
             "MPI_GATE host={host} np={size} steps={n_steps} m_gas={m_gas:.15e} pz_gas={pz_gas:.15e} \
              e_gas={e_gas:.15e} noz_m={noz_m:.15e} noz_pz={noz_pz:.15e} \

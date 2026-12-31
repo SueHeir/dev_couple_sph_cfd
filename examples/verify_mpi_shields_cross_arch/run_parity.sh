@@ -3,7 +3,7 @@
 set -u
 tag="$1"
 out="${PARITY_OUT:-parity_out}/$tag"; mkdir -p "$out"
-{ uname -a; rustc -V; mpirun --version | head -1; echo "MAC_RUN_HOST=${MAC_RUN_HOST:-none}"; } > "$out/env.txt" 2>&1
+{ uname -srm; rustc -V; mpirun --version | head -1; echo "MAC_RUN_HOST=${MAC_RUN_HOST:-none}"; } > "$out/env.txt" 2>&1
 cargo test --release -p sph_cfd --features mpi-routing --test mpi_shields_positivity_guard --test mpi_shields_sink --no-run --message-format=json > "$out/build.json" 2> "$out/build.log"
 brc=$?; echo "build_rc=$brc" >> "$out/env.txt"
 [ $brc -eq 0 ] || { tail -40 "$out/build.log"; exit $brc; }

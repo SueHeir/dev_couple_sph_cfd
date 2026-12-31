@@ -1,7 +1,7 @@
-Darwin Elizabeths-Mac-Mini.local arm64
+Darwin macos-arm64-a arm64
 rustc 1.100.1 (20ddd0171 2026-11-25)
 mpirun (Open MPI) 5.0.11
-MAC_RUN_HOST=Elizabeths-Mac-Mini
+MAC_RUN_HOST=macos-arm64-a
 build_rc=0
 mpi_shields_positivity_guard np=1 rc=0
 mpi_shields_positivity_guard np=2 rc=0

@@ -1,4 +1,4 @@
-Linux elizabeth-hpc x86_64
+Linux linux-x86_64 x86_64
 rustc 1.96.1 (31fca3adb 2026-06-26)
 mpirun (Open MPI) 5.0.10 (Ubuntu openmpi-bin 5.0.10-1; `mpirun --version` itself errors on a missing help file)
 MAC_RUN_HOST=none

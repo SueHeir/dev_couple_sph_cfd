@@ -406,19 +406,6 @@ fn rocket_crater_config(spacing: f64, x_center: f64, account_partial_erosion: bo
     c
 }
 
-fn detect_host() -> String {
-    std::env::var("MAC_RUN_HOST")
-        .or_else(|_| std::env::var("HOSTNAME"))
-        .ok()
-        .filter(|s| !s.trim().is_empty())
-        .or_else(|| {
-            fs::read_to_string("/etc/hostname")
-                .ok()
-                .map(|s| s.trim().to_string())
-        })
-        .unwrap_or_else(|| "unknown".to_string())
-}
-
 struct CfdHealth {
     min_rho: f64,
     min_p: f64,
@@ -709,7 +696,7 @@ fn advance_cfd_steps(parent: &mut App, t_sim: f64, n_steps: usize) -> f64 {
 
 fn run_landing_simulation(cfg: &RocketArgs, two_way: bool, severed: bool) {
     let t_wall0 = Instant::now();
-    let host = detect_host();
+    let host = sph_cfd::host::host_label();
 
     let cfg_mesh = UniformMeshConfig {
         nx: cfg.nx,
@@ -1120,7 +1107,7 @@ fn nozzle_reference(spec: &NozzleStateSpec, gas: &IdealGas, area: f64, v_body: f
 
 fn run_budget_gate(cfg: &RocketArgs) {
     let t_wall0 = Instant::now();
-    let host = detect_host();
+    let host = sph_cfd::host::host_label();
 
     // 3-D box with the interior granular SPH bed strictly away from all domain faces
     // and IBM faces (`eps = 1.0` on all boundaries), with the descending lander moving
