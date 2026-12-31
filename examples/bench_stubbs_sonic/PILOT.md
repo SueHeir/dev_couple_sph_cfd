@@ -105,18 +105,19 @@ Start from the root of the repository:
 
 ## Before it starts
 
-The pilot waits for the wall fix of `dev_soil_sph`, which lets a granular wall carry its full friction. When it is on `main` there:
+**Done on 2026-12-31.** The pilot needs the wall law of `dev_soil_sph` in which a granular wall carries its full friction. The lock now holds `c594a9d`, which has it. `run_pilot.sh` checks this: it looks for the function `no_slip_wall_gradient` in the locked source, which only the new law has.
 
-1. `cargo update -p soil_sph_core --precise <commit>`. Only the five `soil_sph` entries of `Cargo.lock` may change.
-2. Run the workspace tests and commit the lock.
-3. `examples/bench_stubbs_sonic/run_pilot.sh`. It refuses to start while the locked `dev_soil_sph` still has the old wall law: it looks for the function `no_slip_wall_gradient` in the locked source, which only the new law has.
+- **Only the five `soil_sph` entries of `Cargo.lock` changed.**
+- **The smoke tests still describe the runs.** They were made with an earlier commit of that branch (`55c9d7e`). Since then only the insertion of parcels changed: it no longer loses a layer to rounding. The settled beds of runs 1 to 3 are the same as in the smoke tests: parcel counts, porosity, surface height and, to every printed digit, the kinetic energy while they settle. For run 1 the first eighth of the start-up was compared too and is the same.
 
-**Tested in advance** against that branch (`55c9d7e`) with a local override:
+| Run | Parcels | Of these free | Porosity |
+|---|---|---|---|
+| 1 | 6,875 | 5,625 | 0.330 to 0.418 |
+| 2 | 14,336 | 12,288 | 0.370 to 0.376 |
+| 3 | 14,336 | 12,288 | 0.315 to 0.462 |
 
-- The override changed only those five entries. `soil` and `grass` stay as they are.
-- The seven set-ups in the smoke-test table start and settle. Runs 4, 5, 6 and 10 differ from the base run by one flag and were not started again.
-- Clippy, 245 workspace tests and four MPI tests on 1 and 2 ranks pass.
-- The six serial small gates keep their verdicts. Their values move: most in the wall-jet gate, where the critical Shields numbers go from `0.148, 0.140, 0.131` to `0.164, 0.160, 0.166` (Moon, Mars, Earth). Mars would then miss its band too. These onset values are withdrawn already, and the gate stays FAIL. **The small-gate records need an update together with the lock.**
+- Workspace tests, clippy, the documentation build and eight MPI tests on 1, 2 and 4 ranks pass.
+- The small-gate records were refreshed with the lock: [old and new values](../VALIDATION.md#addendum-2026-12-31-new-wall-law-and-missing-layers-in-dev_soil_sph). No standing verdict changes.
 
 ## What the pilot must show
 

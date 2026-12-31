@@ -20,9 +20,11 @@ Analytical / well-balancing verification + executable negative control.
 
 ## Result
 
-- **Platform:** `x86_64-linux`, `--release`, 2026-12-26
-- **Positive cases (5/5):** `max |Δρ|/ρ_0 <= 5.56e-15`,
-  `max |Δp|/p_0 <= 2.04e-15`, `max |Δu| <= 8.65e-13 m/s` — **PASS**.
+> **Refreshed on 2026-12-31** for the new wall law of `dev_soil_sph` (`c594a9d`). The errors stay at round-off. Old and new values: [`VALIDATION.md`](../VALIDATION.md#addendum-2026-12-31-new-wall-law-and-missing-layers-in-dev_soil_sph).
+
+- **Platform:** `x86_64-linux`, `--release`, 2026-12-31
+- **Positive cases (5/5):** `max |Δρ|/ρ_0 <= 5.74e-15`,
+  `max |Δp|/p_0 <= 2.19e-15`, `max |Δu| <= 6.48e-13 m/s` — **PASS**.
 - **Negative controls (2/2):** `|Δp|/p_0 = 80.6%` (1st-order) and `76.6%`
   (MUSCL), `|Δu| = 88.3 / 58.9 m/s` — **PASS**.
 

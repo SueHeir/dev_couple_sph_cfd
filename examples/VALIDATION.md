@@ -1239,7 +1239,7 @@ In Stubbs, rocket and PSI the net vertical force has the wrong sign. The Metzger
 - The rocket and PSI numbers are confirmed by the parcel count of the driver, the other two follow from the same rounding rule.
 - **The PSI run is the one that lost a parcel "through the 2-layer floor"** (2026-12-08). Its floor had one layer.
 - No verdict changes: every crater result of these runs is already FAIL or withdrawn.
-- `build_sph_bed_app` now allows for the rounding. This repairs the Stubbs, Metzger and fluidized-bed drivers. **The rocket and PSI drivers build their beds without it and still have the fault.** The gates of `bench_vf_umf_fluidization` keep their parcels; the bed in its video gains one layer.
+- `build_sph_bed_app` now allows for the rounding. This repairs the Stubbs, Metzger and fluidized-bed drivers. The rocket and PSI drivers build their beds without it. They are repaired since 2026-12-31 by the fix in `dev_soil_sph` itself, checked by parcel count. The gates of `bench_vf_umf_fluidization` keep their parcels; the bed in its video gains one layer.
 - Beds whose depth is not a whole number of layers are also built short, for example 13 instead of 13.9 layers in the rocket baseline. That is not changed.
 
 **Gate by gate:**
@@ -1285,3 +1285,36 @@ In Stubbs, rocket and PSI the net vertical force has the wrong sign. The Metzger
 **What standing mass and positivity gates mean:** they show that the recorded runs lost no mass and stayed physical. A re-run with a settled jet is a different run and must pass them again.
 
 **To restore a verdict:** fix the faults listed for the case, re-run it, regenerate the summaries and plots, and remove the marks. The sweeps blank the withdrawn verdicts, so the old output cannot restore them.
+
+## Addendum (2026-12-31): new wall law and missing layers in `dev_soil_sph`
+
+`dev_soil_sph` moves from `d19d06f` to `c594a9d`. Nothing else in `Cargo.lock` changes. All runs: `x86_64-linux`, release build. No band, limit or configuration changed. **No standing verdict changes, and withdrawn results stay withdrawn.**
+
+**What changed upstream:**
+
+- **Wall law:** a granular wall now carries its full friction. This moves every bed on a frozen floor a little.
+- **Missing layers:** a box that holds a whole number of parcel layers no longer loses one to rounding.
+- Insertion warns about boxes that do not hold whole layers.
+
+| Gate | Quantity | Old | New | Limit | Reason | Verdict |
+|---|---|---|---|---|---|---|
+| Volume conservation | Largest error, moving bed | `1.75e-14` | `1.76e-14` | `1e-13` | round-off | PASS |
+| Still bed | Largest pressure error | `2.04e-15` | `2.19e-15` | `1e-12` | round-off | PASS |
+| Momentum conservation | All values | | identical | | no wall | PASS |
+| Ergun pressure drop | Parcels in the bed | `496` | `512` | | missing layer | |
+| Ergun pressure drop | Largest error | `0.516 %` | `1.04 %` | `5 %` | missing layer | PASS |
+| Fluidization velocity | `U_mf`, Gidaspow | `0.2026 m/s` | `0.2026 m/s` | | | PASS |
+| Fluidization, live sweep | Speed at `1.2` and `1.6 U_mf` | `1.25e-2`, `2.85e-2 m/s` | `1.21e-2`, `2.81e-2 m/s` | | wall law | PASS |
+| Coupled drag, Gate A | Error at `Re_p ≈ 53` | `0.270 %` | `0.442 %` | `5 %` | missing layer | PASS |
+| Coupled drag, Gate A | Largest difference between ranks | `2.80e-12` | `2.27e-12` | `1e-11` | round-off | PASS |
+| Coupled drag, Gate C | Bed lift | `2.947e-3 m` | `2.947e-3 m` | | | PASS |
+| Wall jet | Critical Shields number, Moon | `0.148` | `0.164` | `0.138` | wall law | FAIL |
+| Wall jet | Mars | `0.140` | `0.160` | `0.153` | wall law | FAIL, was a withdrawn PASS |
+| Wall jet | Earth | `0.131` | `0.166` | `0.170` | wall law | WITHDRAWN |
+| Wall jet | Gravity exponent | `0.933` | `1.005` | `0.80` to `1.20` | wall law | WITHDRAWN |
+| Wall jet | Drop with low friction | `56.7 %` | `65.7 %` | at least `40 %` | wall law | WITHDRAWN |
+
+- **The Ergun error doubles but stays far inside its limit.** It comes from the missing layer: with the new wall law alone the error stays at `0.516 %`. The bed now fills its `40 mm`. Before, it was `38.75 mm` long, and the comparison used that length, so the old result was consistent in itself. Why the full bed gives a slightly larger error was not studied.
+- **Wall jet:** the gate still starts on a bouncing bed. The study from a settled bed (`0.246` to `0.257`) was made with the old wall law and was not repeated.
+- **Not refreshed:** the plume benchmarks. Their crater results are FAIL or withdrawn until they are re-run.
+- **Beds of the plume drivers:** PSI with `4.5 cm` parcels now has both floor layers and rocket with `3.0 cm` parcels all three. Beds and boxes that do not hold whole parcels are still built short, and `dev_soil_sph` now says so at the start of each run.

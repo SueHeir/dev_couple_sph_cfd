@@ -41,27 +41,32 @@ controls.
 
 ## Result (recorded honestly — band not relaxed)
 
-> **WITHDRAWN (2026-12-26), pending a re-run:** every PASS that reads the onset of motion: gravity scaling, onset bracketing, the low-friction control, and the Shields number for Mars and Earth. The values stay as a record and support no verdict. The gate starts the jet on a bed that is still bouncing, which about halves the measured threshold. The FAIL for the Moon and the overall FAIL stay. The control without drag stands: with no drag nothing moves, whatever the threshold. Details: [`VALIDATION.md`](../VALIDATION.md#withdrawal-2026-12-26-crater-contact-and-landing-passes).
+> **Refreshed on 2026-12-31** for the new wall law of `dev_soil_sph` (`c594a9d`). The bed starts on a wall that now carries its full friction, so the threshold rises. **No withdrawn result is restored**, and Mars now misses its band. Old and new values: [`VALIDATION.md`](../VALIDATION.md#addendum-2026-12-31-new-wall-law-and-missing-layers-in-dev_soil_sph).
 
-- **Platform:** `x86_64-linux`, `--release`, 2026-12-26
+> **WITHDRAWN (2026-12-26), pending a re-run:** every PASS that reads the onset of motion: gravity scaling, onset bracketing, the low-friction control, and the Shields number for Mars and Earth. The values stay as a record and support no verdict. The gate starts the jet on a bed that is still bouncing, which lowers the measured threshold (by about half when that was tested, before the new wall law). The FAIL for the Moon and the overall FAIL stay. The control without drag stands: with no drag nothing moves, whatever the threshold. Details: [`VALIDATION.md`](../VALIDATION.md#withdrawal-2026-12-26-crater-contact-and-landing-passes).
+
+- **Platform:** `x86_64-linux`, `--release`, 2026-12-31
 - **Shields gravity scaling (`Moon / Mars / Earth`):**
-  `τ_{b,cr} = 1.20 / 2.60 / 6.42 Pa`, fitted exponent **`p = 0.9329`** vs.
+  `τ_{b,cr} = 1.33 / 2.97 / 8.12 Pa`, fitted exponent **`p = 1.0053`** vs.
   `1.0000` (`[0.80, 1.20]`) — **WITHDRAWN** (recorded: PASS).
 - **Onset bracketing (Earth):** `0.5 × U_cr` → **`0.0 %`** mobilized;
   `1.8 × U_cr` → **`100.0 %`** mobilized — **WITHDRAWN** (recorded: PASS).
 - **Negative controls:**
-  - Severed drag (`GranularDragLaw::Zero`): `surf_vx = 1.50e-20 m/s`, **`0.0 %`**
+  - Severed drag (`GranularDragLaw::Zero`): `surf_vx = 8.36e-20 m/s`, **`0.0 %`**
     mobilized — **PASS**.
-  - Low friction (`μ_s = 0.08` vs. `0.38`): `τ_{b,cr}` drops **`56.7 %`**
-    (`6.42 → 2.78 Pa`, `>= 40 %`) — **WITHDRAWN** (recorded: PASS).
+  - Low friction (`μ_s = 0.08` vs. `0.38`): `τ_{b,cr}` drops **`65.7 %`**
+    (`8.12 → 2.78 Pa`, `>= 40 %`) — **WITHDRAWN** (recorded: PASS).
 - **Absolute `θ_{cr,meas}` vs. single-grain Shields (1936) / Soulsby &
   Whitehouse (1997):**
-  - Moon (`D_* = 49.3`): `θ_{cr,meas} = 0.1479` vs. `θ_{cr,SW} = 0.0395` (`3.75×`) — **FAIL**.
-  - Mars (`D_* = 65.1`): `θ_{cr,meas} = 0.1399` vs. `θ_{cr,SW} = 0.0438` (`3.19×`) — **WITHDRAWN** (recorded: PASS).
-  - Earth (`D_* = 89.9`): `θ_{cr,meas} = 0.1310` vs. `θ_{cr,SW} = 0.0486` (`2.69×`) — **WITHDRAWN** (recorded: PASS).
+  - Moon (`D_* = 49.3`): `θ_{cr,meas} = 0.1644` vs. `θ_{cr,SW} = 0.0395` (`4.16×`) — **FAIL**.
+  - Mars (`D_* = 65.1`): `θ_{cr,meas} = 0.1599` vs. `θ_{cr,SW} = 0.0438` (`3.65×`) — **FAIL** (was a PASS until 2026-12-31, **WITHDRAWN** since 2026-12-26).
+  - Earth (`D_* = 89.9`): `θ_{cr,meas} = 0.1657` vs. `θ_{cr,SW} = 0.0486` (`3.41×`) — **WITHDRAWN** (recorded: PASS).
 - **Overall gate verdict:** **FAIL** (band not relaxed). With a settled bed the Shields number fails on all three bodies, as shown below.
 
 ### The values above come from a bed that is still bouncing
+
+**This comparison was made before the new wall law and has not been repeated.** Its
+"as shipped" columns are the earlier record, and the settled values would move too.
 
 The gate settles the bed for `0.6 ms` without damping. The acoustic period of the
 bed is `0.96 ms`, so the jet starts on a bed that is not at rest. The same case

@@ -814,7 +814,7 @@ dependencies = [
 [[package]]
 name = "soil_sph_atom"
 version = "0.1.0"
-source = "git+https://github.com/SueHeir/dev_soil_sph.git?branch=main#d19d06fb42d08fe62e2375e129daba4678e2cf56"
+source = "git+https://github.com/SueHeir/dev_soil_sph.git?branch=main#c594a9ddd701bd235d2b1804948d132b5d8e86c2"
 dependencies = [
  "grass_app",
  "grass_scheduler",
@@ -827,12 +827,12 @@ dependencies = [
 [[package]]
 name = "soil_sph_constitutive"
 version = "0.1.0"
-source = "git+https://github.com/SueHeir/dev_soil_sph.git?branch=main#d19d06fb42d08fe62e2375e129daba4678e2cf56"
+source = "git+https://github.com/SueHeir/dev_soil_sph.git?branch=main#c594a9ddd701bd235d2b1804948d132b5d8e86c2"
 
 [[package]]
 name = "soil_sph_core"
 version = "0.1.0"
-source = "git+https://github.com/SueHeir/dev_soil_sph.git?branch=main#d19d06fb42d08fe62e2375e129daba4678e2cf56"
+source = "git+https://github.com/SueHeir/dev_soil_sph.git?branch=main#c594a9ddd701bd235d2b1804948d132b5d8e86c2"
 dependencies = [
  "grass_app",
  "grass_derive",
@@ -850,12 +850,12 @@ dependencies = [
 [[package]]
 name = "soil_sph_kernel"
 version = "0.1.0"
-source = "git+https://github.com/SueHeir/dev_soil_sph.git?branch=main#d19d06fb42d08fe62e2375e129daba4678e2cf56"
+source = "git+https://github.com/SueHeir/dev_soil_sph.git?branch=main#c594a9ddd701bd235d2b1804948d132b5d8e86c2"
 
 [[package]]
 name = "soil_sph_physics"
 version = "0.1.0"
-source = "git+https://github.com/SueHeir/dev_soil_sph.git?branch=main#d19d06fb42d08fe62e2375e129daba4678e2cf56"
+source = "git+https://github.com/SueHeir/dev_soil_sph.git?branch=main#c594a9ddd701bd235d2b1804948d132b5d8e86c2"
 dependencies = [
  "grass_app",
  "grass_scheduler",

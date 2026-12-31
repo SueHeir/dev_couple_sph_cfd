@@ -122,10 +122,10 @@ MacDonald et al. 1979, Wen & Yu 1966, Gidaspow 1994, Di Felice 1994) and
 
 - Gate 1: [`examples/bench_vf_volume_conservation`](examples/bench_vf_volume_conservation/README.md) + 4-rank OpenMPI test `vf_mpi_volume_conservation` (**PASS**)
 - Gate 2: [`examples/bench_vf_still_bed_uniform_gas`](examples/bench_vf_still_bed_uniform_gas/README.md) (**PASS**)
-- Gate 3: [`examples/bench_vf_ergun_pressure_drop`](examples/bench_vf_ergun_pressure_drop/README.md) (**PASS**, max `0.52 %` error over `Re_p ∈ [1.05, 542]`)
+- Gate 3: [`examples/bench_vf_ergun_pressure_drop`](examples/bench_vf_ergun_pressure_drop/README.md) (**PASS**, max `1.04 %` error over `Re_p ∈ [1.14, 543]`)
 - Gate 4: [`examples/bench_vf_umf_fluidization`](examples/bench_vf_umf_fluidization/README.md) (**PASS**, `U_mf = 0.2026 m/s`, plus 1080p MP4 [`bed_fluidization.mp4`](examples/bench_vf_umf_fluidization/plots/bed_fluidization.mp4))
 - Gate 5: [`examples/bench_vf_momentum_conservation`](examples/bench_vf_momentum_conservation/README.md) (**PASS**, `4.7e-16 – 6.4e-16`)
-- Gate 6: [`examples/bench_vf_wall_jet_shields`](examples/bench_vf_wall_jet_shields/README.md) (**FAIL (honest)**: from a settled bed the critical Shields number is `0.246–0.257`, `5.1–6.5×` the single-grain curve of Soulsby & Whitehouse 1997 and outside the `3.5×` band on all three bodies, because a continuum μ(I) bed yields as a sheet. The gate as shipped starts from a bouncing bed and gives `0.131–0.148`, so every PASS that reads the onset of motion is **WITHDRAWN**: Mars and Earth, gravity scaling, onset bracketing and the low-friction control. **PASS** on the control without drag).
+- Gate 6: [`examples/bench_vf_wall_jet_shields`](examples/bench_vf_wall_jet_shields/README.md) (**FAIL (honest)**: from a settled bed the critical Shields number was `0.246–0.257` before the new wall law, `5.1–6.5×` the single-grain curve of Soulsby & Whitehouse 1997 and outside the `3.5×` band on all three bodies, because a continuum μ(I) bed yields as a sheet. The gate as shipped starts from a bouncing bed and gives `0.160–0.166`, so every PASS that reads the onset of motion is **WITHDRAWN**: Earth (Mars now fails), gravity scaling, onset bracketing and the low-friction control. **PASS** on the control without drag).
 
 The plume benchmarks built on this coupling have **no standing crater or landing result**.
 Every such pass was withdrawn on 2026-12-26 until it is re-run. What stands is conservation,

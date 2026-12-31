@@ -26,13 +26,15 @@ Numerical / MPI / discrete-adjoint verification (DIRT standard).
 
 ## Result
 
-- **Platform:** `x86_64-linux`, `--release`, 2026-12-26
+> **Refreshed on 2026-12-31** for the new wall law of `dev_soil_sph` (`c594a9d`). The conservation errors stay at round-off. Old and new values: [`VALIDATION.md`](../VALIDATION.md#addendum-2026-12-31-new-wall-law-and-missing-layers-in-dev_soil_sph).
+
+- **Platform:** `x86_64-linux`, `--release`, 2026-12-31
 - **Moving SPH bed (all 9 cases):** max relative solid-volume error
-  `1.06e-15 – 1.75e-14`, `0` clamped cells — **PASS**.
+  `1.06e-15 – 1.76e-14`, `0` clamped cells — **PASS**.
 - **Multi-rank decompositions (all 5 topologies):** global volume error
-  `6.12e-15 – 6.24e-15`, max cell-by-cell `|Δφ| = 1.22e-15` — **PASS**.
+  `6.12e-15 – 6.35e-15`, max cell-by-cell `|Δφ| = 1.22e-15` — **PASS**.
 - **Adjoint interpolation (`NearestCell` / `Trilinear` / `QuadraticBSpline`):**
-  `8.71e-16` / `4.63e-16` / `2.02e-15` — **PASS**.
+  `2.18e-15` / `1.54e-16` / `2.49e-15` — **PASS**.
 
 ![Volume conservation, MPI invariance, and adjointness](plots/volume_conservation.png)
 

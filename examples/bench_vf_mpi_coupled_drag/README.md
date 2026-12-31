@@ -7,7 +7,7 @@
 Exercises the MPI-distributed granular drag exchange (`granular_drag_source_mpi_system` and `assemble_granular_exchange_mpi_with_dt` in `crates/sph_cfd/src/volfrac.rs`, reusing `peri_cfd::seam::MpiCouplingBuffers` directly for bounding-box CSR routing and `reverse_reduce_f64` / `forward_exchange_closure` exchanges, paired with flat-SoA `GranularExchangeScratch` and migration-safe `SphVolFracForceData` `AtomData`) across serial (no MPI feature) and live OpenMPI runs at `1`, `2`, `4`, and `8` ranks (`mpirun --oversubscribe -np {1,2,4,8}`):
 
 1. **Gate A (`ERGUN_MPI`, `ERGUN_PROFILE`) — `bench_vf_ergun_pressure_drop` under 1/2/4/8 ranks:**
-   Settled granular SPH bed (`dev_soil_sph`, 496 free particles, `ε_bed = 0.449954`, `L_bed = 0.038747 m`) on a `1 × 1 × 80` uniform mesh (`Hllc` + `Minmod` MUSCL + `TVD-RK3` + `PointImplicit` drag, 4,000 RK3 steps / 12,000 stages) decomposed into `1×1×1`, `1×1×2`, `1×1×4`, and `1×1×8` (cutting directly through the porous bed), across `Ergun`, `Gidaspow`, and `DiFelice` closures, `Trilinear` (B1) and `QuadraticBSpline` (B2) kernels, and two particle Reynolds numbers (`Re_p ≈ 53` and `Re_p ≈ 266`).
+   Settled granular SPH bed (`dev_soil_sph`, 512 free particles, `ε_bed = 0.449951`, `L_bed = 0.039996 m`) on a `1 × 1 × 80` uniform mesh (`Hllc` + `Minmod` MUSCL + `TVD-RK3` + `PointImplicit` drag, 4,000 RK3 steps / 12,000 stages) decomposed into `1×1×1`, `1×1×2`, `1×1×4`, and `1×1×8` (cutting directly through the porous bed), across `Ergun`, `Gidaspow`, and `DiFelice` closures, `Trilinear` (B1) and `QuadraticBSpline` (B2) kernels, and two particle Reynolds numbers (`Re_p ≈ 53` and `Re_p ≈ 266`).
 2. **Gate B (`MOM_MPI`) — `bench_vf_momentum_conservation` under 1/2/4/8 (`2×2×2`) ranks:**
    Periodic 3-D moving granular SPH cloud (`8 × 8 × 8` mesh with `HaloPeriodicity::ALL`, decomposed `1×1×1`, `2×1×1`, `2×2×1`, `2×2×2`, 40 coupled steps) across all 6 cases (`Ergun`/`Gidaspow`/`DiFelice` × `RK3`/`Euler` × `PointImplicit`/`Explicit` × `Trilinear`/`QuadraticBSpline`, plus the omit-`-V_p ∇p` negative control).
 3. **Gate C (`FLUIDIZE_MPI`) — Active-SPH-stepping (`sph_substeps = 2 > 0`) 3-D fluidization under 1/2/4/8 (`2×2×2`) ranks:**
@@ -17,21 +17,21 @@ Companion multi-rank integration test `crates/sph_cfd/tests/vf_mpi_coupled_drag.
 
 ## Results & Pass Band
 
-Executed in `--release` mode on `x86_64-linux`, 2026-12-26:
+Executed in `--release` mode on `x86_64-linux`, 2026-12-31, with the new wall law of `dev_soil_sph` (`c594a9d`). The bed of Gate A now has all 32 layers ([old and new values](../VALIDATION.md#addendum-2026-12-31-new-wall-law-and-missing-layers-in-dev_soil_sph)):
 
 | Gate | Metric | Measured (serial / 1 / 2 / 4 / 8 ranks) | Pass band | Status |
 |---|---|---|---|---|
-| Gate A (`ERGUN_MPI`) | `Ergun` / `Gidaspow` `Δp` vs. compressible Ergun (`Re_p ≈ 53`, B1) | `0.270%` (all ranks) | `≤ 5.0%` | **PASS** |
-| Gate A (`ERGUN_MPI`) | `Ergun` `Δp` vs. compressible Ergun (`Re_p ≈ 53`, B2 / `Re_p ≈ 266`, B1) | `4.237%` (B2), `0.827%` (`Re_p ≈ 266`) | `≤ 5.0%` | **PASS** |
-| Gate A (`ERGUN_MPI`) | Global drag-pair symmetry `\|Σ_c V_c S_mom,c + Σ_p F_drag,p\| / \|Σ_p F_drag,p\|` | `3.16e-15 – 1.77e-14` | `≤ 1e-13` | **PASS** |
-| Gate A (`ERGUN_MPI`) | 1/2/4/8-rank invariance vs. serial (`Δp`, `F_drag_z`, `F_pgrad_z`, `p(z)`) | `0.00e+00` (1), `≤ 2.80e-12` (2), `≤ 1.71e-12` (4), `≤ 1.56e-12` (8); `p(z)` `0.00e+00` | `≤ 1e-11` | **PASS** |
+| Gate A (`ERGUN_MPI`) | `Ergun` / `Gidaspow` `Δp` vs. compressible Ergun (`Re_p ≈ 53`, B1) | `0.442%` (all ranks) | `≤ 5.0%` | **PASS** |
+| Gate A (`ERGUN_MPI`) | `Ergun` `Δp` vs. compressible Ergun (`Re_p ≈ 53`, B2 / `Re_p ≈ 266`, B1) | `4.174%` (B2), `0.895%` (`Re_p ≈ 266`) | `≤ 5.0%` | **PASS** |
+| Gate A (`ERGUN_MPI`) | Global drag-pair symmetry `\|Σ_c V_c S_mom,c + Σ_p F_drag,p\| / \|Σ_p F_drag,p\|` | `3.34e-15 – 1.86e-14` | `≤ 1e-13` | **PASS** |
+| Gate A (`ERGUN_MPI`) | 1/2/4/8-rank invariance vs. serial (`Δp`, `F_drag_z`, `F_pgrad_z`, `p(z)`) | `0.00e+00` (1), `≤ 2.27e-12` (2), `≤ 1.87e-12` (4), `≤ 2.13e-12` (8); `p(z)` `0.00e+00` | `≤ 1e-11` | **PASS** |
 | Gate B (`MOM_MPI`) | Global total momentum conservation `\|ΔP_tot\| / \|P_0\|` (5 positive cases) | `3.37e-16 – 6.39e-16` | `≤ 1e-12` | **PASS** |
 | Gate B (`MOM_MPI`) | Negative control (omit `-V_p ∇p`, all ranks) | `1.85e-03` | `≥ 1e-3` | **PASS** |
 | Gate B (`MOM_MPI`) | Global drag-pair symmetry (all 6 cases × all ranks) | `2.00e-16 – 1.65e-15` | `≤ 1e-13` | **PASS** |
 | Gate B (`MOM_MPI`) | 1/2/4/8-rank trajectory invariance vs. serial (`P_gas`, `P_solid`, `F_drag`, `F_pgrad`) | `≤ 4.06e-15` (all 6 cases × 1/2/4/8 ranks) | `≤ 1e-11` | **PASS** |
 | Gate C (`FLUIDIZE_MPI`) | Live `comm::exchange` particle migrations (`512` free particles) | `128` (2 ranks), `224` (4 ranks), `260` (8 ranks `2×2×2`); `512 → 512` conserved | `> 0` (`ranks ≥ 2`); exact count | **PASS** |
-| Gate C (`FLUIDIZE_MPI`) | Bed fluidization lift `Δz_cm` & global drag-pair symmetry | `2.947e-3 m` (Gidaspow/B1), `2.952e-3 m` (DiFelice/B2); pair `1.31e-15 – 4.97e-14` | `Δz_cm > 0`; pair `≤ 1e-13` | **PASS** |
-| Gate C (`FLUIDIZE_MPI`) | 1/2/4/8-rank trajectory invariance vs. serial (`P_gas`, `P_solid`, `F_drag`, `F_pgrad`, unwrapped `r_cm`) | `≤ 2.32e-29` (both closures) | `≤ 1e-11` | **PASS** |
+| Gate C (`FLUIDIZE_MPI`) | Bed fluidization lift `Δz_cm` & global drag-pair symmetry | `2.947e-3 m` (Gidaspow/B1), `2.952e-3 m` (DiFelice/B2); pair `1.57e-15 – 4.17e-14` | `Δz_cm > 0`; pair `≤ 1e-13` | **PASS** |
+| Gate C (`FLUIDIZE_MPI`) | 1/2/4/8-rank trajectory invariance vs. serial (`P_gas`, `P_solid`, `F_drag`, `F_pgrad`, unwrapped `r_cm`) | `≤ 6.03e-29` (both closures) | `≤ 1e-11` | **PASS** |
 | Integration test | `vf_mpi_coupled_drag` (`mpirun -np {1,2,4,8}`, 5 closures × 2 integrators × 2 kernels) | 1/1, 2/2, 4/4, 8/8 ranks PASS | per-pt/cell `≤ 1e-12`; pair `≤ 1e-13` | **PASS** |
 
 ## Run & regenerate plots
@@ -59,5 +59,5 @@ for np in 1 2 4 8; do mpirun --oversubscribe -np $np "$TEST_BIN" --nocapture; do
 1. **SPMD communicator only (no MPMD split):** Gates A, B, and C run in SPMD mode where SPH and CFD share the same MPI communicator and rank count (`1/2/4/8`). Heterogeneous MPMD splits (`sph` ranks ≠ `cfd` ranks via `grass_multi` topology routing) and strong/weak wall-time scaling at large particle counts (`N ≥ 10^5`) remain untested.
 2. **Gate B advances SPH with `sph_substeps = 0` (direct CFD impulse kick):** Matching serial `bench_vf_momentum_conservation`, Gate B applies `Δv = F_step · dt_cfd / m` directly to local SPH atoms to isolate exact two-way momentum conservation without Verlet timestep mismatch. Active SPH stepping (`sph_substeps = 2 > 0`) and live `comm::exchange` migration are verified separately in Gate C (which has open `z` inflow/outlet boundaries rather than a closed momentum box).
 3. **Gate C fluidization horizon is short (`120` coupled steps / `240` SPH steps, `t_sph = 1.2 ms`):** Chosen to keep the full 5-run (`serial` + `1/2/4/8` ranks) invariance sweep fast while moving over half the bed (`260 / 512` free particles) across `x`, `y`, and `z` rank boundaries on `2×2×2`. Long-time bed expansion/slugging or impinging-jet cratering at `8+` ranks is not exercised here.
-4. **Gate A round-off drift over 12,000 RK3 stages:** Gates B and C agree across rank counts to `4.06e-15`. Gate A differs by up to `2.80e-12` because rank-boundary sums add in a different order over 12,000 stages; that is inside the `1e-11` band.
+4. **Gate A round-off drift over 12,000 RK3 stages:** Gates B and C agree across rank counts to `4.06e-15`. Gate A differs by up to `2.27e-12` because rank-boundary sums add in a different order over 12,000 stages; that is inside the `1e-11` band.
 5. **Gate C does not balance the exchanged impulse:** The CFL-limited gas step (`1.70e-6 s` at the first exchange) is shorter than the SPH interval (`1.0e-5 s`), so parcels feel each force about `5.9×` longer than the gas does. The gate tests rank invariance and per-stage force symmetry only, and calls `allow_unequal_exchange_intervals` to say so.
