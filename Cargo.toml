@@ -102,7 +102,7 @@ cfd_turbulence = { package = "field_efvm_turbulence", git = "https://github.com/
 
 # Shared substrates + framework.
 sph_core        = { package = "soil_sph_core", git = "https://github.com/SueHeir/dev_soil_sph.git", branch = "main" }
-soil_core       = { git = "https://github.com/SueHeir/soil.git", rev = "f3809d908ea98fe3439163694150df7ecba78f37", default-features = false, features = ["precision-double"] }
+soil_core       = { git = "https://github.com/SueHeir/soil.git", rev = "b07b3dd4b9bdb8c1394e6f1e5048654dcce4f197", default-features = false, features = ["precision-double"] }
 field_core      = { git = "https://github.com/SueHeir/field.git", rev = "67b8701707512c13a473ba93da6be22fee02d2bb" }
 grass_app       = { git = "https://github.com/SueHeir/grass.git", rev = "3e00781a357a0793c17dcadc61d418b4c849785e" }
 grass_io        = { git = "https://github.com/SueHeir/grass.git", rev = "3e00781a357a0793c17dcadc61d418b4c849785e" }
