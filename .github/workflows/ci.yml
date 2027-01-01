@@ -38,6 +38,8 @@ jobs:
           cargo doc --no-deps
       - name: Host label unit tests
         run: python3 examples/test_common.py
+      - name: Every Rust unit test belongs to a target that runs
+        run: python3 examples/test_rust_tests_run.py
       - name: Check CI validation manifest
         run: python3 examples/ci_validation.py --list
       - name: Same-binary local and 3+2 MPI example

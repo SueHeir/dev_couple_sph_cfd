@@ -74,6 +74,7 @@ test = true
 [[example]]
 name = "bench_stubbs_sonic"
 path = "examples/bench_stubbs_sonic/main.rs"
+test = true
 
 [[example]]
 name = "bench_psi_fluidized_landing"
